@@ -1,6 +1,7 @@
 import { type ExecutionContext } from '@nestjs/common';
 import type { Request } from 'express';
 import { ExpressAdapter } from '@nestjs/platform-express';
+import { fromAny } from '@total-typescript/shoehorn';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import { beforeEach, expect, it, vi } from 'vitest';
 import type { LoggerService } from '@/core/logger/logger.service';
@@ -16,7 +17,7 @@ const config = { get: () => ({ trustedProxyIps }) } as unknown as ConfigurationS
 const managed = { addresses: vi.fn(async (_address: string): Promise<string[]> => []) };
 const ingress = new ClusterIngress(config, managed as unknown as TransferIngress);
 const controller = new ClusterPairingController(pairing as unknown as ClusterPairingService, ingress);
-const peer = new ClusterPairingPeerController(pairing as unknown as ClusterPairingService, ingress);
+const peer = new ClusterPairingPeerController(pairing as unknown as ClusterPairingService, ingress, fromAny({ greet: vi.fn() }));
 const request = (overrides: Partial<Request> = {}) =>
   ({
     method: 'POST',

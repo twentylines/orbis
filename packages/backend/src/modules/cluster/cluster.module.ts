@@ -29,6 +29,7 @@ import { ClusterPairingController, ClusterPairingPeerController } from './cluste
 import { ClusterPairingService } from './cluster-pairing.service';
 import { ClusterService } from './cluster.service';
 import { ClusterStateService } from './cluster-state.service';
+import { ClusterTailnetService } from './cluster-tailnet.service';
 import { MonitoringActivityModule } from '@/core/monitoring/monitoring-activity.module';
 import { DesktopPreferencesModule } from '../desktop-preferences/desktop-preferences.module';
 import { UserModule } from '../user/user.module';
@@ -80,6 +81,7 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
     ClusterPairingService,
     ClusterService,
     ClusterStateService,
+    ClusterTailnetService,
     ClusterInstallService,
     ClusterAppCommandsService,
     ClusterAppTasksService,

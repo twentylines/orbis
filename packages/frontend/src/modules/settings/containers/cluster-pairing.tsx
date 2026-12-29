@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import type { ClusterPairingRequest, ClusterPairingRequests } from '@runtipi/common/schemas/cluster';
+import type { ClusterPairingRequest, ClusterPairingRequests, ClusterTailnetServer } from '@runtipi/common/schemas/cluster';
 import { NearbyServers } from '@/components/nearby-servers/nearby-servers';
 import { RecoveryProgress } from '@/components/recovery-progress/recovery-progress';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
@@ -58,6 +58,15 @@ export function PairServer({ onClose, onPaired }: { onClose: () => void; onPaire
   const job = data?.outgoing.find(({ id }) => id === followed?.id) ?? followed ?? data?.outgoing.find(running) ?? null;
   const done = useRef(onPaired);
   done.current = onPaired;
+  const { user } = useAppContext();
+  const tailnet = useQuery({
+    queryKey: ['cluster-tailnet', user.id],
+    queryFn: () => clusterRequest<{ servers: ClusterTailnetServer[] }>(`${path}/tailnet`),
+    enabled: useWindowVisible() && user.operator && !job,
+    refetchOnWindowFocus: false,
+    gcTime: 0,
+    retry: false,
+  });
   const paired = job?.status === 'complete' ? job.name : null;
   useEffect(() => {
     if (paired) done.current(paired);
@@ -90,6 +99,8 @@ export function PairServer({ onClose, onPaired }: { onClose: () => void; onPaire
           <NearbyServers
             action="Pair"
             disabled={busy}
+            tailnet={tailnet.data?.servers}
+            onRefresh={() => void tailnet.refetch()}
             onSelect={(url) => {
               setAddress(url);
               void connect(url);
@@ -150,6 +161,70 @@ export function PairServer({ onClose, onPaired }: { onClose: () => void; onPaire
       </Grow>
     );
   const compared = job.status === 'approved';
+  const cancel = () =>
+    void send(`/outgoing/${job.id}/cancel`, {}).then((stopped) => {
+      if (stopped) onClose();
+    });
+  if (job.ask) {
+    const unlock = (event: FormEvent<HTMLFormElement>) => {
+      event.preventDefault();
+      const values = new FormData(event.currentTarget);
+      const totpCode = String(values.get('totpCode') ?? '').trim();
+      void send(`/outgoing/${job.id}/unlock`, { password: String(values.get('password') ?? ''), ...(totpCode ? { totpCode } : {}) }).then(
+        (answer) => answer && setFollowed(answer),
+      );
+    };
+    return (
+      <Grow step={compared ? 'joining' : 'unlock'}>
+        <form className="cluster-pair" onSubmit={unlock}>
+          {compared ? (
+            <RecoveryProgress label={job.message} />
+          ) : (
+            <>
+              <Input
+                id="cluster-unlock-password"
+                name="password"
+                label={`Your password on ${job.name}`}
+                type="password"
+                autoComplete="off"
+                maxLength={1024}
+                required
+                autoFocus
+                disabled={busy}
+                onChange={() => setError('')}
+              />
+              {job.ask === 'code' ? (
+                <Input
+                  id="cluster-unlock-code"
+                  name="totpCode"
+                  label={`Authentication code of ${job.name}`}
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
+                  pattern="[0-9]{6}"
+                  maxLength={6}
+                  required
+                  autoFocus
+                  disabled={busy}
+                  onChange={() => setError('')}
+                />
+              ) : null}
+            </>
+          )}
+          {error ? <InlineFeedback>{error}</InlineFeedback> : null}
+          <div part="form.actions" className="cluster-pair-actions">
+            <Button type="button" disabled={busy} onClick={cancel}>
+              Cancel
+            </Button>
+            {compared ? null : (
+              <Button type="submit" intent="primary" loading={busy}>
+                Pair
+              </Button>
+            )}
+          </div>
+        </form>
+      </Grow>
+    );
+  }
   return (
     <Grow step="compare">
       <div className="cluster-pair">
@@ -161,15 +236,7 @@ export function PairServer({ onClose, onPaired }: { onClose: () => void; onPaire
         {compared ? <RecoveryProgress label={job.message} /> : null}
         {error ? <InlineFeedback>{error}</InlineFeedback> : null}
         <div part="form.actions" className="cluster-pair-actions">
-          <Button
-            type="button"
-            disabled={busy}
-            onClick={() =>
-              void send(`/outgoing/${job.id}/cancel`, {}).then((stopped) => {
-                if (stopped) onClose();
-              })
-            }
-          >
+          <Button type="button" disabled={busy} onClick={cancel}>
             Cancel
           </Button>
           {compared ? null : (

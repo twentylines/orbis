@@ -4,21 +4,50 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { afterEach, expect, test, vi } from 'vitest';
 import { PairingRequests, PairServer } from './cluster-pairing';
 
-const { asked, lists } = vi.hoisted(() => ({ asked: [] as [string, unknown][], lists: { incoming: [] as unknown[], outgoing: [] as unknown[] } }));
+const { asked, lists, found } = vi.hoisted(() => ({
+  asked: [] as [string, unknown][],
+  lists: { incoming: [] as unknown[], outgoing: [] as unknown[] },
+  found: { servers: [] as unknown[] },
+}));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, operator: true } }) }));
 vi.mock('@/desktop/window-visibility', () => ({ useWindowVisible: () => true }));
 vi.mock('@/components/nearby-servers/nearby-servers', () => ({
-  NearbyServers: ({ action, onSelect }: { action: string; onSelect: (url: string) => void }) => (
-    <button type="button" onClick={() => onSelect('http://192.168.1.40')}>
-      {action}
-    </button>
+  NearbyServers: ({
+    action,
+    tailnet = [],
+    onSelect,
+  }: {
+    action: string;
+    tailnet?: { name: string; url: string }[];
+    onSelect: (url: string) => void;
+  }) => (
+    <>
+      <button type="button" onClick={() => onSelect('http://192.168.1.40')}>
+        {action}
+      </button>
+      {tailnet.map(({ name, url }) => (
+        <button key={url} type="button" onClick={() => onSelect(url)}>
+          {name}
+        </button>
+      ))}
+    </>
   ),
 }));
 vi.mock('@/desktop/cluster', () => ({
   clusterRequest: async (path: string, method = 'GET', body?: unknown) => {
-    if (method === 'GET') return { version: 2, ...lists };
+    if (method === 'GET') return path.endsWith('tailnet') ? found : { version: 2, ...lists };
     asked.push([path, body]);
     const step = path.split('/').pop();
+    if ((body as { url?: string }).url?.includes('100.')) {
+      lists.outgoing = [{ ...request, ask: 'password' }];
+      return lists.outgoing[0];
+    }
+    if (step === 'unlock') {
+      const { password, totpCode } = body as { password: string; totpCode?: string };
+      if (password !== 'right') throw new Error('Wrong password.');
+      lists.outgoing = [{ ...request, ask: 'code', ...(totpCode ? { status: 'complete' } : {}) }];
+      return lists.outgoing[0];
+    }
     const next = { ...request, status: step === 'approve' ? 'approved' : step === 'cancel' ? 'cancelled' : request.status };
     lists[path.includes('incoming') ? 'incoming' : 'outgoing'] = [next];
     return next;
@@ -42,6 +71,7 @@ afterEach(() => {
   asked.length = 0;
   lists.incoming = [];
   lists.outgoing = [];
+  found.servers = [];
 });
 
 test('asks a server by its plain address, compares the number and tells when both agreed', async () => {
@@ -66,6 +96,25 @@ test('pairs with a server found on the network in one press', async () => {
   press('Pair');
   expect(await screen.findByRole('img', { name: 'Number 4 8 2 9 1 3' })).toBeTruthy();
   expect(asked).toEqual([['/pairing/requests', { url: 'http://192.168.1.40', confirmRequest: true }]]);
+});
+
+test('a server on Tailscale needs its password and the code of its owner, and no number', async () => {
+  found.servers = [{ id: 'one', name: 'Atlas', url: 'http://100.70.0.2' }];
+  const onPaired = vi.fn();
+  show(<PairServer onClose={() => undefined} onPaired={onPaired} />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Atlas' }));
+  const password = await screen.findByLabelText('Your password on Atlas');
+  expect(screen.queryByRole('img', { name: /^Number/ })).toBeNull();
+  fireEvent.change(password, { target: { value: 'wrong' } });
+  press('Pair');
+  expect(await screen.findByText('Wrong password.')).toBeTruthy();
+  fireEvent.change(password, { target: { value: 'right' } });
+  expect(screen.queryByText('Wrong password.')).toBeNull();
+  press('Pair');
+  fireEvent.change(await screen.findByLabelText('Authentication code of Atlas'), { target: { value: '123456' } });
+  press('Pair');
+  await waitFor(() => expect(onPaired).toHaveBeenCalledWith('Atlas'));
+  expect(asked.at(-1)).toEqual(['/pairing/requests/outgoing/one/unlock', { password: 'right', totpCode: '123456' }]);
 });
 
 test('a refusal says why and offers another try', async () => {

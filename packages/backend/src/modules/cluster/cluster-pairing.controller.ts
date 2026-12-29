@@ -23,6 +23,7 @@ import { HostUpdatesGuard } from '../host-updates/host-updates.guard';
 import { requestFields } from '../host-transfer/receiver-request.types';
 import { ClusterIngress } from './cluster-peer.controller';
 import { ClusterPairingService } from './cluster-pairing.service';
+import { ClusterTailnetService } from './cluster-tailnet.service';
 
 function pairingInput(request: Request, body: unknown) {
   request.body = {};
@@ -64,6 +65,13 @@ export class ClusterPairingController {
     return this.pairing.list(await this.actor(request));
   }
 
+  @Get('tailnet')
+  @Header('Cache-Control', 'no-store')
+  async tailnet(@Req() request: Request) {
+    await this.actor(request);
+    return { version: 1, servers: await this.pairing.tailnet() };
+  }
+
   @Post()
   @Throttle({ default: { ttl: 60_000, limit: 5 } })
   async create(@Req() request: Request, @Body() body: unknown) {
@@ -94,6 +102,14 @@ export class ClusterPairingController {
     return this.pairing.approve(id, await this.actor(request), body);
   }
 
+  @Post('outgoing/:id/unlock')
+  @HttpCode(202)
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  async unlock(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    const input = pairingInput(request, body);
+    return this.pairing.unlock(id, await this.actor(request), input);
+  }
+
   @Post(':direction/:id/cancel')
   @HttpCode(200)
   @Throttle({ default: { ttl: 60_000, limit: 10 } })
@@ -110,6 +126,7 @@ export class ClusterPairingPeerController {
   constructor(
     private readonly pairing: ClusterPairingService,
     private readonly ingress: ClusterIngress,
+    private readonly tailnet: ClusterTailnetService,
   ) {}
 
   @Post('request')
@@ -124,6 +141,21 @@ export class ClusterPairingPeerController {
   @Throttle({ default: { ttl: 60_000, limit: 5 } })
   async reveal(@Req() request: Request, @Body() body: unknown) {
     return this.pairing.reveal(body, await this.ingress.address(request));
+  }
+
+  @Post('hello')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60_000, limit: 60 } })
+  async hello(@Req() request: Request, @Body() body: unknown) {
+    requestFields(body, ['version']);
+    return this.tailnet.greet(await this.ingress.address(request));
+  }
+
+  @Post('allow')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60_000, limit: 5 } })
+  async allow(@Req() request: Request, @Body() body: unknown) {
+    return this.pairing.allow(body, await this.ingress.address(request));
   }
 
   @Post('recover')

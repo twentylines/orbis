@@ -1,5 +1,5 @@
 import { groupSchema, replicaSchema, accessSchema } from './cluster-group.schema';
-import type { AssistantFrom, ClusterGroup, ClusterDescription } from '@runtipi/common/schemas/cluster';
+import type { AssistantFrom, ClusterGroup, ClusterDescription, ClusterTailnetServer } from '@runtipi/common/schemas/cluster';
 import { isMissing } from '@/common/read-private-file';
 import { stopReason } from '@/common/restoration-status';
 import { isRecord } from '@/common/values';
@@ -8,11 +8,27 @@ import path from 'node:path';
 import { isIP } from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  Injectable,
+  NotFoundException,
+  UnauthorizedException,
+} from '@nestjs/common';
 import { Subject } from 'rxjs';
 import { type } from 'arktype';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { clusterOrigin, clusterRequest, post, privateAddress } from './cluster-transport';
+import {
+  clusterOrigin,
+  clusterRequest,
+  ClusterNotCarriedOutException,
+  ClusterSuspendedException,
+  overTailnet,
+  post,
+  privateAddress,
+} from './cluster-transport';
 import { inbound, outbound, type PeerEndpoint, type PeerIdentity } from './cluster-wire';
 import { clusterCertificateTrustSchema, pairedClusterCertificate, pairingId } from './cluster-certificate';
 import { writePrivateFile } from '@/common/write-private-file';
@@ -94,6 +110,11 @@ export function sourcePeer(state: ClusterState, from: string, pairing: string) {
 }
 
 const goodbyePatience = 6000;
+const detourTime = 5 * 60_000;
+/** Nothing of the request arrived at that server, so another way may be tried. */
+const astray = (error: unknown) =>
+  error instanceof BadGatewayException ||
+  (error instanceof ClusterNotCarriedOutException && error.kind === 'unreachable' && !(error instanceof ClusterSuspendedException));
 
 /** Requests sent at the same moment arrive in any order. What was used already is known by its nonce. */
 const inFlight = 256;
@@ -125,6 +146,15 @@ export class ClusterStateService {
   private sequence = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private cached: ClusterState | null = null;
+  private readonly detours = new Map<string, { url: string; until: number }>();
+  /** Set where Tailscale can be asked. */
+  tailnet?: {
+    own?: string;
+    ready: () => Promise<void>;
+    find: (id: string) => Promise<{ url: string } | undefined>;
+    free: () => Promise<ClusterTailnetServer[]>;
+    near: (id: string, lan: string | undefined) => Promise<boolean>;
+  };
   /** A server came or went, or somebody else is in charge. */
   readonly members = new Subject<void>();
   constructor(private readonly config: ConfigurationService) {}
@@ -208,7 +238,10 @@ export class ClusterStateService {
     this.stop.abort();
   }
 
-  address(state: ClusterState) {
+  /** Where the other server reaches this one. A server on Tailscale may be anywhere, so it gets the address there. */
+  address(state: ClusterState, other?: string) {
+    const own = other && overTailnet(other) && this.tailnet?.own;
+    if (own && !(state.address && overTailnet(state.address.url))) return own;
     if (state.address) return clusterOrigin(state.address.url).origin;
     const { internalIp, port } = this.config.get('userSettings');
     if (!privateAddress(internalIp)) throw new BadRequestException('Set this server’s private LAN address first.');
@@ -224,7 +257,35 @@ export class ClusterStateService {
     return this.request<T>(id, '/api/cluster/peer', body, pairing);
   }
 
+  /** The usual address first. While that leads nowhere, the one in the own Tailscale network. */
+  private async reach<T>(peer: ClusterPeer, go: (origin: string, connecting?: number) => Promise<T>) {
+    const known = this.detours.get(peer.id);
+    if (known && known.until > Date.now() && known.url !== peer.url) {
+      try {
+        return await go(known.url);
+      } catch (error) {
+        if (!astray(error)) throw error;
+        this.detours.delete(peer.id);
+      }
+    }
+    try {
+      const answer = await go(peer.url, known ? 3000 : undefined);
+      this.detours.delete(peer.id);
+      return answer;
+    } catch (error) {
+      if (!astray(error)) throw error;
+      const other = await this.tailnet?.find(peer.id).catch(() => undefined);
+      if (!other || other.url === peer.url) throw error;
+      const answer = await go(other.url).catch((reason) => {
+        throw astray(reason) ? error : reason;
+      });
+      this.detours.set(peer.id, { url: other.url, until: Date.now() + detourTime });
+      return answer;
+    }
+  }
+
   async request<T>(id: string, path: PeerEndpoint, body: object, pairing?: string): Promise<T> {
+    await this.tailnet?.ready();
     const { peer, channel, certificate, envelope } = await this.transaction((state) => {
       this.stop.signal.throwIfAborted();
       const direct = path === '/api/cluster/peer' && 'action' in body && ['group', 'assistant', 'goodbye'].includes(String(body.action));
@@ -239,7 +300,7 @@ export class ClusterStateService {
       const channel = {
         from: state.id,
         pairing: pairingId(state.id, id, peer.secret),
-        ...outbound(path, state.id, id, peer.secret, seq, this.address(state), envelope),
+        ...outbound(path, state.id, id, peer.secret, seq, this.address(state, peer.url), envelope),
       };
       return { peer, certificate, channel, envelope };
     });
@@ -250,7 +311,9 @@ export class ClusterStateService {
         if (target) this.learn(target, address);
       });
     };
-    return clusterRequest<T>(peer.url, path, envelope, channel, learn, certificate, this.stop.signal);
+    return this.reach(peer, (origin, connecting) =>
+      clusterRequest<T>(origin, path, envelope, channel, learn, origin === peer.url ? certificate : undefined, this.stop.signal, connecting),
+    );
   }
 
   /** Wakes the suspended Orbis of a paired server. */
@@ -259,7 +322,10 @@ export class ClusterStateService {
     if (!inCharge(state)) throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
     const peer = state.peers.find((entry) => entry.id === id);
     if (!peer) throw new NotFoundException('Paired server not found.');
-    await post(peer.url, '/recovery/api/wake', {}, pairedClusterCertificate(state.id, peer), undefined, this.stop.signal);
+    const certificate = pairedClusterCertificate(state.id, peer);
+    await this.reach(peer, (origin, connecting) =>
+      post(origin, '/recovery/api/wake', {}, origin === peer.url ? certificate : undefined, undefined, this.stop.signal, connecting),
+    );
     return { accepted: true };
   }
 
@@ -274,6 +340,7 @@ export class ClusterStateService {
   }
 
   async receive(path: PeerEndpoint, raw: unknown, handle: (identity: PeerIdentity, body: Record<string, unknown>) => Promise<unknown>) {
+    await this.tailnet?.ready();
     const { message, identity, address } = await this.transaction((state) => {
       const from = isRecord(raw) ? raw.from : undefined;
       const source = state.admin && state.admin.id === from ? state.admin : state.peers.find((p) => p.id === from);
@@ -296,7 +363,7 @@ export class ClusterStateService {
         state.peers.push(peer);
       }
       if (peer) this.learn(peer, message.address);
-      return { message, identity, address: this.address(state) };
+      return { message, identity, address: this.address(state, message.address) };
     });
     return message.respond(address, () => handle(identity, message.body));
   }

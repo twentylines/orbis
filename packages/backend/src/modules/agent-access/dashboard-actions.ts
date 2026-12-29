@@ -134,6 +134,7 @@ export const dashboardActions: Record<string, Action> = {
   cluster_address: put('/cluster/address', { url: text }, dashboard),
   cluster_assistant_access: put('/cluster/servers/:id/assistant', { assistantFrom: choice('nobody', 'ask', 'all') }, human),
   pairing_requests: get('/cluster/pairing/requests', dashboard),
+  pairing_tailnet_servers: get('/cluster/pairing/requests/tailnet', dashboard),
   pairing_request: send(
     '/cluster/pairing/requests',
     { url: text, name: text, confirmRequest: flag },
@@ -141,6 +142,7 @@ export const dashboardActions: Record<string, Action> = {
   ),
   pairing_approve_incoming: send('/cluster/pairing/requests/incoming/:id/approve', {}, { ...proof, privateFields: [...password, 'digits'] }),
   pairing_approve_outgoing: send('/cluster/pairing/requests/outgoing/:id/approve', {}, { ...dashboard, privateFields: ['digits'] }),
+  pairing_unlock_outgoing: send('/cluster/pairing/requests/outgoing/:id/unlock', {}, proof),
   pairing_reject: send('/cluster/pairing/requests/incoming/:id/reject', {}, proof),
   pairing_cancel: send('/cluster/pairing/requests/:direction/:id/cancel', {}, dashboard),
   request_backup_transfer: send('/system-backups/transfers/requests', { sourceOrigin: text, confirmRequest: flag }, proof),

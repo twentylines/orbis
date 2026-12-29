@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
 import {
   BadRequestException,
   ConflictException,
@@ -12,12 +13,13 @@ import {
 } from '@nestjs/common';
 import type { ClusterPairingRequest as View, ClusterPairingRequests } from '@runtipi/common/schemas/cluster';
 import { AuthService } from '../auth/auth.service';
+import { isRecord } from '@/common/values';
 import { UserRepository } from '../user/user.repository';
 import { acceptOffer, type Channel, ephemeral, offer, openOffer } from '../host-transfer/transfer-channel';
 import { requestFields, requestId, requestSecret, requestTerminal } from '../host-transfer/receiver-request.types';
 import { transferLimits } from '../host-transfer/transfer-transport';
 import { ClusterStateService, acceptNonce, clearMembership, clusterName, type ClusterState, type Confirmation } from './cluster-state.service';
-import { clusterOrigin, post, privateAddress, outdated } from './cluster-transport';
+import { clusterOrigin, overTailnet, post, privateAddress, outdated } from './cluster-transport';
 import { inbound, outbound } from './cluster-wire';
 import { pairingId } from './cluster-certificate';
 
@@ -38,6 +40,11 @@ type Incoming = {
 type Outgoing = Job & { owner: number; target: string; timer?: NodeJS.Timeout; polling?: boolean };
 type Restored = { owner: number; view: View; committing: true };
 type Control = 'status' | 'confirm' | 'cancel';
+type Refusal = 'password' | 'code' | 'wait';
+const codeMissing = (error: unknown) => {
+  const response = error instanceof HttpException ? error.getResponse() : undefined;
+  return isRecord(response) && response.message === 'AUTH_ERROR_TOTP_INVALID_CODE';
+};
 const missing = () => new NotFoundException('Pairing request expired or unavailable.');
 const invalid = () => new BadRequestException('Pairing could not be verified. Start again.');
 const busy = () => new ConflictException('Finish or cancel the existing pairing request first.');
@@ -82,8 +89,12 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
     private readonly users: UserRepository,
   ) {}
 
-  private local(state: ClusterState): Identity {
-    return { id: state.id, name: state.serverName, url: this.state.address(state) };
+  private local(state: ClusterState, other?: string): Identity {
+    return { id: state.id, name: state.serverName, url: this.state.address(state, other) };
+  }
+
+  tailnet() {
+    return this.state.tailnet?.free() ?? Promise.resolve([]);
   }
 
   private admin(state: ClusterState, url: string, remote?: Identity) {
@@ -168,7 +179,8 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
     const proposal = requestFields(payload, ['server', 'clusterName', 'name'], 4096);
     const remote = identity(proposal.server);
     if (remote.id === state.id) throw invalid();
-    const local = { ...this.local(state), name: clusterName(proposal.name, state.serverName) };
+    await this.state.tailnet?.ready();
+    const local = { ...this.local(state, remote.url), name: clusterName(proposal.name, state.serverName) };
     entry.job = { local, remote, channel, view: view(id, remote, clusterName(proposal.clusterName), channel, entry.expiresAt) };
     return channel.reply(seq, { server: local });
   }
@@ -204,7 +216,28 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
     } catch (error) {
       entry.owner = undefined;
       if (error instanceof HttpException && [404, 429].includes(error.getStatus())) throw error;
-      throw new UnauthorizedException('Check your password and authentication code.');
+      throw new UnauthorizedException('Check your password and authentication code.', { cause: error });
+    }
+  }
+
+  /** The owner of this server typed its password on the other one. */
+  async allow(raw: unknown, address: string) {
+    if (!overTailnet(`http://${address}`)) throw missing();
+    const input = requestFields(raw, ['id', 'seq', 'data'], 4096);
+    const job = this.entry(input.id, address).job;
+    check(job);
+    const { seq, payload } = job.channel.accept(input, 'allow');
+    const { password, totpCode } = requestFields(payload, ['password', 'totpCode'], 2048);
+    const answer = (refused?: Refusal) => job.channel.reply(seq, { status: job.view.status, refused });
+    const owner = await this.users.getFirstOperator();
+    if (!owner) throw missing();
+    try {
+      await this.decide(job.view.id, owner.id, { password, totpCode, digits: job.view.digits }, true);
+      return answer();
+    } catch (error) {
+      if (!(error instanceof HttpException) || error.getStatus() === 404) throw error;
+      if (error.getStatus() === 429) return answer('wait');
+      return answer(codeMissing(error.cause) ? 'code' : 'password');
     }
   }
 
@@ -271,7 +304,9 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
       acceptNonce(state, query.nonce);
       if (job && complete && !cancel) update(job, 'complete');
       else if (job && (job.view.status === 'approved' || complete)) update(job, cancel ? 'cancelled' : 'failed');
-      return query.respond(this.state.address(state), async () => (complete && !cancel ? 'complete' : 'failed'));
+      return query.respond(this.state.address(state, state.peers.find((peer) => peer.id === query.from)?.url), async () =>
+        complete && !cancel ? 'complete' : 'failed',
+      );
     });
   }
 
@@ -292,7 +327,9 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
     try {
       const state = await this.state.read();
       this.admin(state, target);
-      const local = this.local(state);
+      await this.state.tailnet?.ready();
+      const found = overTailnet(target) ? (await this.tailnet()).find(({ url }) => url === target) : undefined;
+      const local = this.local(state, found && (await this.state.tailnet?.near(found.id, found.lan)) ? found.lan : target);
       const pair = ephemeral('cluster');
       const response = await post(
         target,
@@ -309,6 +346,7 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
       const reply = await post(target, '/api/cluster/pairing/peer/reveal', reveal, undefined, undefined, this.stop.signal);
       const remote = identity(requestFields(channel.read(reply, reveal.proof.seq, false), ['server'], 4096).server);
       this.admin(state, target, remote);
+      if (found && found.id !== remote.id) throw invalid();
       this.stop.signal.throwIfAborted();
       const job: Outgoing = {
         owner,
@@ -316,7 +354,7 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
         remote,
         channel,
         target,
-        view: view(id, remote, state.name, channel, Date.now() + transferLimits.pendingMs),
+        view: { ...view(id, remote, state.name, channel, Date.now() + transferLimits.pendingMs), ...(found ? { ask: 'password' as const } : {}) },
       };
       this.outgoing.set(id, job);
       this.schedule(job);
@@ -419,7 +457,7 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
     const job = this.outgoing.get(id);
     if (job && 'channel' in job && job.polling && !cancelled) return;
     const pairing = pairingId(state.id, peer.id, peer.secret);
-    const query = outbound(recoveryPath, state.id, peer.id, key, 1, this.state.address(state), { pairing, cancel: cancelled });
+    const query = outbound(recoveryPath, state.id, peer.id, key, 1, this.state.address(state, peer.url), { pairing, cancel: cancelled });
     let result: unknown;
     try {
       result = await post(target, recoveryPath, { id, packet: query.packet }, undefined, undefined, this.stop.signal);
@@ -506,6 +544,36 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
     if (job.owner !== owner || job.view.status !== 'awaiting-approval') throw missing();
     if (digits !== job.view.digits) throw new BadRequestException('The digits do not match. Cancel this request.');
     update(job, 'approved');
+    await this.poll(job);
+    return { ...job.view };
+  }
+
+  /** The password goes to the other server only, sealed for it, and is kept nowhere. */
+  async unlock(id: string, owner: number, raw: unknown) {
+    const { password, totpCode } = requestFields(raw, ['password', 'totpCode'], 2048);
+    if (typeof password !== 'string' || !password) throw new BadRequestException('Type the password.');
+    const job = this.outgoing.get(id);
+    if (!job || !('channel' in job) || job.owner !== owner || !job.view.ask) throw missing();
+    while (job.polling) await sleep(50);
+    check(job);
+    if (job.view.status !== 'awaiting-approval') throw missing();
+    clearTimeout(job.timer);
+    job.polling = true;
+    try {
+      const input = job.channel.request(id, 'allow', 0, { password, totpCode });
+      const result = await post(job.target, '/api/cluster/pairing/peer/allow', input, undefined, undefined, this.stop.signal);
+      const { status, refused } = requestFields(job.channel.read(result, input.seq, false), ['status', 'refused']);
+      if (refused === 'wait') throw new HttpException('Too many attempts. Wait a minute.', 429);
+      if (refused === 'code') job.view.ask = 'code';
+      if (refused === 'code' && totpCode === undefined) return { ...job.view };
+      if (refused) throw new BadRequestException(refused === 'code' ? 'Wrong code.' : 'Wrong password.');
+      check(job);
+      if (status !== 'approved') throw invalid();
+      update(job, 'approved');
+    } finally {
+      job.polling = false;
+      if (job.view.status === 'awaiting-approval') this.schedule(job);
+    }
     await this.poll(job);
     return { ...job.view };
   }

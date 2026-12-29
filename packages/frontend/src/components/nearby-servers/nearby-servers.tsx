@@ -3,6 +3,7 @@ import { Button } from '@/components/ui/Button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { initialNearbySearch, NearbySearch } from './nearby-search';
+import type { ClusterTailnetServer } from '@runtipi/common/schemas/cluster';
 import type { NearbyCandidate } from './nearby-api';
 import './nearby-servers.css';
 
@@ -32,13 +33,28 @@ export function NearbyResult({
   );
 }
 
-export function NearbyServers({ action, disabled, onSelect }: { action?: string; disabled?: boolean; onSelect: (origin: string) => void }) {
+export function NearbyServers({
+  action,
+  disabled,
+  tailnet = [],
+  onRefresh,
+  onSelect,
+}: {
+  action?: string;
+  disabled?: boolean;
+  /** Servers found through Tailscale. One that is also at home is listed once. */
+  tailnet?: ClusterTailnetServer[];
+  onRefresh?: () => void;
+  onSelect: (origin: string) => void;
+}) {
   const visible = useWindowVisible();
   const [state, setState] = useState(initialNearbySearch);
   const search = useRef<NearbySearch | null>(null);
   if (!search.current) search.current = new NearbySearch(setState);
   const controller = search.current;
-  const { interfaces, selected, candidates, message, busy } = state;
+  const { interfaces, selected, message, busy } = state;
+  const atHome = new Set(tailnet.flatMap(({ lan }) => (lan ? [new URL(lan).hostname] : [])));
+  const candidates = state.candidates.filter(({ address }) => !atHome.has(address));
   useEffect(() => {
     if (visible) void controller.show();
     else {
@@ -75,13 +91,32 @@ export function NearbyServers({ action, disabled, onSelect }: { action?: string;
         ) : (
           <span>On your network</span>
         )}
-        <Button type="button" variant="outline" disabled={busy || !visible} onClick={() => void controller.refresh()}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy || !visible}
+          onClick={() => {
+            void controller.refresh();
+            onRefresh?.();
+          }}
+        >
           Refresh
         </Button>
       </div>
-      <output aria-live="polite">{busy ? 'Searching…' : message}</output>
-      {candidates.length ? (
+      <output aria-live="polite">{busy ? 'Searching…' : tailnet.length ? '' : message}</output>
+      {candidates.length || tailnet.length ? (
         <ul part="list">
+          {tailnet.map(({ id, name, url }) => (
+            <li key={id} part="list.item">
+              <div>
+                <strong part="list.item.label">{name}</strong>
+                <span part="list.item.detail">{new URL(url).host} on Tailscale</span>
+              </div>
+              <Button type="button" variant="outline" disabled={!visible || disabled === true} onClick={() => onSelect(url)}>
+                {action}
+              </Button>
+            </li>
+          ))}
           {candidates.map((item) => (
             <NearbyResult
               key={item.id}

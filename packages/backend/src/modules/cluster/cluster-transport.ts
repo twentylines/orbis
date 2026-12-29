@@ -23,6 +23,13 @@ export function privateAddress(address: string): boolean {
   return isIP(address) === 6 && /^(fc|fd)[0-9a-f]{2}:/i.test(address);
 }
 
+/** An address inside the Tailscale network. */
+export function overTailnet(origin: string) {
+  const host = URL.parse(origin)?.hostname.replace(/^\[|\]$/g, '') ?? '';
+  const [a, b = 0] = isIP(host) === 4 ? host.split('.').map(Number) : [];
+  return host.endsWith('.ts.net') || (a === 100 && b >= 64 && b <= 127) || host.startsWith('fd7a:115c:a1e0:');
+}
+
 export function clusterOrigin(input: unknown) {
   if (typeof input !== 'string' || !/^https?:\/\/[^/?#@\\\s]+\/?$/i.test(input))
     throw new BadRequestException('Enter a private HTTP or HTTPS server address without a path.');
@@ -62,7 +69,7 @@ export function peerRefusal(status: number, reason: unknown) {
     : new ServiceUnavailableException(message);
 }
 
-type PairingEndpoint = `/api/cluster/pairing/peer/${'request' | 'reveal' | 'status' | 'confirm' | 'cancel'}`;
+type PairingEndpoint = `/api/cluster/pairing/peer/${'request' | 'reveal' | 'status' | 'confirm' | 'cancel' | 'hello' | 'allow'}`;
 /** A suspended server answers it with its Sentinel. */
 type WakeEndpoint = '/recovery/api/wake';
 export const outdated = 'Update Orbis on the other server and try again.';
@@ -96,9 +103,10 @@ export async function clusterRequest<T>(
   learn: (address: string) => Promise<void>,
   certificate?: ClusterCertificate,
   signal?: AbortSignal,
+  connecting?: number,
 ): Promise<T> {
   const patience = 'command' in body && typeof body.command === 'string' ? hostWork.get(body.command) : undefined;
-  const raw = await post(origin, endpoint, channel.packet, certificate, patience, signal);
+  const raw = await post(origin, endpoint, channel.packet, certificate, patience, signal, connecting);
   const result = channel.read(raw);
   if (result.status !== 200) throw peerRefusal(result.status, result.answer);
   await learn(result.address);
@@ -112,6 +120,8 @@ export async function post(
   certificate?: ClusterCertificate,
   patience = 12_000,
   signal?: AbortSignal,
+  /** Shorter when there is another way to that server. */
+  connecting = patience,
 ): Promise<unknown> {
   const url = clusterOrigin(origin);
   const pairing = endpoint.startsWith('/api/cluster/pairing/');
@@ -187,7 +197,11 @@ export async function post(
       },
     );
     const timer = setTimeout(() => request.destroy(new Error('Cluster request timed out.')), Math.max(1, deadline - Date.now()));
-    request.on('close', () => clearTimeout(timer));
+    const early = setTimeout(() => connected || request.destroy(new Error('Cluster connection timed out.')), Math.min(connecting, patience));
+    request.on('close', () => {
+      clearTimeout(timer);
+      clearTimeout(early);
+    });
     // Nothing of the request leaves this server before the connection stands.
     request.on('socket', (socket) =>
       socket.once(url.protocol === 'https:' ? 'secureConnect' : 'connect', () => {

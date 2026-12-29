@@ -11,6 +11,7 @@ import type { Request, Response, NextFunction } from 'express';
 import request from 'supertest';
 import { LoggerService } from '@/core/logger/logger.service';
 import { ClusterStateService } from './cluster-state.service';
+import { ClusterTailnetService } from './cluster-tailnet.service';
 import { ClusterIngress, ClusterPeerController } from './cluster-peer.controller';
 import { ClusterPairingController, ClusterPairingPeerController } from './cluster-pairing.controller';
 import { ClusterPairingService } from './cluster-pairing.service';
@@ -47,6 +48,7 @@ it.each(['delivered', 'lost'])('pairs HTTP dashboards with the reply %s and lear
         { provide: ClusterService, useValue: service },
         { provide: ClusterIngress, useValue: { address: () => other } },
         { provide: LoggerService, useValue: mock<LoggerService>() },
+        { provide: ClusterTailnetService, useValue: {} },
         { provide: ClusterSyncService, useValue: {} },
         { provide: ClusterPlatformAccessService, useValue: {} },
       ],

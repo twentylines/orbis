@@ -105,7 +105,7 @@ export class ClusterGroupService implements OnModuleDestroy {
   }
 
   private roster(state: ClusterState, peer: ClusterPeer) {
-    const url = this.state.address(state);
+    const url = this.state.address(state, peer.url);
     const own = {
       id: state.id,
       name: state.serverName,

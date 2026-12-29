@@ -64,7 +64,7 @@ export function open(key: Buffer, counter: number, bytes: Buffer) {
   }
 }
 
-export type Control = 'status' | 'cancel' | 'file' | 'received' | 'pair' | 'confirm';
+export type Control = 'status' | 'cancel' | 'file' | 'received' | 'pair' | 'confirm' | 'allow';
 export class Channel {
   private counter = 0;
   readonly digits: string;
@@ -98,7 +98,10 @@ export class Channel {
       throw invalid();
     const body = JSON.parse(open(derive(this.secret, '', 'request'), seq, Buffer.from(data, 'base64')).toString());
     if (body.action !== expected || !Number.isSafeInteger(body.offset) || body.offset < 0) throw invalid();
-    if ((expected === 'pair') !== (body.payload !== undefined) || Object.keys(body).some((key) => !['action', 'offset', 'payload'].includes(key)))
+    if (
+      (expected === 'pair' || expected === 'allow') !== (body.payload !== undefined) ||
+      Object.keys(body).some((key) => !['action', 'offset', 'payload'].includes(key))
+    )
       throw invalid();
     this.counter = seq;
     return { seq, offset: body.offset as number, payload: body.payload as unknown };

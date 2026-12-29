@@ -74,5 +74,9 @@ export type ClusterPairingRequest = {
   expiresAt: number;
   status: 'awaiting-approval' | 'approved' | 'complete' | 'cancelled' | 'rejected' | 'expired' | 'failed';
   message: string;
+  /** Tailscale proved which server this is, so its own password is enough and nobody compares digits. */
+  ask?: 'password' | 'code';
 };
+/** An Orbis server in the own Tailscale network that belongs to no cluster yet. */
+export type ClusterTailnetServer = { id: string; name: string; url: string; lan?: string };
 export type ClusterPairingRequests = { version: 2; incoming: ClusterPairingRequest[]; outgoing: ClusterPairingRequest[] };
