@@ -980,6 +980,22 @@ impl Run<'_> {
     }
 }
 
+/// How much a place holds without what is skipped in it. The place itself may be a link.
+fn weigh(place: &Path, skip: &dyn Fn(&Path) -> bool, history: (u64, u64)) -> u64 {
+    fn walk(path: &Path, info: io::Result<fs::Metadata>, skip: &dyn Fn(&Path) -> bool, history: (u64, u64)) -> u64 {
+        match info {
+            Ok(info) if !info.is_dir() => info.len(),
+            Ok(info) if (info.dev(), info.ino()) != history => files::items(path)
+                .map(|item| item.path())
+                .filter(|path| !skip(path))
+                .map(|path| walk(&path, fs::symlink_metadata(&path), skip, history))
+                .sum(),
+            _ => 0,
+        }
+    }
+    walk(&files::real(place), fs::metadata(place), skip, history)
+}
+
 fn identities(roots: &Roots) -> io::Result<BTreeMap<PathBuf, (u64, u64)>> {
     roots
         .iter()
@@ -1065,16 +1081,15 @@ fn save(worker: &Worker, store: &Store, backup: &mut Backup, stopped: Option<&BT
     let mut failures = BTreeMap::new();
     let pause = if stopped.is_none() {
         let plan = worker.plan(run.backup, &run.data, Some(&database))?.verified()?;
-        if run.backup.total.is_none() {
-            let apps = plan.stages.iter().flat_map(|urn| run.of_app(&plan, urn));
-            let all = apps.chain(run.of_orbis()?).map(|(_, path)| files::real(&path));
-            run.backup.total = Some(
-                all.map(|path| crate::install::size_except(&path, Some(run.repository.identity)))
-                    .sum(),
-            );
-        }
         let inner = places(&plan, &run.data)?;
         let skip = |path: &Path| own(path) || inner.contains(path);
+        if run.backup.total.is_none() {
+            let history = run.repository.identity;
+            let apps = plan.stages.iter().flat_map(|urn| run.of_app(&plan, urn));
+            let apps: u64 = apps.map(|(_, path)| weigh(&path, &own, history)).sum();
+            let orbis = run.of_orbis()?.into_iter();
+            run.backup.total = Some(apps + orbis.map(|(_, path)| weigh(&path, &skip, history)).sum::<u64>());
+        }
         let read = run.read(&run.of_orbis()?, &[], &skip, known.get(&None).copied(), true)?;
         known.insert(None, read.before);
         for urn in &plan.stages {

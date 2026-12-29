@@ -1677,6 +1677,23 @@ fn the_history_keeps_every_app_and_only_grows_by_what_changed() {
 }
 
 #[test]
+fn the_first_run_counts_the_data_of_an_app_once() {
+    let server = Server::new("history-total");
+    let photos = server.root.join("app-data/store/photos");
+    std::fs::create_dir_all(&photos).unwrap();
+    std::fs::write(photos.join("large.bin"), vec![7; 6 << 20]).unwrap();
+    let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (root, totals) = (server.root.clone(), seen.clone());
+    server.on_call(move |_| {
+        let run = Store::new(&root).last_run();
+        totals.lock().unwrap().extend(run.and_then(|run| run.total));
+    });
+    let done = remember(&server, |id| server.worker().run("history", id)).done;
+    let most = seen.lock().unwrap().iter().copied().max().unwrap();
+    assert!((6 << 20..9 << 20).contains(&most), "{most} for {done}");
+}
+
+#[test]
 fn a_run_says_which_app_it_saves() {
     let server = Server::new("history-app");
     let seen = Arc::new(std::sync::Mutex::new(BTreeSet::new()));
