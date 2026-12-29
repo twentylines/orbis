@@ -16,8 +16,10 @@ fn systemctl(arguments: &[&str], limit: Duration) -> io::Result<String> {
 
 /// systemd drops every connection while the system updates it, and answers again a moment later.
 fn lost_touch(error: &io::Error) -> bool {
-    const LOST: [&str; 3] = [
+    const LOST: [&str; 5] = [
         "Transport endpoint is not connected",
+        "Message recipient disconnected",
+        "Remote peer disconnected",
         "Connection reset by peer",
         "Connection refused",
     ];
@@ -345,7 +347,8 @@ mod tests {
             (result.map_err(|error| error.to_string()), left.len())
         };
         let lost = "Failed to start orbis-host.service: Transport endpoint is not connected";
-        assert_eq!(ask(&[lost, ""]), (Ok(()), 0));
+        let gone = "Reload daemon failed: Message recipient disconnected from message bus without replying";
+        assert_eq!(ask(&[gone, ""]), (Ok(()), 0));
         assert_eq!(
             ask(&["Unit x.service not found.", ""]),
             (Err("Unit x.service not found.".into()), 1)
