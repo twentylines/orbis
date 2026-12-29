@@ -17,7 +17,7 @@ import { useLook } from '@/modules/themes/active-look';
 import { primeSound } from '@/modules/interface-theme/sound-permission';
 import { readCachedDesktopPreferences } from '@/desktop/preferences';
 import { homeApps } from '@/desktop/workspace-apps';
-import { isTailscaleAddress, isTailscaleHostname } from '@/desktop/platform-access';
+import { isTailscaleAddress } from '@/desktop/platform-access';
 import { useUserContext } from '@/context/user-context';
 import type { TranslatableError } from '@/types/error.types';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -39,30 +39,9 @@ import {
   warmPasskeyClient,
   cancelPasskeyCeremony,
 } from '../passkeys/passkey-api';
+import { isSafeRedirect } from '../safe-redirect';
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-const isSafeRedirect = (url: string) => {
-  try {
-    const redirectUrl = new URL(url);
-    const dashboard = window.location.hostname;
-    if (!['http:', 'https:'].includes(redirectUrl.protocol) || redirectUrl.username || redirectUrl.password) return false;
-    if (isTailscaleHostname(dashboard) || isTailscaleHostname(redirectUrl.hostname)) {
-      // This only selects the sign-in handoff. The server authorizes the exact
-      // installed app origin before issuing a redirect or an app session.
-      return (
-        window.location.protocol === 'https:' &&
-        redirectUrl.protocol === 'https:' &&
-        isTailscaleHostname(dashboard) &&
-        isTailscaleHostname(redirectUrl.hostname) &&
-        dashboard !== redirectUrl.hostname &&
-        dashboard.split('.').slice(1).join('.') === redirectUrl.hostname.split('.').slice(1).join('.')
-      );
-    }
-    return redirectUrl.hostname.endsWith(`.${dashboard}`);
-  } catch {
-    return false;
-  }
-};
 
 const createForwardAuthSession = async (redirectUrl: string) => {
   const response = await dashboardFetch('/api/auth/forward-auth', {

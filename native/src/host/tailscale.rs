@@ -15,6 +15,7 @@ use super::doors::Doors;
 use crate::change;
 use crate::config::Config;
 use crate::docker::Docker;
+use crate::entrance;
 use crate::files::{self, locked};
 use crate::http::{self, Reply, refuse};
 use crate::install;
@@ -553,6 +554,10 @@ impl Tailscale {
             key,
         };
         names.publish(&proxy, &self.state, root)?;
+        // Sentinel only writes its routes when it opens its door, and that can be long before this name exists.
+        if let Err(error) = entrance::write_routes(&proxy, root) {
+            eprintln!("Sentinel has no address on Tailscale: {error}");
+        }
         // The file above remembers what is still missing.
         pass_on(&self.state, name, detour.as_ref())
     }
