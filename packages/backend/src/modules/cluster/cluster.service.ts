@@ -153,6 +153,7 @@ export class ClusterService {
       if (state.admin) state.admin.name = clusterName(body.adminName, state.admin.name);
     });
     if (body.action === 'leave') return this.state.leave();
+    if (body.action === 'goodbye') return this.state.forget(from);
     if (body.action === 'read' && typeof body.resource === 'string') return this.localRead(body.resource, this.record(body.params), true);
     if (body.action === 'offer-apps') return this.sharedApps.offer(body.hash, pairing);
     if (body.action === 'share-apps') return this.sharedApps.receive(body.share, pairing);

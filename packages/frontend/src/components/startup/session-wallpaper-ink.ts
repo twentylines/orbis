@@ -149,7 +149,6 @@ export function observeSessionWallpaperInk(element: HTMLDivElement) {
       'data-desktop-mode',
       'data-desktop-preset',
       'data-wallpaper-displayed',
-      'data-setup-sign-in',
       'data-session-state',
     ],
   });

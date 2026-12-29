@@ -604,7 +604,10 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     transitionAppearance(
       apply,
       // A mode switch blends the whole workspace, including wallpaper-derived colours. Two looks never blend.
-      appearancePainted.current && paintedTheme.current === theme?.name && (root.dataset.desktopMode !== effectiveMode || !automaticColours),
+      appearancePainted.current &&
+        root.dataset.orbisSetup === undefined &&
+        paintedTheme.current === theme?.name &&
+        (root.dataset.desktopMode !== effectiveMode || !automaticColours),
       JSON.stringify([
         effectiveMode,
         displayed.preset,
@@ -997,7 +1000,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
         signal: AbortSignal.any([sessionAbortSignal, AbortSignal.timeout(20_000)]),
         headers: { 'X-Orbis-Reset-Generation': generation ?? 'none' },
       });
-      if (!completed.ok || (await completed.json()).complete !== true) throw new Error('Setup could not be completed. Try again.');
+      if (!completed.ok || (await completed.json()).complete !== true) throw new Error('Setup could not be completed.');
       requireUnchanged(isCurrentSession(), generation, 'setup');
       acknowledgedRevision.current = saveRevision;
       replacePreferences(next);

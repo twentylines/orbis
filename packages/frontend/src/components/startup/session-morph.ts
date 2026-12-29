@@ -173,7 +173,7 @@ function fadeCardContent(card: HTMLElement, entering: boolean, timing: KeyframeA
 
 export function beginSessionMorph(kind: 'signing-in' | 'logging-out'): SessionMorph | null {
   current?.cancel();
-  const source = document.querySelector<HTMLElement>(kind === 'signing-in' ? '.desktop-auth:not(.desktop-auth-setup)' : '.desktop');
+  const source = document.querySelector<HTMLElement>(kind === 'signing-in' ? '.desktop-auth' : '.desktop');
   if (!source) return null;
   const entrance = (kind === 'signing-in' ? (source.getAnimations?.({ subtree: true }) ?? []) : []).filter(
     (animation) => animation.id === 'orbis-auth-enter' && animation.playState === 'running',

@@ -23,7 +23,6 @@ test('classifies only an authenticated, valid onboarding response', async () => 
 test('uses setup space until workspace preparation while preserving other transitions', () => {
   expect(showSetupSpace(true, 'signing-in', null)).toBe(true);
   expect(showSetupSpace(true, null, null)).toBe(true);
-  expect(showSetupSpace(true, 'preparing-orbis', null)).toBe(true);
   expect(showSetupSpace(false, 'signing-in', null)).toBe(false);
   expect(showSetupSpace(true, 'logging-out', null)).toBe(false);
   expect(showSetupSpace(true, null, 'restore')).toBe(true);

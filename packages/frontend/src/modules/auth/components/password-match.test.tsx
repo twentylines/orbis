@@ -2,19 +2,17 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ChangePasswordForm } from '@/modules/settings/components/change-password-form/change-password-form';
-import { RegisterForm } from './register-form';
 
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('@/api-client/@tanstack/react-query.gen', () => ({ changePasswordMutation: () => ({}) }));
 
 afterEach(cleanup);
 
-it.each(['register', 'settings'])('marks both mismatched passwords and clears both when either changes in %s', async (mode) => {
+it('marks both mismatched passwords and clears both when either changes', async () => {
   const client = new QueryClient();
-  const submit = vi.fn();
   const view = render(
     <QueryClientProvider client={client}>
-      {mode === 'register' ? <RegisterForm onSubmit={submit} loading={false} /> : <ChangePasswordForm />}
+      <ChangePasswordForm />
     </QueryClientProvider>,
   );
   const [existing, password, confirmation] = view.container.querySelectorAll('input');
@@ -26,7 +24,6 @@ it.each(['register', 'settings'])('marks both mismatched passwords and clears bo
   fireEvent.submit(confirmation.form);
   const error = await view.findByRole('alert');
   expect(existing.getAttribute('aria-invalid')).toBe('false');
-  expect(submit).not.toHaveBeenCalled();
   for (const field of [password, confirmation]) {
     expect(field.getAttribute('aria-invalid')).toBe('true');
     expect(field.getAttribute('aria-describedby')).toBe(error.id);

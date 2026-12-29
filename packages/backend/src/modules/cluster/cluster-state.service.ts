@@ -5,6 +5,7 @@ import { isRecord } from '@/common/values';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { isIP } from 'node:net';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { Subject } from 'rxjs';
@@ -90,6 +91,8 @@ export function sourcePeer(state: ClusterState, from: string, pairing: string) {
   if (!peer || pairingId(from, state.id, peer.secret) !== pairing) throw new ForbiddenException('Pairing changed.');
   return peer;
 }
+
+const goodbyePatience = 6000;
 
 /** Requests sent at the same moment arrive in any order. What was used already is known by its nonce. */
 const inFlight = 256;
@@ -221,7 +224,7 @@ export class ClusterStateService {
   async request<T>(id: string, path: PeerEndpoint, body: object, pairing?: string): Promise<T> {
     const { peer, channel, certificate, envelope } = await this.transaction((state) => {
       this.stop.signal.throwIfAborted();
-      const direct = path === '/api/cluster/peer' && 'action' in body && (body.action === 'group' || body.action === 'assistant');
+      const direct = path === '/api/cluster/peer' && 'action' in body && ['group', 'assistant', 'goodbye'].includes(String(body.action));
       if (!inCharge(state) && !direct) throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
       const peer = state.peers.find((entry) => entry.id === id);
       if (!peer || (pairing && pairing !== pairingId(state.id, id, peer.secret))) throw new NotFoundException('Paired server not found.');
@@ -290,6 +293,7 @@ export class ClusterStateService {
     const expanded =
       action === 'group' ||
       action === 'assistant' ||
+      action === 'goodbye' ||
       (state.group?.arrangement === 'equal' && (action === 'read' || action === 'command' || action === 'read-platform-apps'));
     const source = state.admin && state.admin.id === from ? state.admin : expanded ? state.peers.find((peer) => peer.id === from) : undefined;
     if (!source || pairing !== pairingId(source.id, state.id, source.secret)) throw new UnauthorizedException('Invalid cluster signature.');
@@ -347,9 +351,44 @@ export class ClusterStateService {
     });
   }
 
+  /** The first setup names this server. Afterwards the main server does that. */
+  nameServer(name: unknown) {
+    return this.transaction((state) => {
+      if (state.role !== 'standalone') throw new ConflictException('This server is paired already.');
+      state.serverName = clusterName(name);
+      return { name: state.serverName };
+    });
+  }
+
   leave() {
     return this.transaction((state) => {
       if (state.role === 'admin' && state.peers.length) throw new ConflictException('Remove paired servers before deleting this cluster.');
+      clearMembership(state);
+      return { left: true };
+    });
+  }
+
+  forget(id: string) {
+    return this.transaction((state) => {
+      if (state.admin?.id === id) clearMembership(state);
+      else {
+        if (state.rollout?.peer === id) delete state.rollout;
+        state.access = state.access?.filter((entry) => entry.id !== id);
+        state.peers = state.peers.filter((entry) => entry.id !== id);
+      }
+      return { left: true };
+    });
+  }
+
+  /** Tells the others and forgets them. One that does not answer in time keeps this server on its list, where it can be removed. */
+  async unpair() {
+    const { id, role, peers } = await this.read();
+    const action = role === 'admin' ? 'leave' : 'goodbye';
+    const told = Promise.allSettled(
+      peers.filter(({ url }) => url).map((peer) => this.send(peer.id, { action }, pairingId(id, peer.id, peer.secret))),
+    );
+    await Promise.race([told, sleep(goodbyePatience, undefined, { ref: false })]);
+    return this.transaction((state) => {
       clearMembership(state);
       return { left: true };
     });

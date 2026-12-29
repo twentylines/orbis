@@ -13,7 +13,6 @@ export function StartupMark({
   progress,
   label,
   formationOwner,
-  formationPhase,
   assemble = false,
   variant = 'workspace',
   part,
@@ -22,19 +21,18 @@ export function StartupMark({
   progress?: number;
   label?: string;
   formationOwner?: object;
-  formationPhase?: 'session' | 'setup';
   assemble?: boolean;
-  variant?: 'workspace' | 'session' | 'setup' | 'progress';
+  variant?: 'workspace' | 'session' | 'progress';
   part?: string;
 }) {
   const percentage = formationProgress(progress);
   const determinate = percentage !== undefined;
   const variation = determinate ? 'progress' : variant;
-  const forms = variation === 'session' || variation === 'setup' || assemble;
+  const forms = variation === 'session' || assemble;
   const [elapsed, setElapsed] = useState<number | null>(null);
   useLayoutEffect(() => {
-    if (ready && !determinate && forms) setElapsed(formationElapsed(formationOwner ?? document, performance.now(), formationPhase ?? variation));
-  }, [ready, determinate, formationOwner, formationPhase, variation, forms]);
+    if (ready && !determinate && forms) setElapsed(formationElapsed(formationOwner ?? document, performance.now(), variation));
+  }, [ready, determinate, formationOwner, variation, forms]);
   return (
     <div
       part={part}

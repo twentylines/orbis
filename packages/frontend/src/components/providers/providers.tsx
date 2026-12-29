@@ -4,7 +4,7 @@ import { UserContextProvider } from '@/context/user-context';
 import { QueryClientProvider, QueryErrorResetBoundary } from '@tanstack/react-query';
 import { createAppQueryClient } from '@/lib/query-client';
 import { takeStartupClient } from '@/lib/startup-data';
-import { type PropsWithChildren, Suspense, useLayoutEffect, useState } from 'react';
+import { lazy, type PropsWithChildren, Suspense, useLayoutEffect, useState } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { ErrorPage } from '../error/error-page';
 import { I18nProvider } from './i18n/i18n-provider';
@@ -14,6 +14,12 @@ import { DesktopPreferencesProvider, useDesktopPreferences, useDesktopDisplay } 
 import { useStartupReady, useStartupSession } from '@/components/startup/startup-boundary';
 import { PlatformAccessProvider } from '@/desktop/platform-access-context';
 import { ThemeHost } from '@/modules/themes/theme-host';
+import { useSetupWanted } from '@/components/setup/setup-session';
+
+const SetupScreen = lazy(() => import('@/components/setup/setup-screen'));
+
+/** Beside the pages, so that it stays while the first account opens its workspace. */
+const Setup = () => (useSetupWanted() ? <SetupScreen /> : null);
 
 export const ProviderLoadingBridge = () => {
   useStartupReady(false);
@@ -53,14 +59,19 @@ export const Providers = ({ children, initialSession }: PropsWithChildren<{ init
           <ErrorBoundary fallbackRender={({ error, resetErrorBoundary }) => <ErrorPage error={error} onReset={resetErrorBoundary} />} onReset={reset}>
             <Suspense fallback={<ProviderLoadingBridge />}>
               <UserContextProvider>
-                <DesktopPreferencesProvider>
-                  <StartupOnboardingBridge />
-                  <ThemedProviders>
-                    <ThemeHost>
-                      <PlatformAccessProvider>{children}</PlatformAccessProvider>
-                    </ThemeHost>
-                  </ThemedProviders>
-                </DesktopPreferencesProvider>
+                <Suspense fallback={<ProviderLoadingBridge />}>
+                  <DesktopPreferencesProvider>
+                    <StartupOnboardingBridge />
+                    <ThemedProviders>
+                      <ThemeHost>
+                        <PlatformAccessProvider>{children}</PlatformAccessProvider>
+                      </ThemeHost>
+                    </ThemedProviders>
+                  </DesktopPreferencesProvider>
+                </Suspense>
+                <Suspense fallback={null}>
+                  <Setup />
+                </Suspense>
               </UserContextProvider>
             </Suspense>
           </ErrorBoundary>

@@ -78,7 +78,6 @@ const wideNow = new Set([
   'desktop/command-search.css: .desktop-system-bar:has(.desktop-search-trigger[data-search-open="true"]) .desktop-system-actions > :not(.desktop-toolbar-action)',
   'desktop/command-search.css: .desktop-system-bar:has(.desktop-search-trigger[data-search-open="true"]) .desktop-toolbar-content > *',
   'components/recovery-progress/wake-button.css: .recovery-scene[data-departing="true"] [data-wake]:not(:has(.wake-space[data-ready])) > :not(.wake-space, .wake-button)',
-  'components/welcome/welcome.css: .desktop-auth-setup:has(> .theme-wallpaper) .orbis-setup-progress-label > :last-child',
   'modules/themes/shell/shell.css: .theme-shell:has(.desktop-widgets) [part~="desktop.icons"] > :not(.shell-dragged)',
 ]);
 

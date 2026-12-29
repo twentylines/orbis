@@ -159,7 +159,7 @@ export function transitionAppearance(apply: () => void, animate: boolean, identi
     return;
   }
   root.dataset.orbisPaletteMotion = 'true';
-  const animation = root.animate(frames, { duration: 260, easing: 'cubic-bezier(.2, 0, .2, 1)' });
+  const animation = root.animate(frames, { duration: 520, easing: 'cubic-bezier(.4, 0, .3, 1)' });
   animation.id = 'orbis-palette';
   motion = animation;
   void animation.finished.then(

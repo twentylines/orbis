@@ -75,7 +75,7 @@ test('applies immediately and animates only changed live colours even when snaps
   expect(e.snapshots()).toBe(0);
   expect(e.animations).toHaveLength(1);
   expect(e.animations[0]?.frames).toEqual([{ '--desktop-accent': '#123456' }, { '--desktop-accent': '#abcdef' }]);
-  expect(e.animations[0]?.options.duration).toBe(260);
+  expect(e.animations[0]?.options.duration).toBe(520);
   expect(e.root.dataset.orbisPaletteMotion).toBe('true');
   e.animations[0]?.finish();
   await Promise.resolve();

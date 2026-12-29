@@ -33,8 +33,15 @@ export class ClusterController {
 
   @Delete('membership')
   @UseGuards(AuthGuard, HostUpdatesGuard)
-  leave() {
-    return this.state.leave();
+  async leave() {
+    const { role, peers } = await this.state.read();
+    return role === 'admin' && peers.length ? this.state.leave() : this.state.unpair();
+  }
+
+  @Put('server-name')
+  @UseGuards(AuthGuard, HostUpdatesGuard)
+  nameServer(@Body() body: Record<string, unknown>) {
+    return this.state.nameServer(body.name);
   }
 
   @Delete('servers/:id')

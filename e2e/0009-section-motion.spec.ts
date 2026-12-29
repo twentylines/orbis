@@ -211,49 +211,6 @@ test('Apps bounces only when its contents overflow', async ({ page, browserName,
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
-test('setup slides Performance and Updates side by side in both directions', async ({ page }) => {
-  await page.route('**/api/desktop-preferences/onboarding', (route) => route.fulfill({ json: { complete: false } }));
-  await page.goto('/dashboard');
-  await page.getByText('Start fresh', { exact: true }).click();
-  const next = page.getByRole('button', { name: 'Continue', exact: true });
-  for (const name of ['Server', 'Customisation', 'Performance']) {
-    await next.click();
-    await expect(page.locator('.orbis-setup-step[data-present="true"]')).toContainText(name);
-    await expect(page.locator('.orbis-setup-step')).toHaveCount(1);
-  }
-  const sample = await page.evaluateHandle(() => {
-    let frames = 0;
-    let minGap = Number.POSITIVE_INFINITY;
-    const measure = () => {
-      const steps = Array.from(document.querySelectorAll('.orbis-setup-step')).filter((step) => {
-        const style = getComputedStyle(step);
-        return style.visibility !== 'hidden' && style.opacity !== '0';
-      });
-      if (steps.length === 2) {
-        const [left, right] = steps.map((step) => step.getBoundingClientRect()).sort((a, b) => a.left - b.left);
-        if (left.right > 0 && right.left < innerWidth) {
-          frames++;
-          minGap = Math.min(minGap, right.left - left.right);
-        }
-      }
-      requestAnimationFrame(measure);
-    };
-    measure();
-    return () => ({ frames, minGap });
-  });
-  for (const [button, name] of [
-    [next, 'Updates'],
-    [page.getByRole('button', { name: 'Back', exact: true }), 'Performance'],
-  ] as const) {
-    await button.click();
-    await expect(page.locator('.orbis-setup-step[data-present="true"]')).toContainText(name);
-    await expect(page.locator('.orbis-setup-step')).toHaveCount(1);
-  }
-  const { frames, minGap } = await sample.evaluate((read) => read());
-  if (!(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches))) expect(frames).toBeGreaterThan(0);
-  expect(minGap).toBeGreaterThanOrEqual(0);
-});
-
 test('a dashboard reload keeps the original loader when the status check finishes mid-animation', async ({ page }) => {
   test.skip(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), 'No animated scan with reduced motion');
   await page.goto('/dashboard');

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { setupPreparationMinimum, startupPhaseDelay, waitForSignInDot, waitForStartupFormation } from './startup-timing';
+import { startupPhaseDelay, waitForSignInDot, waitForStartupFormation } from './startup-timing';
 
 test('workspace and setup wait for actual cluster completion and can cancel their handover', async () => {
   let finish = () => {};
@@ -40,13 +40,11 @@ test('a stalled logo cannot hold a ready workspace or reveal twice when it resum
 });
 
 test('every Home landing blends for1200ms and other destinations use420ms, with no reduced-motion delay', () => {
-  expect(setupPreparationMinimum).toBe(1600);
-  expect(startupPhaseDelay('circle', true, false)).toBe(1700);
   expect(startupPhaseDelay('finishing', true, false)).toBe(200);
   expect(startupPhaseDelay('revealing', true, false)).toBe(1200);
   expect(startupPhaseDelay('revealing', false, false)).toBe(420);
   for (const landing of [false, true])
-    for (const phase of ['circle', 'finishing', 'revealing'] as const) expect(startupPhaseDelay(phase, landing, true)).toBe(0);
+    for (const phase of ['finishing', 'revealing'] as const) expect(startupPhaseDelay(phase, landing, true)).toBe(0);
 });
 
 test('reset leaves a second of black after the 220ms fade only when setup is ready', () => {

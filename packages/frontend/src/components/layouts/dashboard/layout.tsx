@@ -39,7 +39,7 @@ import { TailscaleAccessControl } from '@/desktop/tailscale-control';
 import { IconApps, IconLogout, IconMoon, IconSun } from '@tabler/icons-react';
 import { DesktopRouteContent, hasOwnHeading } from './route-content';
 import { RestartUpdateCover, useLogout } from './session';
-import { Activity, lazy, Suspense, useLayoutEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
+import { Activity, lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
 import { Link, useLocation, useMatches, useNavigation } from 'react-router';
 import '@/desktop/category-styles.css';
 import './layout.css';
@@ -48,8 +48,8 @@ import '@/desktop/phone.css';
 import { useBodyMark } from '@/lib/body-mark';
 
 const ThemedDashboard = lazy(() => import('@/modules/themes/workspace/themed-dashboard'));
+const SetupBridge = lazy(() => import('@/components/setup/setup-bridge').then((module) => ({ default: module.SetupBridge })));
 const LiveThemeSound = lazy(() => import('@/modules/interface-theme/live-theme-sound'));
-const Welcome = lazy(() => import('@/components/welcome/welcome').then((module) => ({ default: module.Welcome })));
 
 const themeBroke = (error: unknown) => {
   void import('@/modules/themes/loader/theme-loader').then(({ failTheme }) => failTheme(error));
@@ -120,6 +120,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
   }, [pendingDestination, routeNavigation.state, routeNavigation.formMethod, location.pathname, location.search, location.hash]);
   const { loggingOff, handleLogout } = useLogout();
   const [setupPrompt, setSetupPrompt] = useState<{ epoch: object; content: ReactNode } | null>(null);
+  const showSetupPrompt = useCallback((content: ReactNode) => setSetupPrompt(content ? { epoch: sessionEpoch, content } : null), [sessionEpoch]);
   const desktop = useRef<HTMLDivElement>(null);
   useBodyMark('orbis-theme');
   useEscapeBack(!requiresOnboarding && !loggingOff);
@@ -250,7 +251,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
   if (requiresOnboarding)
     return (
       <Suspense fallback={<DashboardLayoutSuspense />}>
-        <Welcome showSetupPrompt={(content) => setSetupPrompt(content ? { epoch: sessionEpoch, content } : null)} />
+        <SetupBridge showSetupPrompt={showSetupPrompt} />
       </Suspense>
     );
 

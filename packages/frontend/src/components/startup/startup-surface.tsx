@@ -57,10 +57,6 @@ export function StartupSurface({
   initial = false,
   freshAppearance = false,
   setupSpace = false,
-  textOnly = false,
-  prepareWallpaper = false,
-  setupHandoff = false,
-  setupSigningIn = false,
   landing = false,
   workspaceEntrance = false,
   morph = null,
@@ -68,7 +64,6 @@ export function StartupSurface({
   expandingAuth = false,
   resetLabel,
   progress,
-  firstBoot = false,
   formationOwner,
   children,
 }: {
@@ -85,10 +80,6 @@ export function StartupSurface({
   initial?: boolean;
   freshAppearance?: boolean;
   setupSpace?: boolean;
-  textOnly?: boolean;
-  prepareWallpaper?: boolean;
-  setupHandoff?: boolean;
-  setupSigningIn?: boolean;
   landing?: boolean;
   workspaceEntrance?: boolean;
   morph?: SessionMorph | null;
@@ -96,7 +87,6 @@ export function StartupSurface({
   expandingAuth?: boolean;
   resetLabel?: string;
   progress?: number;
-  firstBoot?: boolean;
   formationOwner?: object;
   children?: ReactNode;
 }) {
@@ -153,12 +143,10 @@ export function StartupSurface({
   // The card, circle and wallpaper are one captured scene. Keep its palette
   // with it until the ready destination is revealed by the same crossfade.
   const captured = signingIn ? morph?.appearance : undefined;
-  const current = standalone
-    ? null
-    : (captured?.choice ?? appearance ?? (fresh || setupSpace || setupSigningIn ? (serverAppearance ?? cached) : cached));
+  const current = standalone ? null : (captured?.choice ?? appearance ?? (fresh || setupSpace ? (serverAppearance ?? cached) : cached));
   const mode = useResolvedColourMode(current?.mode ?? 'system');
   useBodyMark('orbis-theme', Boolean(current));
-  useSessionWallpaperInk(surface, Boolean(morph || signingIn || setupSigningIn || loggingOff || resumingLogout));
+  useSessionWallpaperInk(surface, Boolean(morph || signingIn || loggingOff || resumingLogout));
   useLayoutEffect(() => {
     if (!morph || !surface.current || !galaxy.current || morph.cancelled) return;
     const element = galaxy.current;
@@ -190,17 +178,14 @@ export function StartupSurface({
   // Nobody sees what stands behind the first screen of a theme, so it is not loaded either.
   const isBehind = useFirstScreenIsUp();
   const themed = Boolean(useLook()?.theme) || isBehind;
-  const workspaceSpace =
-    !morph && !firstBoot && !setupSpace && !setupHandoff && !loggingOff && !resumingLogout && !status && !needsDetail && progress === undefined;
-  const scanning = !setupSigningIn && !morph && !loggingOff && !resumingLogout && !signingIn && !needsDetail && progress === undefined;
+  const workspaceSpace = !morph && !setupSpace && !loggingOff && !resumingLogout && !status && !needsDetail && progress === undefined;
+  const scanning = !morph && !loggingOff && !resumingLogout && !signingIn && !needsDetail && progress === undefined;
   const percentage = formationProgress(progress);
   const title =
     resetting && !needsDetail
       ? resetTitle
-      : setupSigningIn
-        ? 'Signing in'
-        : ((needsDetail ? (label ?? status?.title) : (status?.title ?? label)) ??
-          (loggingOff || resumingLogout ? 'Logging off' : signingIn ? 'Signing in' : setupSpace ? 'Preparing Orbis' : 'Loading your workspace'));
+      : ((needsDetail ? (label ?? status?.title) : (status?.title ?? label)) ??
+        (loggingOff || resumingLogout ? 'Logging off' : signingIn ? 'Signing in' : setupSpace ? 'Preparing Orbis' : 'Loading your workspace'));
   const message =
     status?.message ??
     (setupSpace
@@ -213,15 +198,11 @@ export function StartupSurface({
     <div
       ref={surface}
       {...screen.whole}
-      className={`orbis-startup orbis-startup-redesigned orbis-startup-loading-space${morph ? ' orbis-startup-session' : ''}${current ? ' orbis-theme' : ''}${setupSpace || setupHandoff ? ' orbis-startup-setup-space' : ''}${loggingOff ? ' orbis-logout-surface' : signingIn ? ' orbis-login-surface' : ''}${overlay ? ' orbis-startup-overlay' : ''}`}
-      data-session-state={loggingOff || resumingLogout ? 'logging-out' : signingIn || setupSigningIn ? 'signing-in' : status ? 'updating' : 'loading'}
+      className={`orbis-startup orbis-startup-redesigned orbis-startup-loading-space${morph ? ' orbis-startup-session' : ''}${current ? ' orbis-theme' : ''}${setupSpace ? ' orbis-startup-setup-space' : ''}${loggingOff ? ' orbis-logout-surface' : signingIn ? ' orbis-login-surface' : ''}${overlay ? ' orbis-startup-overlay' : ''}`}
+      data-session-state={loggingOff || resumingLogout ? 'logging-out' : signingIn ? 'signing-in' : status ? 'updating' : 'loading'}
       data-themed={themed || undefined}
-      data-first-boot={firstBoot || undefined}
-      data-text-only={textOnly || undefined}
       data-workspace-space={workspaceSpace || undefined}
       data-centered-loading={!needsDetail || undefined}
-      data-setup-handoff={setupHandoff || undefined}
-      data-setup-sign-in={setupSigningIn || undefined}
       data-landing={landing || undefined}
       data-workspace-entrance={workspaceEntrance || undefined}
       data-expanding-auth={expandingAuth || undefined}
@@ -256,15 +237,15 @@ export function StartupSurface({
           <div className="desktop-wallpaper-shade" />
           <div className="desktop-wallpaper-dim" />
         </div>
-      ) : (!setupSpace || prepareWallpaper || landing || morph) && current ? (
+      ) : (!setupSpace || landing || morph) && current ? (
         <WallpaperLayer choice={current} />
       ) : null}
       {themed ? null : resetting && !needsDetail && !morph ? (
         resetPhase === 'accepted' && <ResetSky elapsed={elapsed} />
-      ) : morph || resetting ? null : workspaceSpace && !setupSigningIn && !signingIn ? (
+      ) : morph || resetting ? null : workspaceSpace && !signingIn ? (
         <div className="orbis-interstellar orbit-sky" aria-hidden="true" />
       ) : (
-        <InterstellarBackdrop variant={setupSpace || setupSigningIn ? 'nebula' : 'ambient'} />
+        <InterstellarBackdrop variant={setupSpace ? 'nebula' : 'ambient'} />
       )}
       <div className="orbis-startup-content">
         <div
@@ -277,15 +258,14 @@ export function StartupSurface({
           }
           aria-hidden="true"
         >
-          {resetting || textOnly || themed ? null : (
+          {resetting || themed ? null : (
             <StartupMark
               {...screen.icon}
               ready={morphVisible}
               label={title}
               formationOwner={morph ?? formationOwner}
-              formationPhase={setupSigningIn ? 'setup' : undefined}
               assemble={!morph && !resetting && !status && !needsDetail && progress === undefined}
-              variant={morph || setupSigningIn ? 'session' : firstBoot ? 'setup' : 'workspace'}
+              variant={morph ? 'session' : 'workspace'}
             />
           )}
         </div>

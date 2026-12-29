@@ -34,9 +34,6 @@
 :root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .orbis-startup-mark {
   transition: none;
 }
-:where(.orbis-startup-mark[data-variation="setup"]) > .orbis-startup-orbit {
-  display: none;
-}
 .orbis-startup-orbit {
   position: absolute;
   inset: 0;

@@ -5,11 +5,11 @@ import { AuthLayout } from '../layouts/auth/layout';
 
 export default function UnauthenticatedRoute() {
   const { pathname } = useLocation();
-  const setup = pathname === '/register';
   useEffect(() => rememberLogout(false), []);
+  if (pathname === '/register') return <Outlet />;
   return (
-    <Suspense fallback={<AuthLayout setup={setup} />}>
-      <AuthLayout setup={setup}>
+    <Suspense fallback={<AuthLayout />}>
+      <AuthLayout>
         <Outlet />
       </AuthLayout>
     </Suspense>

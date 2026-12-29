@@ -261,7 +261,7 @@ export function SetupRestoreSteps({ onActivityChange, back }: Props) {
                 restore.mutate({ history: history.history, moment: moment.id, confirmation: 'replace-server' });
               }}
             >
-              <dl className="orbis-setup-review">
+              <dl className="setup-restore-review">
                 <div>
                   <dt>Saved</dt>
                   <dd>

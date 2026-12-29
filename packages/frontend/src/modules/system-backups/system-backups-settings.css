@@ -204,7 +204,6 @@ body[data-motion="reduced"] :is(.system-backups-form, .system-backups-job),
 .system-backups-window-body[data-reduced="true"] :is(.system-backups-form, .system-backups-job),
 :root[data-orbis-effects="low"] .system-backups-settings .alert-danger,
 body[data-motion="reduced"] .system-backups-settings .alert-danger,
-.orbis-setup[data-reduced="true"] .system-backups-settings .alert-danger,
 .system-backups-settings[data-reduced="true"] :is(.system-backups-form, .system-backups-job, .alert-danger),
 :root[data-orbis-effects="low"] .system-backups-settings :is(.system-backups-form, .system-backups-job) {
   animation: none;

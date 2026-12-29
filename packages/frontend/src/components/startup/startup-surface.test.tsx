@@ -72,7 +72,7 @@ test('login keeps the whole captured scene while a different client preference w
 });
 
 test('setup and ordinary loading show one status and a scan without duplicate branding or an invented percentage', () => {
-  const setup = renderToStaticMarkup(<StartupSurface setupSpace firstBoot label="Preparing Orbis" />);
+  const setup = renderToStaticMarkup(<StartupSurface setupSpace label="Preparing Orbis" />);
   expect(setup).toContain('orbis-startup-setup-space');
   expect(setup).toContain('data-known="false"');
   expect(setup).not.toContain('aria-valuenow=');
@@ -88,19 +88,6 @@ test('setup and ordinary loading show one status and a scan without duplicate br
   expect(ordinary).toContain('Loading your workspace');
   expect(ordinary).toContain('data-centered-loading="true"');
   expect(setup).toContain('data-centered-loading="true"');
-});
-
-test('registration uses the setup sky and a single labelled scan without the logo', () => {
-  for (const label of ['Starting Orbis', 'Preparing setup']) {
-    const page = renderToStaticMarkup(<StartupSurface initial overlay setupSpace textOnly label={label} />);
-    expect(page).toContain('data-text-only="true"');
-    expect(page).toContain('data-scene="nebula"');
-    expect(page).toContain(`aria-label="${label}"`);
-    expect(page.match(/<progress /g)).toHaveLength(1);
-    expect(page).not.toContain('orbis-startup-mark');
-    expect(page).not.toContain('orbis-logo-dot-group');
-    expect(page).not.toContain('Loading your workspace');
-  }
 });
 
 test('initial loading uses the black starfield and shared scanning light without particles', () => {
@@ -137,25 +124,18 @@ test('measured loading uses a real progress bar and percentage while leaving the
 
 test('workspace and first setup use the same dot mark while measured operations keep the product mark intact', () => {
   const workspace = renderToStaticMarkup(<StartupSurface />);
-  const setup = renderToStaticMarkup(<StartupSurface setupSpace firstBoot label="Preparing Orbis" />);
+  const setup = renderToStaticMarkup(<StartupSurface setupSpace label="Preparing Orbis" />);
   expect(workspace).toContain('data-variation="workspace"');
   expect(workspace.match(/class="orbis-logo-dot-group"/g)).toHaveLength(16);
   expect(workspace).not.toContain('data-animated="true"');
   expect(setup.match(/class="orbis-logo-dot-group"/g)).toHaveLength(16);
-  expect(setup).toContain('data-variation="setup"');
+  expect(setup).toContain('data-variation="workspace"');
   expect(setup).toContain('orbis-interstellar');
   expect(setup).not.toContain('orbis-interstellar-near');
   expect(setup).toContain('orbis-startup-scan');
   expect(setup).not.toContain('loading-galaxy-particles');
-  expect(setup).toContain('data-first-boot="true"');
   expect(setup).not.toContain('data-stream=');
   expect(setup).not.toContain('data-animated="true"');
-});
-
-test('ordinary palette/setup checks do not start the first-boot choreography', () => {
-  const checking = renderToStaticMarkup(<StartupSurface setupSpace label="Preparing Orbis" />);
-  expect(checking).toContain('data-variation="workspace"');
-  expect(checking).not.toContain('loading-galaxy-space');
 });
 
 test('loading keeps the selected light or dark appearance', () => {
@@ -260,25 +240,6 @@ test('workspace reveal waits for both the loading cover and the destination wall
   expect(calls).toBe(2);
 });
 
-test('setup landing keeps its stage and space while preparing wallpaper without a fake percentage', () => {
-  const preparing = renderToStaticMarkup(
-    <StartupSurface setupSpace prepareWallpaper appearance={defaultDesktopPreferences} label="Preparing Orbis" />,
-  );
-  expect(preparing).toContain('desktop-wallpaper-layer');
-  expect(preparing).toContain('orbis-startup-mark');
-  const handoff = renderToStaticMarkup(
-    <StartupSurface setupSpace landing revealing completing prepareWallpaper label="Preparing Orbis" appearance={defaultDesktopPreferences} />,
-  );
-  expect(handoff).toContain('data-landing="true"');
-  expect(handoff).toContain('orbis-startup-setup-space');
-  expect(handoff).toContain('desktop-wallpaper-layer');
-  expect(handoff).toContain('orbis-startup-mark');
-  expect(handoff).toContain('orbis-session-galaxy');
-  expect(handoff).not.toContain('aria-valuenow="100"');
-  expect(handoff).not.toContain('Loading your workspace');
-  expect(handoff).toContain('Preparing Orbis');
-});
-
 test('loading keeps an actual failure message and retry action visible', () => {
   const error = renderToStaticMarkup(
     <StartupSurface status={{ title: 'Connection unavailable', message: 'The server has not confirmed completion.' }}>
@@ -292,20 +253,9 @@ test('loading keeps an actual failure message and retry action visible', () => {
   expect(error).not.toContain('data-centered-loading');
 });
 
-test('the setup handoff keeps one space scene while the existing mark becomes the signing-in galaxy', () => {
-  const circle = renderToStaticMarkup(<StartupSurface setupSpace setupSigningIn appearance={defaultDesktopPreferences} />);
-  expect(circle).toContain('data-setup-sign-in="true"');
-  expect(circle).toContain('Signing in');
-  expect(circle).toContain('data-variation="session"');
-  expect(circle).toContain('orbis-startup-orbit');
-  expect(circle).toContain('/startup/interstellar-v2-3840.webp 3840w');
-  expect(circle).toContain('/startup/interstellar-v2-5120.webp 5120w');
-  expect(circle).not.toContain('orbis-startup-scan');
-});
-
 test('all sign-in and sign-out paths share session text state without an inherited palette colour', () => {
   for (const appearance of ['light', 'dark'] as const) {
-    for (const props of [{ signingIn: true }, { setupSpace: true, setupSigningIn: true }, { loggingOff: true }]) {
+    for (const props of [{ signingIn: true }, { loggingOff: true }]) {
       const markup = renderToStaticMarkup(
         <StartupSurface {...props} appearance={{ ...defaultDesktopPreferences, mode: appearance, preset: 'stone' }} />,
       );

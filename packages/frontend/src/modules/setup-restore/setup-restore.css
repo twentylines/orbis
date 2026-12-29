@@ -89,3 +89,29 @@
 .setup-restore-actions > .btn {
   min-height: 48px;
 }
+.setup-restore-review {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.setup-restore-review > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-ink) 7%, transparent);
+  line-height: 1.5;
+}
+.setup-restore-review dt {
+  flex: none;
+  color: var(--desktop-muted);
+  font-weight: 400;
+}
+.setup-restore-review dd {
+  min-width: 0;
+  margin: 0;
+  font-weight: 600;
+  text-align: right;
+  overflow-wrap: anywhere;
+}

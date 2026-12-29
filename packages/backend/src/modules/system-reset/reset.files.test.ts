@@ -60,10 +60,11 @@ async function complete() {
     expect(backupMaintenanceActive()).toBe(false);
   });
 }
+const unpair = vi.fn();
 function build(
   users: { getFirstOperator: () => Promise<unknown>; onCredentialsCommitted?: () => Promise<void> } = { getFirstOperator: async () => records[0] },
 ) {
-  const cluster = { transaction: vi.fn(async (change) => change({ id: 'paired-host', invite: { ownerId: 7 } })) };
+  const cluster = { unpair, transaction: vi.fn(async (change) => change({ id: 'paired-host' })) };
   const sync = { transaction: vi.fn(async (_id, change) => change({ revision: 1, receiving: { revision: 1 }, plans: [], receipts: {} })) };
   const config = { get: () => ({ dataDir: root }), setUserSettings: vi.fn() };
   const db = {
@@ -125,7 +126,7 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-it('keeps account security, installed app data, app configs and host trust while resetting user preferences', async () => {
+it('keeps account security, installed app data, app configs and host trust, and leaves the cluster, while resetting user preferences', async () => {
   const preserved = [
     'state/adoption-audit/receipt.json',
     'app-data/store/app/data',
@@ -177,6 +178,7 @@ it('keeps account security, installed app data, app configs and host trust while
   accepted.start();
   accepted.start();
   await complete();
+  expect(unpair).toHaveBeenCalledOnce();
   expect(records[0]).toMatchObject({ password: 'existing-hash', totpEnabled: true, hasSeenWelcome: false, locale: 'en' });
   expect(sessions.destroyAllSessionsByUserId).not.toHaveBeenCalled();
   expect(keys.change).not.toHaveBeenCalled();

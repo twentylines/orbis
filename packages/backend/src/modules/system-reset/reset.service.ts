@@ -201,8 +201,8 @@ export class ResetService {
       }
       setResetStep('settings');
       await this.automatic.resetOrbisPreferences();
+      await this.cluster.unpair();
       await this.cluster.transaction(async (state) => {
-        delete state.invite;
         await this.sync.transaction(state.id, (sync) => {
           sync.revision++;
           sync.receiving = { revision: sync.receiving.revision + 1, userId: null, categories: [], trustRevision: null };

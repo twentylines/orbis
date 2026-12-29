@@ -1,7 +1,5 @@
 export const setupLandingDuration = 1200;
 export const workspaceLandingDuration = 1280;
-export const setupPreparationMinimum = 1600;
-export const setupCircleDuration = 1700;
 
 function waitForMotion(readAnimations: () => Animation[], complete: () => void, stallMs: number) {
   let active = true;
@@ -75,9 +73,9 @@ export function waitForSignInDot(surface: HTMLElement | null, complete: () => vo
   );
 }
 
-export function startupPhaseDelay(phase: 'circle' | 'finishing' | 'revealing', landing: boolean, reduced: boolean, resetHandoff = false) {
+export function startupPhaseDelay(phase: 'finishing' | 'revealing', landing: boolean, reduced: boolean, resetHandoff = false) {
   if (reduced) return 0;
   // Once setup is ready, fade out the reset message and hold black for one second.
   if (resetHandoff && phase === 'finishing') return 1220;
-  return phase === 'circle' ? setupCircleDuration : phase === 'finishing' ? 200 : landing ? setupLandingDuration : 420;
+  return phase === 'finishing' ? 200 : landing ? setupLandingDuration : 420;
 }

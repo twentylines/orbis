@@ -81,12 +81,6 @@ it('login with its picture, title, text and form', () => {
   expect(part('notice.text').textContent).toBe('Wrong password');
 });
 
-it('does not call the first setup a sign-in page', () => {
-  render(within(<AuthLayout setup>Setup</AuthLayout>));
-  expect(parts('login')).toHaveLength(0);
-  expect(parts('card')).toHaveLength(1);
-});
-
 it('login.form of the second step and the help for a lost password', () => {
   const step = (loading: boolean) => <TotpForm onSubmit={nothing} loading={loading} onEdit={nothing} onBack={nothing} />;
   const view = render(step(false));

@@ -897,12 +897,12 @@ html:root body[data-has-orbis-theme] a:where(:not([class]), [class*="-link"], .f
 }
 
 /* Palette changes share one paint, while geometry and interaction motion remain available. */
-:root[data-orbis-colour-switch] *,
-:root[data-orbis-colour-switch] *::before,
-:root[data-orbis-colour-switch] *::after,
-:root[data-orbis-palette-motion] *,
-:root[data-orbis-palette-motion] *::before,
-:root[data-orbis-palette-motion] *::after {
+:root[data-orbis-colour-switch]:not([data-orbis-setup]) *,
+:root[data-orbis-colour-switch]:not([data-orbis-setup]) *::before,
+:root[data-orbis-colour-switch]:not([data-orbis-setup]) *::after,
+:root[data-orbis-palette-motion]:not([data-orbis-setup]) *,
+:root[data-orbis-palette-motion]:not([data-orbis-setup]) *::before,
+:root[data-orbis-palette-motion]:not([data-orbis-setup]) *::after {
   transition-property:
     transform, translate, scale, rotate, opacity, box-shadow, width, height, min-width, max-width, min-height, max-height, padding, margin, flex-basis,
     /* biome-ignore lint/complexity/noImportantStyles: Palette changes must override component colour transitions during the shared palette transition. */
@@ -910,10 +910,10 @@ html:root body[data-has-orbis-theme] a:where(:not([class]), [class*="-link"], .f
 }
 
 /* Keep the home cards, chrome and portalled controls on the same frame. */
-:root[data-orbis-mode-switch],
-:root[data-orbis-mode-switch] *,
-:root[data-orbis-mode-switch] *::before,
-:root[data-orbis-mode-switch] *::after {
+:root[data-orbis-mode-switch]:not([data-orbis-setup]),
+:root[data-orbis-mode-switch]:not([data-orbis-setup]) *,
+:root[data-orbis-mode-switch]:not([data-orbis-setup]) *::before,
+:root[data-orbis-mode-switch]:not([data-orbis-setup]) *::after {
   /* biome-ignore lint/complexity/noImportantStyles: The mode swap must override component transition shorthands. */
   transition: none !important;
 }

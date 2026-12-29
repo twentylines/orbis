@@ -155,6 +155,28 @@ it('uses direct links, settles concurrent changes, catches up, switches main and
   expect((await c.state.read()).peers).toEqual([]);
 });
 
+it('tells every server it can reach when it unpairs, and never waits for the others', async () => {
+  const others = async (node: typeof a) => (await node.state.read()).peers.map(({ id }) => id);
+  await expect(a.state.nameServer('Atlas')).rejects.toThrow('paired already');
+  await c.state.unpair();
+  for (const node of [a, b]) expect(await others(node)).not.toContain(c.id);
+  expect(await c.state.describe()).toMatchObject({ role: 'standalone', servers: [{ local: true }] });
+  await expect(c.state.nameServer('Atlas')).resolves.toEqual({ name: 'Atlas' });
+  await a.group.tick();
+  expect(await others(b)).toEqual([a.id]);
+  away.add(b.id);
+  await a.state.unpair();
+  expect((await a.state.describe()).role).toBe('standalone');
+  away.clear();
+  await b.state.unpair();
+  expect((await b.state.describe()).role).toBe('standalone');
+});
+
+it('sends its members away when the main server unpairs', async () => {
+  await a.state.unpair();
+  for (const node of [a, b, c]) expect((await node.state.describe()).servers).toHaveLength(1);
+});
+
 it('refuses older Orbis and offline transfers before a change, and teaches an offline member the arrangement', async () => {
   old = c.id;
   await expect(equal()).rejects.toThrow('cyan');
