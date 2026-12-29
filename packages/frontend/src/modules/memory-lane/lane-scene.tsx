@@ -14,6 +14,7 @@ import { useDesktopDisplay } from '@/desktop/preferences';
 import { useLook } from '@/modules/themes/active-look';
 import { HomeShot } from './home-shot';
 import { HomeShots } from './home-shots';
+import { awaited } from './journey';
 import { LaneJourney } from './lane-journey';
 import { RestorePopup } from './restore-popup';
 import { LaneSky } from './lane-sky';
@@ -143,10 +144,10 @@ function stopLabel(lane: MemoryLaneController, stop: Stop) {
   return `${dayLabel(moment.at)} ${time(moment.at)}, ${whyLabel(moment, source.appName)}, ${shapeLabel(shape, source.appName)}${incomplete}`;
 }
 
-function railLabel(stop: Stop) {
+function railLabel(stop: Stop, short = false) {
   if (stop.kind === 'now') return 'Now';
   const at = stop.moment.at;
-  return `${daysAgo(at) < 2 ? dayLabel(at) : shortDate(at)} ${time(at)}`;
+  return `${daysAgo(at) < (short ? 1 : 2) ? dayLabel(at) : shortDate(at)} ${time(at)}`;
 }
 
 /** Past desktops receding to one vanishing point. A theme gives it colours, wallpaper and parts; without one it lies in the Orbis orbit sky. */
@@ -170,6 +171,8 @@ export function LaneScene({ lane }: LaneSceneProps) {
   const reducedRef = useRef(reduced);
   reducedRef.current = reduced;
   const [trackHeight, setTrackHeight] = useState(0);
+  const railHeight = useRef(0);
+  railHeight.current = trackHeight;
   const [hover, setHover] = useState<number | null>(null);
   const [menuHost, setMenuHost] = useState<HTMLDivElement | null>(null);
   const host = useCallback((element: HTMLDivElement | null) => {
@@ -198,12 +201,43 @@ export function LaneScene({ lane }: LaneSceneProps) {
   const asking = wanted || returning || wasWanted.current ? (lastAsked.current?.lane ?? null) : null;
   const flying = useRef(false);
   flying.current = journey !== null;
+  const away = journey !== null;
+  // The flight fades over what lies below it.
+  const lastFlight = useRef(journey);
+  if (journey) lastFlight.current = journey;
+  const [fading, setFading] = useState(false);
+  const [flights, setFlights] = useState(0);
+  const wasAway = useRef(away);
+  useLayoutEffect(() => {
+    if (wasAway.current === away) return;
+    wasAway.current = away;
+    setFading(!away);
+    if (away) return;
+    const timer = window.setTimeout(() => {
+      setFading(false);
+      setFlights((number) => number + 1);
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [away]);
+  // Preparing the flight takes several frames, so it is done while the popup rests.
+  const [prepared, setPrepared] = useState(false);
+  useEffect(() => {
+    if (!wanted || theme) return;
+    const timer = window.setTimeout(() => setPrepared(true), 520);
+    return () => {
+      window.clearTimeout(timer);
+      setPrepared(false);
+    };
+  }, [wanted, theme]);
+  const flight = journey ?? (fading || wasAway.current ? lastFlight.current : prepared ? awaited(lane.sheet, stops) : null);
   const motion = useRef({
     spread: new Spring(1, 170, 2 * 0.86 * Math.sqrt(170)),
     dive: new Spring(0, 170, 2 * 0.86 * Math.sqrt(170)),
     pointer: { x: 0, y: 0, cx: 0, cy: 0 },
     raf: 0,
     last: 0,
+    /** Moments came or went, so the cards have other places without having moved. */
+    recount: false,
     dragging: false,
     dragAt: 0,
     near: -1,
@@ -214,6 +248,8 @@ export function LaneScene({ lane }: LaneSceneProps) {
     leaving: false,
     entering: true,
     hover: null as number | null,
+    /** The stop a restore passes on its way, instead of the one in front. */
+    passed: null as number | null,
     held: [] as Animation[],
     swap: null as Animation | null,
     onSettle: null as null | (() => void),
@@ -259,9 +295,12 @@ export function LaneScene({ lane }: LaneSceneProps) {
 
   const ticks = useRef<HTMLElement[]>([]);
   const lastRail = useRef('');
-  const renderRail = useCallback((c: number) => {
-    const focus = motion.current.hover ?? c;
-    const key = `${focus.toFixed(3)}`;
+  const curText = useRef<HTMLSpanElement>(null);
+  const renderRail = useCallback((front: number) => {
+    const { passed } = motion.current;
+    const c = passed ?? front;
+    const focus = passed ?? motion.current.hover ?? c;
+    const key = `${focus.toFixed(3)}${passed === null ? '' : 'p'}`;
     if (key === lastRail.current) return;
     lastRail.current = key;
     const max = geometryRef.current.phone ? 1.9 : 2.6;
@@ -271,6 +310,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
     const from = Math.max(0, Math.floor(focus) - 7);
     const to = Math.min(ticks.current.length - 1, Math.ceil(focus) + 7);
     ticks.current.forEach((tick, at) => {
+      tick.toggleAttribute('data-passed', passed !== null && at <= passed + 0.02);
       if (at < from - 1 || at > to + 1) {
         if (tick.style.transform) tick.style.transform = '';
         return;
@@ -279,10 +319,21 @@ export function LaneScene({ lane }: LaneSceneProps) {
       tick.style.transform = `translateY(-50%) scaleX(${(1 + max * Math.exp(-(distance * distance) / 3.2)).toFixed(3)})`;
     });
     const cursor = track.current?.querySelector<HTMLElement>('.ml-cur');
-    const height = track.current?.clientHeight ?? 0;
+    const height = railHeight.current;
     if (cursor && height)
       cursor.style.transform = `translateY(${tickY(Math.max(0, Math.min(laneRef.current.count - 1, c)), laneRef.current.count, height).toFixed(2)}px)`;
   }, []);
+
+  const onPass = useCallback(
+    (at: number | null) => {
+      motion.current.passed = at;
+      renderRail(laneRef.current.travel.value);
+      const stop = at === null ? undefined : laneRef.current.stops[Math.round(at)];
+      const label = stop ? railLabel(stop, true) : '';
+      if (curText.current && curText.current.textContent !== label) curText.current.textContent = label;
+    },
+    [renderRail],
+  );
 
   // ---------- one frame ----------
   const render = useCallback(
@@ -348,6 +399,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
   const tick = useCallback(
     (now: number) => {
       motion.current.raf = 0;
+      motion.current.recount = false;
       const dt = frameSeconds(now, motion.current.last);
       motion.current.last = now;
       const still = reducedRef.current;
@@ -504,9 +556,9 @@ export function LaneScene({ lane }: LaneSceneProps) {
     if (motion.current.leaving || !element) return;
     motion.current.leaving = true;
     const { travel, closeSheet, back, view } = laneRef.current;
-    // After a flight the moment stays in front until the page grows out of it.
-    if (flying.current) travel.snap(0);
-    else closeSheet();
+    // After a flight the restored Home stays in front until the page grows out of it.
+    const landed = flying.current;
+    if (!landed) closeSheet();
     if (view !== 'lane') back();
     const finish = () => {
       if (element.isConnected) laneRef.current.leave();
@@ -549,6 +601,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       fade(stage.current, { duration: 120, delay: wait + 60 });
       grow.finished.then(finish, finish);
     };
+    if (landed) return collapse();
     travel.target = 0;
     travel.stiffness = TRAVEL;
     travel.damping = 2 * 0.8 * Math.sqrt(TRAVEL);
@@ -565,9 +618,9 @@ export function LaneScene({ lane }: LaneSceneProps) {
     travel.snap(0);
     setIndex(0);
     closeSheet();
+    stage.current?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: 'ease-out' });
     root.current?.focus({ preventScroll: true });
   }, []);
-  const away = journey !== null;
   useEffect(() => {
     if (!away) return;
     if (laneRef.current.view !== 'lane') laneRef.current.back();
@@ -584,10 +637,16 @@ export function LaneScene({ lane }: LaneSceneProps) {
     } else kick();
   }, [lane.view, kick, render]);
 
+  const drawnStops = useRef(stops);
   // Cards that were just added lie in front of everything until they are drawn, so this cannot wait for the next frame.
   // biome-ignore lint/correctness/useExhaustiveDependencies: New stops, a new front or a new rail height draw at once.
   useLayoutEffect(() => {
     lastRail.current = '';
+    if (drawnStops.current !== stops) {
+      drawnStops.current = stops;
+      motion.current.recount = true;
+    }
+    if (motion.current.recount) past.current = new WeakMap();
     render();
     kick();
   }, [stops, index, trackHeight, render, kick]);
@@ -846,7 +905,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
         {shots ? (
           <ErrorBoundary fallback={null} onError={() => shots.fail()}>
             <Suspense>
-              <HomeStage source={source} stops={stops} index={index} shots={shots} travel={lane.travel} />
+              <HomeStage source={source} stops={stops} index={index} shots={shots} travel={lane.travel} only={journey?.moment.id} />
             </Suspense>
           </ErrorBoundary>
         ) : null}
@@ -932,7 +991,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
             </button>
           )}
         </header>
-        <nav part="lane.timeline" className="ml-rail ml-chrome" aria-label="Timeline">
+        <nav part="lane.timeline" className="ml-rail ml-chrome" aria-label="Timeline" inert={away}>
           <button
             part="button"
             type="button"
@@ -1016,7 +1075,11 @@ export function LaneScene({ lane }: LaneSceneProps) {
                 })
               : null}
             <span className="ml-cur">
-              <span className="ml-cur-text">{currentStop ? railLabel(currentStop) : ''}</span>
+              {flight && flight.phase !== 'waiting' ? (
+                <span className="ml-cur-text" key="passed" ref={curText} />
+              ) : (
+                <span className="ml-cur-text">{currentStop ? railLabel(currentStop) : ''}</span>
+              )}
             </span>
             {hover !== null && hover !== index && trackHeight && stops[hover] ? (
               <span className="ml-hov" style={{ transform: `translateY(${Math.round(tickY(hover, count, trackHeight))}px)` }}>
@@ -1035,7 +1098,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
             <IconChevronDown size={18} aria-hidden="true" />
           </button>
         </nav>
-        <div className="ml-strip ml-chrome">
+        <div className="ml-strip ml-chrome" inert={away}>
           {current.kind === 'now' ? (
             <>
               <div className="ml-strip-text">
@@ -1111,28 +1174,39 @@ export function LaneScene({ lane }: LaneSceneProps) {
             </>
           )}
         </div>
-        {lane.view === 'inside' && !journey ? <MomentContents lane={lane} phone={g.phone} /> : null}
-        {lane.view === 'files' && !journey ? <MomentFiles lane={lane} phone={g.phone} /> : null}
-        {journey ? (
-          <LaneJourney
-            lane={lane}
-            journey={journey}
-            slot={g}
-            reduced={reduced}
-            shots={shots}
-            ready={() => !motion.current.entering}
-            onArrive={leave}
-            onStay={stay}
-          />
-        ) : null}
-        {asking ? (
-          <>
-            {/* biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes the popup as well. */}
-            {/* biome-ignore lint/a11y/noStaticElementInteractions: The scrim is only a pointer shortcut for Escape. */}
-            <div className="ml-scrim" data-state={closing ? 'closed' : 'open'} onClick={() => lane.closeSheet()} />
-            <RestorePopup lane={asking} phone={g.phone} themed={Boolean(theme)} closing={closing} />
-          </>
-        ) : null}
+        {/* What comes and goes has its own box, or the browser works out the styles of the whole lane again. */}
+        <div className="ml-over">
+          {lane.view === 'inside' && !journey ? <MomentContents lane={lane} phone={g.phone} /> : null}
+          {lane.view === 'files' && !journey ? <MomentFiles lane={lane} phone={g.phone} /> : null}
+        </div>
+        <div className="ml-over">
+          {flight ? (
+            <LaneJourney
+              key={flights}
+              lane={lane}
+              journey={flight}
+              slot={g}
+              reduced={reduced}
+              shots={shots}
+              fading={!journey && flight.phase !== 'waiting'}
+              ready={() => !motion.current.entering && motion.current.dive.value < 0.01}
+              pointer={() => [motion.current.pointer.cx, motion.current.pointer.cy]}
+              onPass={onPass}
+              onArrive={leave}
+              onStay={stay}
+            />
+          ) : null}
+        </div>
+        <div className="ml-over">
+          {asking ? (
+            <>
+              {/* biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes the popup as well. */}
+              {/* biome-ignore lint/a11y/noStaticElementInteractions: The scrim is only a pointer shortcut for Escape. */}
+              <div className="ml-scrim" data-state={closing ? 'closed' : 'open'} onClick={() => lane.closeSheet()} />
+              <RestorePopup lane={asking} phone={g.phone} themed={Boolean(theme)} closing={closing} />
+            </>
+          ) : null}
+        </div>
         <p className="ml-sr" aria-live="polite">
           {currentStop ? stopLabel(lane, currentStop) : ''}
         </p>

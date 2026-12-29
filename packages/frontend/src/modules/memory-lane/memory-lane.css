@@ -90,6 +90,10 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   flex: 1;
 }
 
+.ml-over {
+  display: contents;
+}
+
 /* ---------- space ---------- */
 .ml-space[aria-hidden] {
   position: absolute;

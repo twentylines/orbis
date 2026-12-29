@@ -3,10 +3,10 @@ import type { History, PutBack, Restore, Stop, Target } from './lane-model';
 
 /**
  * A put back as a flight back in time. `saving` waits in the present while a moment is added first, `returning` flies forward
- * again because the server takes the put back back.
+ * again because the server takes the put back back. `waiting` only prepares the flight while the popup still asks.
  */
 export type Journey = {
-  phase: 'saving' | 'travelling' | 'returning' | 'arrived' | 'failed';
+  phase: 'waiting' | 'saving' | 'travelling' | 'returning' | 'arrived' | 'failed';
   target: Target;
   moment: HistoryMoment;
   restore: Restore | null;
@@ -45,6 +45,13 @@ export function journeyOf(sheet: PutBack | null, stops: readonly Stop[], restore
   const phase =
     restore?.status === 'succeeded' ? 'arrived' : restore?.status === 'rolled-back' ? 'failed' : restore?.undoing ? 'returning' : 'travelling';
   return { phase, target, moment, restore, progress: travelled(restore) };
+}
+
+/** The flight the popup asks about, so it can be drawn before it leaves. */
+export function awaited(sheet: PutBack | null, stops: readonly Stop[]): Journey | null {
+  if (!sheet) return null;
+  const stop = stops.find((each) => each.kind === 'moment' && each.moment.id === sheet.target.moment);
+  return stop?.kind === 'moment' ? { phase: 'waiting', target: sheet.target, moment: stop.moment, restore: null, progress: 0 } : null;
 }
 
 /** The put back that already runs when the lane opens, for example after this page was closed meanwhile. */

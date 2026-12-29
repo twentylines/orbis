@@ -205,8 +205,15 @@ function Past({ job, shots, source, onDone }: { job: HomeJob; shots: HomeShots; 
 }
 
 /** Draws the Home of every moment around the one in front, one after the other and out of sight. */
-type StageProps = { source: LaneSource; stops: readonly Stop[]; index: number; shots: HomeShots; travel: Spring };
-export function HomeStage({ source, stops, index, shots, travel }: StageProps) {
+type StageProps = {
+  source: LaneSource;
+  stops: readonly Stop[];
+  index: number;
+  shots: HomeShots;
+  travel: Spring /** A restore runs, so only its moment is drawn. */;
+  only?: string;
+};
+export function HomeStage({ source, stops, index, shots, travel, only }: StageProps) {
   const client = useQueryClient();
   const { preferences } = useDesktopPreferences();
   const [job, setJob] = useState<HomeJob | null>(null);
@@ -222,7 +229,8 @@ export function HomeStage({ source, stops, index, shots, travel }: StageProps) {
     const wanted = stops
       .map((stop, at) => ({ stop, away: at < index ? (index - at) * 2 : at - index }))
       .filter(
-        (entry): entry is { stop: MomentStop; away: number } => entry.stop.kind === 'moment' && entry.away <= 8 && !shots.exact(entry.stop.moment.id),
+        (entry): entry is { stop: MomentStop; away: number } =>
+          entry.stop.kind === 'moment' && (only ? entry.stop.moment.id === only : entry.away <= 8) && !shots.exact(entry.stop.moment.id),
       )
       .map((entry) => ({ ...entry, lent: Number(shots.find(entry.stop.moment.id) !== undefined) }))
       .sort((a, b) => a.lent - b.lent || a.away - b.away);
@@ -275,7 +283,7 @@ export function HomeStage({ source, stops, index, shots, travel }: StageProps) {
     return () => {
       current = false;
     };
-  }, [job, round, stops, index, shots, client]);
+  }, [job, round, stops, index, shots, client, only]);
   return job ? (
     <ErrorBoundary
       fallback={null}

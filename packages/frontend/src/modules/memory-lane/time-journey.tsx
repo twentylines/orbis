@@ -1,162 +1,199 @@
-import { ProgressNumber } from '@/components/progress-number/progress-number';
 import './time-journey.css';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { clamp, frameSeconds, mix, smooth, Spring } from '@/desktop/spring';
 import type { Journey } from './journey';
-import { TimeGalaxy, type GalaxyView } from './time-galaxy';
-import { time, weekdayDate } from './lane-words';
+import { longDate } from './lane-words';
+import { MOST_MOMENTS, paintedTint, TimeSpace } from './time-space';
 
-export type JourneySlot = { left: number; top: number; w: number; h: number; vw: number; vh: number; phone: boolean };
+export type JourneySlot = { w: number; h: number };
 type Props = {
   slot: JourneySlot;
   phase: Journey['phase'];
   progress: number;
-  /** The number below: the saving first, then the restore. */
-  percent: number;
-  /** When it began and where it goes. Without a destination only the galaxy and the words are there. */
-  from: number;
-  to: number | null;
+  /** When each stop of the timeline was, from now into the past, and which of them the flight goes to. */
+  times: readonly number[];
+  to: number;
   reduced: boolean;
-  /** Whether the lane has opened, so the flight does not leave before it. */
-  ready?: () => boolean;
-  /** The window that falls into the galaxy: the moment, the present, or none because it already runs. */
+  /** Whether the front window rests in its place, so the flight does not leave before it. */
+  ready: () => boolean;
+  pointer: () => readonly [number, number];
+  /** The stop that is passed right now, for the timeline. `null` once the flight is over. */
+  onPass: (at: number | null) => void;
+  /** The window that leaves: the moment, the present, or none because the restore already runs. */
   start: 'moment' | 'now' | 'way';
-  /** How far the moment already fills the screen, from its slot at 0 to all of it at 1. */
-  zoom?: number;
-  destination?: ReactNode;
-  present?: ReactNode;
-  title: ReactNode;
-  detail: string;
-  /** Sits in the corner while the flight goes on. */
-  corner?: ReactNode;
-  /** Takes the place of the flight once it has landed, in the past or back in the present. */
-  landed?: ReactNode;
+  destination: ReactNode;
+  present: ReactNode;
+  /** The line below the frame, with how far the flight is in percent and whether it has landed. */
+  children: (shown: number, landed: boolean) => ReactNode;
 };
 
-const PACE = 0.42;
+const LEAVE = 1.35;
+const DIVE = 1.7;
+const RETURN = 1.2;
+const PACE = 0.23;
 const THIRD = (Math.PI * 2) / 3;
-const damping = (stiffness: number, ratio = 1) => 2 * ratio * Math.sqrt(stiffness);
+/** How far apart the saved moments are on the way, and how near one is when it is passed. */
+const APART = 0.62;
+const PASSED = 0.22;
 
-const viewOf = ({ vw, vh, phone }: JourneySlot): GalaxyView => ({
-  width: vw,
-  height: vh,
-  x: vw / 2,
-  y: vh * (phone ? 0.37 : 0.385),
-  reach: Math.min(vh * 0.235, vw * (phone ? 0.36 : 0.2)),
-  phone,
-});
+/** Evenly spread stops between now and the destination, each a bright star on the way. */
+function starsOnTheWay(to: number) {
+  const count = Math.min(MOST_MOMENTS, Math.max(0, to));
+  return Array.from({ length: count }, (_, at) => (at + 1) / (count + 1));
+}
 
 function flight({ start, progress, phase }: Props) {
-  const done = start === 'way' && phase === 'arrived';
+  const away = start === 'way';
+  const over = away && phase === 'arrived';
   return {
-    fall: new Spring(start === 'way' ? 1 : 0, 46, damping(46)),
-    formed: new Spring(start === 'way' ? progress : 0, 30, damping(30)),
-    open: new Spring(done ? 1 : 0, 62, damping(62, 0.78)),
-    goal: start === 'way' ? progress : 0,
-    turn: 0,
-    spin: 0,
-    flash: 0,
-    hold: 0,
-    clock: 0,
-    light: done ? 1 : 0,
-    whole: done,
+    left: away ? 1 : 0,
+    goal: away ? progress : 0,
+    way: new Spring(away ? progress : 0, 9, 6),
+    turn: new Spring(-0.4, 3.4, 2 * Math.sqrt(3.4)),
+    turning: 0.17,
+    speed: 0,
+    go: 0,
+    land: over ? 1 : 0,
+    failed: false,
+    said: '',
+    saidAt: Number.NEGATIVE_INFINITY,
+    side: 0,
     last: 0,
     raf: 0,
   };
 }
 
-/** The window falls into a star, its dust comes together as the Orbis logo as far as the server really is, and the moment opens out of it. */
+/** A restore as a slow flight inside the front window of the lane. What was there drifts away, and the moment comes out of the galaxy. */
 export function TimeJourney(props: Props) {
-  const { slot, phase, to, destination, present, title, detail, corner, landed } = props;
+  const { slot, phase, destination, present, children } = props;
   const live = useRef(props);
   live.current = props;
   const state = useRef<ReturnType<typeof flight> | null>(null);
   state.current ??= flight(props);
+  const front = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const target = useRef<HTMLDivElement>(null);
   const now = useRef<HTMLDivElement>(null);
-  const words = useRef<HTMLDivElement>(null);
-  const day = useRef<HTMLSpanElement>(null);
-  const clock = useRef<HTMLSpanElement>(null);
-  const galaxy = useRef<TimeGalaxy | null>(null);
-  const [down, setDown] = useState(false);
-  const ended = phase === 'arrived' || phase === 'failed';
+  const words = useRef<HTMLParagraphElement>(null);
+  const space = useRef<TimeSpace | null>(null);
+  const [shown, setShown] = useState(() => Math.round((state.current?.way.value ?? 0) * 100));
+  const [landed, setLanded] = useState(state.current.land === 1);
+
+  const say = useRef((_text: string, _at: number) => undefined as undefined);
+  say.current = (text, at) => {
+    const s = state.current;
+    // A day stays long enough to be read, even when the flight passes several of them.
+    if (!s || !words.current || s.said === text || at - s.saidAt < 420) return;
+    const lines = [...words.current.children] as HTMLElement[];
+    s.side = 1 - s.side;
+    lines.forEach((line, index) => {
+      if (index === s.side) line.textContent = text;
+      line.toggleAttribute('data-on', index === s.side);
+    });
+    s.said = text;
+    s.saidAt = at;
+  };
 
   const frame = useRef((_at: number) => undefined as undefined);
   frame.current = (at: number) => {
     const s = state.current;
     if (!s) return;
-    const { slot: g, phase: doing, progress, from: begin, to: end, reduced, start, zoom = 0 } = live.current;
+    const { phase: doing, progress, times, to, start, reduced } = live.current;
     s.raf = 0;
     const dt = frameSeconds(at, s.last);
     s.last = at;
-    if (!reduced) s.clock += dt;
-    if (live.current.ready?.() !== false) s.fall.target = 1;
-    const fallen = s.fall.value > 0.94;
+    const still = reduced || !space.current;
     const back = doing === 'returning' || doing === 'failed';
-    if (back) s.goal = 0;
-    else if (fallen) s.goal = reduced ? progress : Math.max(s.goal, Math.min(progress, s.goal + PACE * dt));
-    s.formed.target = s.goal;
-    const formed = clamp(s.formed.value);
-    if (doing === 'arrived' && fallen && formed > 0.99 && !s.whole) {
-      s.whole = true;
-      s.flash = reduced ? 0 : 1;
-      s.hold = reduced ? 0 : 0.42;
-    }
-    const ready = doing === 'failed' ? fallen && formed < 0.04 : s.whole;
-    s.hold = Math.max(0, s.hold - dt);
-    s.open.target = ready && s.hold === 0 ? 1 : 0;
-    s.flash = s.flash < 0.01 ? 0 : s.flash * Math.exp(-dt * 3.4);
-    s.light = reduced ? 1 : Math.min(1, s.light + dt / 0.7);
-    // The galaxy turns back like a clock. A third of a turn looks the same, so the finished mark comes to rest upright.
-    if (reduced) s.turn = 0;
-    else if (s.whole || formed > 0.97) s.turn = mix(s.turn, Math.round(s.turn / THIRD) * THIRD, 1 - Math.exp(-dt * 7));
-    else {
-      s.spin += ((back ? 0.3 : -0.2) - s.spin) * (1 - Math.exp(-dt * 2));
-      s.turn += s.spin * dt;
-    }
-    let moving = false;
-    for (const spring of [s.fall, s.formed, s.open]) if (spring.step(dt, reduced)) moving = true;
+    const arrived = doing === 'arrived';
+    const waiting = doing === 'waiting';
+    const ready = !waiting && live.current.ready();
+    front.current?.toggleAttribute('data-still', still);
 
-    const view = viewOf(g);
-    const [x, y] = [g.left + g.w / 2, g.top + g.h / 2];
-    /** `size` is the window at its place in the lane, 0 the star in the middle of the galaxy. */
-    const place = (element: HTMLElement | null, size: number, opacity: number, full = 0) => {
+    if (ready) front.current?.setAttribute('data-ready', '');
+    if (ready) s.left = still ? 1 : Math.min(1, s.left + dt / LEAVE);
+    if (back) s.goal = 0;
+    else if (still) s.goal = progress;
+    else if (s.left > 0.7) s.goal = Math.max(s.goal, Math.min(progress, s.goal + PACE * dt));
+    s.way.target = s.goal;
+    const travelling = s.way.step(dt, still);
+    const p = clamp(s.way.value);
+    if (doing === 'failed' && s.left === 1 && p < 0.03) s.failed = true;
+    const landing = s.failed || (arrived && p > 0.965);
+    if (landing) s.land = Math.min(1, s.land + dt / (still ? 0.24 : s.failed ? RETURN : DIVE));
+    const dive = s.failed ? 0 : smooth(0, 1, s.land);
+
+    // ---------- the windows ----------
+    const place = (element: HTMLElement | null, size: number, opacity: number) => {
       if (!element) return;
-      const shown = opacity > 0.004;
-      if (element.style.visibility !== (shown ? 'visible' : 'hidden')) element.style.visibility = shown ? 'visible' : 'hidden';
-      if (!shown) return;
-      const way = clamp(size);
-      const dx = mix(mix(view.x - x, 0, way), g.vw / 2 - x, full);
-      const dy = mix(mix(view.y - y, 0, way), g.vh / 2 - y, full);
-      element.style.transform = `translate(${dx.toFixed(2)}px, ${dy.toFixed(2)}px) scale(${mix(Math.max(0.002, size), g.vw / g.w, full).toFixed(5)})`;
+      const visible = opacity > 0.004;
+      const visibility = visible ? 'visible' : 'hidden';
+      if (element.style.visibility !== visibility) element.style.visibility = visibility;
+      if (!visible) return;
+      element.style.transform = size === 1 ? 'none' : `scale(${size.toFixed(5)})`;
       element.style.opacity = opacity >= 0.996 ? '1' : opacity.toFixed(3);
     };
-    const open = clamp(s.open.value);
-    const falling = clamp(s.fall.value);
-    const leaving = [mix(1, 0.012, falling), 1 - smooth(0.72, 0.96, falling), zoom * (1 - smooth(0, 0.6, falling))] as const;
-    const coming = [reduced ? 1 : mix(0.012, 1, s.open.value), smooth(0, 0.22, open)] as const;
-    const opens = doing === 'failed' ? now : target;
-    for (const card of [target, now]) {
-      const falls = card === (start === 'moment' ? target : start === 'now' ? now : null);
-      if (card === opens && s.open.target === 1) place(card.current, ...coming);
-      else if (falls && falling < 1) place(card.current, ...leaving);
-      else place(card.current, 0, 0);
+    const [home, other] = s.failed || (back && still) ? [now.current, target.current] : [target.current, now.current];
+    const leaving = start === 'moment' ? target.current : start === 'now' ? now.current : null;
+    if (still) {
+      place(other, 1, 0);
+      place(home, 1, mix(0.24, 1, s.land));
+    } else {
+      const gone = smooth(0, 1, s.left);
+      const come = clamp((s.land - 0.08) / 0.92);
+      for (const window of [target.current, now.current]) {
+        if (window === home && s.land > 0) {
+          const grown = come < 1 ? mix(0.02, 1, smooth(0, 1, come) * 0.35 + (1 - (1 - come) ** 3) * 0.65) : 1;
+          place(window, grown, smooth(0, 0.22, come));
+        } else if (window === leaving && s.left < 1) place(window, mix(1, 0.03, gone ** 0.8), 1 - smooth(0.62, 0.98, s.left));
+        else place(window, 1, 0);
+      }
     }
-    galaxy.current?.draw({ clock: s.clock, formed, turn: s.turn, open, flash: s.flash, light: s.light * smooth(0.25, 0.8, falling) });
 
-    if (end !== null) {
-      const instant = formed > 0.998 ? end : mix(begin, end, formed);
-      const texts = [weekdayDate(instant), time(instant)];
-      if (day.current && day.current.textContent !== texts[0]) day.current.textContent = texts[0] ?? '';
-      if (clock.current && clock.current.textContent !== texts[1]) clock.current.textContent = texts[1] ?? '';
+    // ---------- the galaxy ----------
+    const speed = landing ? 0 : doing === 'saving' ? 0.35 : back ? -0.8 : arrived && p > 0.8 ? 0.4 : 1;
+    s.speed += (speed - s.speed) * (1 - Math.exp(-dt * 1.7));
+    s.go = (s.go + s.speed * 0.085 * dt + 1) % 1;
+    // Arms three alike: the finished logo comes to rest upright at the nearest third.
+    if (arrived && p > 0.62) {
+      s.turn.target = Math.round((s.turn.value + 0.3) / THIRD) * THIRD;
+      s.turn.step(dt);
+    } else {
+      s.turning += ((back ? -0.14 : 0.17) - s.turning) * (1 - Math.exp(-dt * 1.4));
+      s.turn.value += s.turning * dt;
+      s.turn.velocity = s.turning;
     }
-    const over = s.open.target === 1;
-    if (words.current) words.current.style.opacity = over ? '0' : '1';
-    if (over && open > 0.5) setDown(true);
-    if (moving || s.light < 1 || s.flash > 0 || s.hold > 0 || (ended ? !over : !reduced)) {
-      s.raf = requestAnimationFrame(frame.current);
-    }
+    const there = smooth(0, 1, p);
+    if (!still && s.land < 1)
+      space.current?.draw({
+        go: s.go,
+        trail: 0.05 + 0.15 * Math.min(1, Math.abs(s.speed)),
+        stars: 0.8 * smooth(0.02, 0.6, s.left) * (1 - smooth(0.45, 0.95, s.land)),
+        form: smooth(0.28, 0.98, p),
+        tilt: mix(1.12, 0, smooth(0.06, 0.94, p)),
+        turn: s.turn.value,
+        distance: mix(mix(5.2, 1.62, there), 0.1, dive ** 1.15),
+        galaxy: smooth(0.05, 0.9, s.left) * (s.failed ? 1 - s.land : 1 - smooth(0.36, 0.86, s.land)),
+        core: mix(0.018, 0.055, there) * (1 + dive * 2.2),
+        near: there,
+        look: live.current.pointer(),
+        moments: starsOnTheWay(to).map((place, _, all) => PASSED + (place - p) * (all.length + 1) * APART),
+      });
+
+    // ---------- the day and the timeline ----------
+    const passing = p > 0.996 ? to : p * to;
+    const newer = times[Math.floor(passing)] ?? 0;
+    const instant = mix(newer, times[Math.ceil(passing)] ?? newer, passing % 1);
+    const leavingNow = s.left < 1 && start === 'moment';
+    if (s.left > 0.45) say.current(longDate(instant), at);
+    words.current?.toggleAttribute('data-on', s.left > 0.45 && s.land < 0.12);
+    live.current.onPass(leavingNow ? mix(to, passing, smooth(0.02, 0.62, s.left)) : passing);
+    setShown(Math.round(p * 100));
+    const down = s.land > (still ? 0.99 : 0.84);
+    if (down) setLanded(true);
+    front.current?.toggleAttribute('data-landed', s.land === 1);
+
+    const waits = waiting ? false : !ready || (still ? travelling || (landing && s.land < 1) : s.land < 1);
+    if (waits) s.raf = requestAnimationFrame(frame.current);
   };
 
   const wake = useRef(() => {
@@ -167,66 +204,51 @@ export function TimeJourney(props: Props) {
   });
   useLayoutEffect(() => {
     const element = canvas.current;
-    if (!element) return;
-    const view = live.current.slot;
-    const tint = getComputedStyle(element).getPropertyValue('--ml-rim-rgb').trim() || '196 220 211';
-    galaxy.current = new TimeGalaxy(element, viewOf(view), tint);
     const s = state.current;
-    if (s) s.last = performance.now();
+    if (!element || !s) return;
+    const { slot: view, reduced } = live.current;
+    space.current = reduced ? null : TimeSpace.on(element, paintedTint(element));
+    space.current?.resize(view.w, view.h);
+    const lost = () => {
+      space.current = null;
+      wake.current();
+    };
+    element.addEventListener('webglcontextlost', lost);
+    s.last = performance.now();
     frame.current(performance.now());
+    const { onPass } = live.current;
     return () => {
-      cancelAnimationFrame(s?.raf ?? 0);
-      if (s) s.raf = 0;
+      element.removeEventListener('webglcontextlost', lost);
+      cancelAnimationFrame(s.raf);
+      s.raf = 0;
+      onPass(null);
     };
   }, []);
   useEffect(() => {
-    galaxy.current?.resize(viewOf(slot));
+    space.current?.resize(slot.w, slot.h);
     wake.current();
-  }, [slot]);
+  }, [slot.w, slot.h]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new step or progress sets off a flight that already rests.
   useEffect(() => wake.current(), [phase, props.progress]);
 
   return (
-    <div className="ml-journey" data-phase={phase} data-down={down && ended ? '' : undefined}>
-      <div className="ml-j-space" aria-hidden="true">
+    <>
+      <div className="ml-j-frame" ref={front} aria-hidden="true">
         <canvas ref={canvas} />
-      </div>
-      {destination ? (
-        <div className="ml-card ml-j-target" ref={target} aria-hidden="true">
+        {present ? (
+          <div className="ml-j-window" ref={now}>
+            {present}
+          </div>
+        ) : null}
+        <div className="ml-j-window" ref={target}>
           {destination}
-          <span className="ml-rim" />
         </div>
-      ) : null}
-      {present ? (
-        <div className="ml-card ml-j-present" ref={now} aria-hidden="true">
-          {present}
-        </div>
-      ) : null}
-      <span className="ml-j-shade" aria-hidden="true" />
-      <div className="ml-j-words" ref={words} aria-hidden={(down && ended) || undefined}>
-        {to === null ? null : (
-          <p className="ml-j-when ml-num" aria-hidden="true">
-            <span ref={day} />
-            <span ref={clock} />
-          </p>
-        )}
-        <div className="ml-j-what">{title}</div>
-        <p className="ml-j-step" aria-live="polite">
-          {detail}
+        <p className="ml-j-day" ref={words}>
+          <span />
+          <span />
         </p>
-        <span
-          className="ml-j-number"
-          role="progressbar"
-          aria-label="Restoring"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(props.percent)}
-        >
-          <ProgressNumber value={props.percent} />
-        </span>
       </div>
-      {ended ? null : <div className="ml-j-corner">{corner}</div>}
-      {down && ended ? landed : null}
-    </div>
+      {children(shown, landed)}
+    </>
   );
 }

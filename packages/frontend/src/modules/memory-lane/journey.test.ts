@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { History, PutBack, Restore, Stop } from './lane-model';
-import { journeyOf, runningTarget, travelled } from './journey';
+import { awaited, journeyOf, runningTarget, travelled } from './journey';
 
 const stop = (id: string) => ({ kind: 'moment', moment: { id, at: 1 } }) as unknown as Stop;
 const stops = [{ kind: 'now' } as unknown as Stop, stop('a'), stop('b'), stop('c')];
@@ -21,6 +21,15 @@ describe('how far the flight is', () => {
     expect(travelled(restore({ percent: 100 }))).toBeLessThan(1);
     expect(travelled(restore({ status: 'succeeded' }))).toBe(1);
   });
+});
+
+test('a flight can be prepared while the popup still asks', () => {
+  expect(awaited(sheet({ step: 'ready' } as unknown as Partial<PutBack>), stops)).toMatchObject({
+    phase: 'waiting',
+    moment: { id: 'c' },
+    progress: 0,
+  });
+  expect(awaited(null, stops)).toBeNull();
 });
 
 describe('the phase of the flight', () => {
