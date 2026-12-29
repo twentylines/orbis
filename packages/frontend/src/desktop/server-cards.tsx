@@ -71,7 +71,6 @@ type Props = {
   low?: boolean;
   /** Makes buttons of the readings of the chosen server. */
   onReading?: (reading: ServerReading) => void;
-  reading?: ServerReading | null;
 };
 
 /** Cards belong to the look of Orbis. A theme chooses a computer with its own drop-down list. */
@@ -101,7 +100,7 @@ export function ServerList({ label, selectedId, onSelect, disabled, low }: Props
 const thisServer = { id: '', name: '', local: true };
 
 /** One card for each server. The chosen one opens and shows its readings. */
-function Cards({ label, selectedId, onSelect, disabled, low, onReading, reading: openReading }: Props) {
+function Cards({ label, selectedId, onSelect, disabled, low, onReading }: Props) {
   const listed = useCluster().data?.servers;
   const servers = listed?.length ? listed : onReading ? [thisServer] : [];
   const { preferences } = useDesktopDisplay();
@@ -155,7 +154,6 @@ function Cards({ label, selectedId, onSelect, disabled, low, onReading, reading:
           onReading && {
             type: 'button' as const,
             tabIndex: chosen ? 0 : -1,
-            'aria-expanded': key === 'storage' ? undefined : chosen && openReading === key,
             onClick: () => onReading(key),
           };
         return (

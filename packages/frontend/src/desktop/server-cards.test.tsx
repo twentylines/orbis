@@ -76,11 +76,12 @@ it('names a server that does not answer offline and shows no old numbers', async
 
 it('opens a reading of the chosen server only', async () => {
   const onReading = vi.fn();
-  const view = show(vi.fn(), 'attic', { onReading, reading: 'memory' });
+  const view = show(vi.fn(), 'attic', { onReading });
   const memory = await waitFor(() => view.getByRole('button', { name: /Memory/ }));
-  expect(memory.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.click(memory);
+  expect(onReading).toHaveBeenLastCalledWith('memory');
   fireEvent.click(view.getByRole('button', { name: /Storage/ }));
-  expect(onReading).toHaveBeenCalledWith('storage');
+  expect(onReading).toHaveBeenLastCalledWith('storage');
   expect(view.onSelect).not.toHaveBeenCalled();
 });
 
