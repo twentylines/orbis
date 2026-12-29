@@ -128,6 +128,12 @@ describe('physical drive health boundary', () => {
     ])
       expect(() => parseDriveHealth({ ...sample(), drives: [{ ...drive(), ...patch }] })).toThrow();
   });
+  it('says while the long logs are still being read and while a drive waits for its tools', () => {
+    expect(parseDriveHealth({ ...sample(), complete: false, toolsMissing: true })).toMatchObject({ complete: false, toolsMissing: true });
+    const whole = parseDriveHealth({ ...sample(), complete: true });
+    expect(whole).not.toHaveProperty('complete');
+    expect(whole).not.toHaveProperty('toolsMissing');
+  });
   it('marks old samples stale and strips unselected source fields', () => {
     const result = parseDriveHealth({ ...sample(), sampledAt: '2020-01-01T00:00:00Z', drives: [{ ...drive(), serial_number: 'not-for-response' }] });
     expect(result).toMatchObject({ stale: true });

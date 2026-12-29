@@ -38,7 +38,17 @@ export type DriveHealth = {
 };
 export type DriveHealthSample =
   | { available: false; reason: string; toolsMissing?: boolean }
-  | { available: true; sampledAt: string; stale: boolean; limited: boolean; historyAvailable: boolean; drives: DriveHealth[] };
+  | {
+      available: true;
+      sampledAt: string;
+      /** False while the long logs of a drive are still being read. */
+      complete?: boolean;
+      toolsMissing?: boolean;
+      stale: boolean;
+      limited: boolean;
+      historyAvailable: boolean;
+      drives: DriveHealth[];
+    };
 
 export type SmartToolsPlan = {
   planId: string;

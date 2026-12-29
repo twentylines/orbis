@@ -65,7 +65,7 @@ pub struct Host {
     drives: Arc<Drives>,
     disk_use: Arc<disk_use::DiskUse>,
     nearby: Nearby,
-    packages: Packages,
+    packages: Arc<Packages>,
     restart: Arc<Restart>,
     tailscale: Arc<Tailscale>,
     updates: Updates,
@@ -121,7 +121,7 @@ impl Host {
             disk_use: disk_use::DiskUse::new(&config.state),
             nearby: Nearby::new(state),
             updates: Updates::new(&config, program.clone(), Box::new(Systemd)),
-            packages: Packages::new(state, program, Box::new(Systemd), Arc::clone(&restart)),
+            packages: Arc::new(Packages::new(state, program, Box::new(Systemd), Arc::clone(&restart))),
             restart,
             backups,
             app_data,
@@ -184,7 +184,13 @@ impl Host {
             ("GET", "/v1/sensors") => answer(self.sensors.read()),
             ("GET", "/v1/ai-usage") => answered(200, self.ai_usage.read()),
             ("GET", "/v2/assistant/disks") => answered(200, crate::disk::overview()),
-            ("GET", "/v1/drives") => answer(self.drives.read()),
+            ("GET", "/v1/drives") => {
+                let drives = self.drives.read();
+                if drives["toolsMissing"] == true {
+                    self.packages.fetch_drive_tools();
+                }
+                answer(drives)
+            }
             ("GET", "/v1/orbis/power") => answer(orbis_power::status(&self.config)),
             ("POST", "/v1/orbis/power") if field("action") == "reboot" => {
                 answered(202, self.restart.apply(field("planId")))

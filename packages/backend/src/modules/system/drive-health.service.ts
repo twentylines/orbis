@@ -109,12 +109,17 @@ export function parseDriveHealth(value: unknown): DriveHealthSample {
   return {
     available: true,
     sampledAt,
+    ...(data.complete === false ? { complete: false } : {}),
+    ...(data.toolsMissing === true ? { toolsMissing: true } : {}),
     stale: bool(data.stale) || Date.now() - Date.parse(sampledAt) > 180_000,
     limited: bool(data.limited),
     historyAvailable: bool(data.historyAvailable),
     drives,
   };
 }
+
+/** The first answer has the health, and the long logs of every drive follow within seconds. */
+const settled = (data: DriveHealthSample) => data.available && data.complete !== false && !data.stale;
 
 @Injectable()
 export class DriveHealthService {
@@ -129,7 +134,7 @@ export class DriveHealthService {
   }
 
   read(): Promise<DriveHealthSample> {
-    if (this.cached && Date.now() - this.cached.at < (this.cached.data.available ? 10_000 : 2000)) return Promise.resolve(this.cached.data);
+    if (this.cached && Date.now() - this.cached.at < (settled(this.cached.data) ? 10_000 : 1500)) return Promise.resolve(this.cached.data);
     if (this.pending) return this.pending;
     const revision = this.revision;
     const pending = readHostGroup('/v1/drives', parseDriveHealth, unavailable, 'read physical drive health', 'enable drive health')

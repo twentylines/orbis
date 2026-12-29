@@ -25,20 +25,31 @@ type Target = (String, String, String);
 type Looked = (Value, Option<Target>);
 type Tool = Box<dyn Fn(&[&str]) -> io::Result<Value> + Send + Sync>;
 
+const AWAKE: [&str; 3] = ["-j", "-n", "standby,3,5"];
+/// What changes and what a person looks at. A hard disk answers this in half the time of everything.
+const QUICK: [&str; 6] = ["-i", "-H", "-A", "-c", "-l", "selftest"];
+/// The long logs of a drive change slowly.
+const LOGS: Duration = Duration::from_secs(30 * 60);
+
 #[derive(Default)]
 struct State {
     targets: HashMap<String, Target>,
     last: Vec<Value>,
+    /// Everything a drive said, by its device.
+    logs: HashMap<String, (Instant, Value)>,
+    wanted: Vec<Target>,
     tested: Option<Instant>,
     busy: bool,
 }
 
 pub struct Drives {
     history: PathBuf,
+    saved: PathBuf,
     blocks: PathBuf,
     command: Tool,
     state: Mutex<State>,
     sample: Arc<Sample>,
+    deep: Arc<Sample>,
 }
 
 fn number(value: &Value, low: f64, high: f64) -> Value {
@@ -220,25 +231,25 @@ fn describe(data: &Value, device: &str, at: &str) -> Value {
     let sleeping = (code == 3 && !reported) || mode.starts_with("standby") || mode.starts_with("sleep");
     if sleeping {
         health = "sleeping";
-        say("Sleeping; automatic checks do not wake this drive.");
+        say("Asleep, and left asleep.");
     } else if code == 5 && !reported {
         health = "unavailable";
-        say("Power state detection is unsupported. Automatic SMART reads were skipped.");
+        say("The drive does not say if it is asleep, so it was not read.");
     } else if code & 3 != 0 {
         health = "unavailable";
-        say("The device could not be read. Check SMART support and host permissions.");
+        say("The drive could not be read.");
     } else if health == "failed" {
-        say("The drive reports a failing SMART health check. Back up important data.");
+        say("The drive reports that it is failing.");
     } else if health == "unavailable" {
-        say("This device did not provide an overall SMART health result.");
+        say("The drive does not report its health.");
     }
     if code & 8 != 0 && !sleeping && health != "failed" {
         health = "failed";
-        say("SMART reports an imminent failure. Back up important data.");
+        say("The drive expects to fail soon.");
     }
     if number(&nvme["critical_warning"], 1.0, 255.0).is_number() {
         health = "failed";
-        say("NVMe critical warning is active. Review the drive and back up important data.");
+        say("The drive reports a critical warning.");
     }
     if used.as_f64().is_some_and(|used| used >= 100.0) {
         say("The estimated endurance rating has been reached.");
@@ -278,9 +289,12 @@ fn describe(data: &Value, device: &str, at: &str) -> Value {
     let operation = &nvme_test["current_self_test_operation"]["value"];
     let running =
         matches!(test["status"]["value"].as_i64(), Some(240..=255)) || number(operation, 1.0, 15.0).is_number();
+    // Before 7.4 smartctl cannot start the test of an NVMe drive.
+    let version = |at: usize| data["smartctl"]["version"][at].as_u64();
+    let old = version(0).zip(version(1)).is_some_and(|version| version < (7, 4));
     let supported = stable
         && (ata["capabilities"]["self_tests_supported"] == true
-            || data["nvme_optional_admin_commands"]["self_test"] == true);
+            || (data["nvme_optional_admin_commands"]["self_test"] == true && !old));
     let done = number(&nvme_test["current_self_test_completion_percent"], 0.0, 100.0);
     let remaining =
         some(number(&test["status"]["remaining_percent"], 0.0, 100.0)).or_else(|| Some((100 - done.as_i64()?).into()));
@@ -447,6 +461,60 @@ fn card(path: &Path, at: &str) -> Option<Value> {
     Some(row)
 }
 
+/// Everything but the logs is new. A drive that sleeps said nothing that could be added to.
+fn merged(mut quick: Value, logs: Option<&Value>) -> Value {
+    let same = |logs: &&Value| logs["serial_number"] == quick["serial_number"] && given(&quick["smart_status"]);
+    let Some(Value::Object(logs)) = logs.filter(same) else {
+        return quick;
+    };
+    // These two bits speak of the logs, which a quick look does not read.
+    let code = |value: &Value| value["exit_status"].as_i64().unwrap_or(0);
+    let status = code(&quick["smartctl"]) | (code(&logs["smartctl"]) & 192);
+    if let Value::Object(quick) = &mut quick {
+        for (key, value) in logs {
+            if !quick.contains_key(key) && key != "power_mode" {
+                quick.insert(key.clone(), value.clone());
+            }
+        }
+    }
+    quick["smartctl"]["exit_status"] = status.into();
+    quick
+}
+
+/// A disk that no tool can ask still has a name and a size.
+fn plain_disk(path: &Path, at: &str) -> Option<Value> {
+    let name = path.file_name()?.to_str()?;
+    let field = |file: &str| sample::small(&path.join(file)).unwrap_or_default();
+    let bytes = sample::digits(&field("size"))?
+        .checked_mul(512)
+        .filter(|bytes| (1..=SAFE).contains(bytes))?;
+    let made_up = name.starts_with("vd") || name.starts_with("xvd");
+    let known = [
+        field("device/model"),
+        if made_up {
+            "Virtual disk".to_owned()
+        } else {
+            String::new()
+        },
+    ];
+    let device = format!("/dev/{name}");
+    let model = known
+        .into_iter()
+        .find(|model| !model.is_empty())
+        .unwrap_or_else(|| device.clone());
+    let mut row = describe(&json!({ "model_name": model }), &device, at);
+    row["capacityBytes"] = bytes.into();
+    row["protocol"] = if made_up {
+        "Virtual"
+    } else if name.starts_with("nvme") {
+        "NVMe"
+    } else {
+        "Disk"
+    }
+    .into();
+    Some(row)
+}
+
 fn known_device(name: &str) -> bool {
     let letters = |text: &str, most: usize| {
         (1..=most).contains(&text.len()) && text.bytes().all(|byte| byte.is_ascii_lowercase())
@@ -459,7 +527,9 @@ fn known_device(name: &str) -> bool {
         Some((controller, space)) => number(controller) && number(space),
         None => number(rest),
     };
-    name.strip_prefix("sd").is_some_and(|rest| letters(rest, 3))
+    // Drives behind a RAID controller are reached through its bus.
+    name.strip_prefix("bus/").is_some_and(number)
+        || name.strip_prefix("sd").is_some_and(|rest| letters(rest, 3))
         || name.strip_prefix("hd").is_some_and(|rest| letters(rest, 1))
         || name.strip_prefix("nvme").is_some_and(nvme)
 }
@@ -472,6 +542,7 @@ fn known_driver(name: &str) -> bool {
     match kind {
         "ata" | "scsi" | "sntasmedia" | "sntjmicron" | "sntrealtek" => option.is_none(),
         "sat" => number(2),
+        "megaraid" | "sat+megaraid" => option.is_some() && number(3),
         "nvme" => number(4),
         _ => false,
     }
@@ -487,7 +558,10 @@ fn tool() -> Option<&'static str> {
 fn smartctl(arguments: &[&str]) -> io::Result<Value> {
     let program = tool().ok_or(io::ErrorKind::NotFound)?;
     let device = arguments.last().filter(|last| last.starts_with("/dev/"));
-    if device.is_some_and(|device| !is_disk(Path::new(device))) {
+    let controller = |device: &str| {
+        device.starts_with("/dev/bus/") && arguments.iter().any(|argument| argument.contains("megaraid,"))
+    };
+    if device.is_some_and(|device| !controller(device) && !is_disk(Path::new(device))) {
         return Err(io::ErrorKind::NotFound.into());
     }
     // The exit status only repeats what the answer says.
@@ -507,10 +581,12 @@ impl Drives {
     fn with(state: &Path, blocks: PathBuf, command: Tool) -> Arc<Self> {
         Arc::new(Self {
             history: state.join("drive-health-history.json"),
+            saved: state.join("drive-health.json"),
             blocks,
             command,
             state: Mutex::default(),
             sample: Arc::default(),
+            deep: Arc::default(),
         })
     }
 
@@ -533,6 +609,43 @@ impl Drives {
         cards
     }
 
+    /// Whole disks that the scan did not name.
+    fn others(&self, scanned: &[(String, String)]) -> Vec<PathBuf> {
+        let nvme = scanned.iter().any(|(device, _)| device.starts_with("/dev/nvme"));
+        let missed = |path: &PathBuf| {
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                return false;
+            };
+            let device = format!("/dev/{name}");
+            let made_up = ["vd", "xvd"].iter().any(|kind| {
+                name.strip_prefix(kind)
+                    .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|byte| byte.is_ascii_lowercase()))
+            });
+            (known_device(&device) || made_up)
+                && !(nvme && name.starts_with("nvme"))
+                && !scanned.iter().any(|(known, _)| *known == device)
+        };
+        let entries = crate::files::items(&self.blocks);
+        let mut others: Vec<PathBuf> = entries.map(|entry| entry.path()).filter(missed).collect();
+        others.sort_unstable();
+        others
+    }
+
+    /// Which USB adapter a disk hangs on, by the number of its maker.
+    fn adapter(&self, device: &str) -> Option<&'static str> {
+        let name = device.strip_prefix("/dev/")?;
+        let place = self.blocks.join(name).join("device").canonicalize().ok()?;
+        let maker = place
+            .ancestors()
+            .find_map(|place| sample::small(&place.join("idVendor")))?;
+        match maker.as_str() {
+            "174c" => Some("sntasmedia"),
+            "152d" => Some("sntjmicron"),
+            "0bda" => Some("sntrealtek"),
+            _ => None,
+        }
+    }
+
     fn scan(&self) -> io::Result<(Vec<(String, String)>, bool)> {
         let data = (self.command)(&["--scan", "-j"])?;
         let devices = data["devices"].as_array().ok_or(io::ErrorKind::InvalidData)?;
@@ -548,33 +661,63 @@ impl Drives {
         Ok((found, limited))
     }
 
-    fn probe(&self, device: &str, driver: &str) -> io::Result<(Value, String)> {
-        let read = |driver: &str| (self.command)(&["-j", "-x", "-n", "standby,3,5", "-d", driver, device]);
+    fn probe(&self, device: &str, driver: &str, before: Option<&str>) -> io::Result<(Value, String)> {
+        let read = |driver: &str| {
+            // An NVMe drive says everything at once.
+            let what: &[&str] = if driver == "nvme" || driver.starts_with("snt") {
+                &["-x"]
+            } else {
+                &QUICK
+            };
+            (self.command)(&[&AWAKE[..], what, &["-d", driver, device]].concat())
+        };
+        let code = |data: &Value| data["smartctl"]["exit_status"].as_i64();
+        let answers = |data: &Value| {
+            code(data).unwrap_or(0) & 3 == 0
+                && data["smart_status"]["passed"].is_boolean()
+                && matches!(data["device"]["protocol"].as_str(), Some("ATA" | "NVMe"))
+        };
+        if let Some(before) = before.filter(|before| *before != driver)
+            && let Ok(data) = read(before)
+            && (answers(&data) || code(&data) == Some(3))
+        {
+            return Ok((data, before.to_owned()));
+        }
         let data = read(driver)?;
         let vendor = plain(&data["vendor"]).to_lowercase();
         let virtual_disk = ["qemu", "vmware", "virtio"].iter().any(|name| vendor.starts_with(name));
-        let code = data["smartctl"]["exit_status"].as_i64();
         let silent = !given(&data["smart_status"]) && !given(&data["power_mode"]) && !virtual_disk;
-        if driver == "scsi" && matches!(code, Some(0 | 4)) && silent {
+        if driver == "scsi" && matches!(code(&data), Some(0 | 4)) && silent {
             // Many USB adapters call themselves plain SCSI. The better answer is used only if there is one.
-            let better = read("sat").ok().filter(|other| {
-                other["smartctl"]["exit_status"].as_i64().unwrap_or(0) & 3 == 0
-                    && other["smart_status"]["passed"].is_boolean()
-                    && other["device"]["protocol"] == "ATA"
-            });
-            if let Some(better) = better {
-                return Ok((better, "sat".to_owned()));
+            for other in ["sat"].into_iter().chain(self.adapter(device)) {
+                if let Ok(better) = read(other)
+                    && answers(&better)
+                {
+                    return Ok((better, other.to_owned()));
+                }
             }
         }
         Ok((data, driver.to_owned()))
     }
 
     fn look(&self, device: &str, driver: &str, at: &str, before: &[Value]) -> Looked {
-        let Ok((data, working)) = self.probe(device, driver) else {
+        let (worked, logs) = {
+            let state = self.state();
+            let worked = state
+                .targets
+                .values()
+                .find(|target| target.0 == device && target.1 == driver);
+            (
+                worked.map(|target| target.2.clone()),
+                state.logs.get(device).map(|(_, logs)| logs.clone()),
+            )
+        };
+        let Ok((data, working)) = self.probe(device, driver, worked.as_deref()) else {
             let mut row = describe(&json!({}), device, at);
-            row["reasons"] = json!(["SMART readings could not be retrieved from this device."]);
+            row["reasons"] = json!(["The drive did not answer."]);
             return (row, None);
         };
+        let data = merged(data, logs.as_ref());
         let mut row = describe(&data, device, at);
         let known = before.iter().find(|row| row["device"] == device);
         if let Some(known) = known.filter(|_| !identity(&data, device).1)
@@ -592,18 +735,22 @@ impl Drives {
     fn collect(&self) -> io::Result<Value> {
         let at = sample::iso(SystemTime::now());
         let mut found: Vec<Value> = self.cards().iter().filter_map(|path| card(path, &at)).collect();
-        let (devices, limited) = match self.scan() {
-            Err(error) if found.is_empty() => return Err(error),
-            Err(_) => (Vec::new(), true),
-            Ok(scan) => scan,
+        let (devices, limited, failure) = match self.scan() {
+            Err(error) => (Vec::new(), true, Some(error)),
+            Ok((devices, limited)) => (devices, limited, None),
         };
+        found.extend(self.others(&devices).iter().filter_map(|path| plain_disk(path, &at)));
+        found.truncate(SHOWN);
+        if let Some(error) = failure.filter(|_| found.is_empty()) {
+            return Err(error);
+        }
         let room = SHOWN.saturating_sub(found.len());
         let limited = limited || devices.len() > room;
         let before = self.state().last.clone();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let looked: Vec<Mutex<Option<Looked>>> = devices.iter().take(room).map(|_| Mutex::default()).collect();
         std::thread::scope(|scope| {
-            for _ in 0..looked.len().min(4) {
+            for _ in 0..looked.len().min(8) {
                 scope.spawn(|| {
                     while let at_index = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
                         && let Some(slot) = looked.get(at_index)
@@ -625,13 +772,47 @@ impl Drives {
             found.push(row);
         }
         let kept = self.remember(&mut found).is_ok();
+        let awake = |target: &&Target| {
+            let row = found.iter().find(|row| row["device"] == target.0.as_str());
+            row.is_some_and(|row| !matches!(row["health"].as_str(), Some("sleeping" | "unavailable")))
+        };
         let mut state = self.state();
+        let read = |target: &&Target| state.logs.get(&target.0).is_some_and(|(at, _)| at.elapsed() < LOGS);
+        let quick = |target: &&Target| target.2 != "nvme" && !target.2.starts_with("snt");
+        let wanted = targets
+            .values()
+            .filter(quick)
+            .filter(awake)
+            .filter(|target| !read(target));
+        state.wanted = wanted.cloned().collect();
+        let complete = state.wanted.is_empty();
         state.targets = targets;
         state.last.clone_from(&found);
         drop(state);
-        Ok(json!({
-            "available": true, "sampledAt": at, "limited": limited, "historyAvailable": kept, "drives": found,
-        }))
+        let value = json!({
+            "available": true, "sampledAt": at, "limited": limited, "historyAvailable": kept,
+            "complete": complete, "drives": found,
+        });
+        let _ = crate::files::save(&self.saved, &value);
+        Ok(value)
+    }
+
+    /// Reads the long logs one drive after the other, while its health is already shown.
+    fn study(&self, wanted: &[Target]) -> Value {
+        for (device, _, driver) in wanted {
+            let logs = (self.command)(&[&AWAKE[..], &["-x", "-d", driver, device]].concat());
+            let logs = logs.unwrap_or_default();
+            self.state().logs.insert(device.clone(), (Instant::now(), logs));
+        }
+        self.sample.expire();
+        Value::Null
+    }
+
+    /// The reading from before Orbis was started.
+    fn earlier(&self) -> Option<Value> {
+        let value: Value = crate::files::load(&self.saved, 2 * ANSWER as u64)?;
+        let fits = value["available"] == true && value["drives"].as_array().is_some_and(|drives| !drives.is_empty());
+        fits.then(|| sample::with(&value, json!({ "stale": true, "complete": false })))
     }
 
     /// One point an hour for a week. The worst reading of the hour stays.
@@ -698,10 +879,11 @@ impl Drives {
     }
 
     pub fn read(self: &Arc<Self>) -> Value {
-        if tool().is_none() && self.cards().is_empty() {
+        let missing = tool().is_none();
+        if missing && self.cards().is_empty() && self.others(&[]).is_empty() {
             self.sample.expire();
-            let reason = "Install smartmontools on the host to read drive health.";
-            return json!({ "available": false, "reason": reason, "toolsMissing": true });
+            let reason = "This server reports no drives.";
+            return json!({ "available": false, "reason": reason });
         }
         let state = self.state();
         let testing = state.last.iter().any(|row| row["selfTest"]["running"] == true);
@@ -712,10 +894,23 @@ impl Drives {
             let every = Duration::from_secs(if testing { 10 } else { 60 });
             self.sample.renew(every, move || own.collect());
         }
-        match self.sample.latest(Duration::ZERO) {
-            Latest::Collecting => json!({ "available": false, "reason": "Collecting drive health readings." }),
+        let latest = match self.sample.latest(Duration::from_millis(1500)) {
+            Latest::Collecting => self
+                .earlier()
+                .unwrap_or_else(|| json!({ "available": false, "reason": "Collecting drive health readings." })),
             latest => latest.show("Drive", 180),
+        };
+        let wanted = std::mem::take(&mut self.state().wanted);
+        if !wanted.is_empty() {
+            let own = Arc::clone(self);
+            self.deep.renew(Duration::ZERO, move || Ok(own.study(&wanted)));
         }
+        let real = |name: &str| ["sd", "hd", "nvme"].iter().any(|kind| name.starts_with(kind));
+        let real = |path: &PathBuf| path.file_name().and_then(|name| name.to_str()).is_some_and(real);
+        if missing && self.others(&[]).iter().any(real) {
+            return sample::with(&latest, json!({ "toolsMissing": true }));
+        }
+        latest
     }
 
     pub fn test(&self, id: &str, kind: &str) -> io::Result<Value> {
@@ -778,7 +973,15 @@ impl Drives {
 
 /// smartctl is only ever pointed at a real disk.
 fn is_disk(path: &Path) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|info| info.file_type().is_block_device())
+    let kind = std::fs::symlink_metadata(path).map(|info| info.file_type());
+    // An NVMe drive is asked through its controller, which is not a block device.
+    let controller = || {
+        let name = path.file_name().and_then(|name| name.to_str());
+        name.and_then(|name| name.strip_prefix("nvme"))
+            .and_then(sample::digits)
+            .is_some()
+    };
+    kind.is_ok_and(|kind| kind.is_block_device() || (kind.is_char_device() && controller()))
 }
 
 #[cfg(test)]
@@ -802,7 +1005,14 @@ mod tests {
 
     #[test]
     fn names_only_whole_disks() {
-        let yes = ["/dev/sda", "/dev/sdaaa", "/dev/hdb", "/dev/nvme0", "/dev/nvme10n1"];
+        let yes = [
+            "/dev/sda",
+            "/dev/sdaaa",
+            "/dev/hdb",
+            "/dev/nvme0",
+            "/dev/nvme10n1",
+            "/dev/bus/0",
+        ];
         assert!(yes.iter().all(|name| known_device(name)));
         let no = [
             "/dev/sda1",
@@ -812,10 +1022,12 @@ mod tests {
             "/tmp/sda",
             "--help",
             "/dev/../sda",
+            "/dev/bus/0/1",
         ];
         assert!(!no.iter().any(|name| known_device(name)));
         assert!(["sat,12", "nvme,0xffff", "sat"].map(known_driver) == [true, false, true]);
         assert!(!known_driver("sat; rm -rf /"));
+        assert!(["megaraid,8", "sat+megaraid,12", "megaraid"].map(known_driver) == [true, true, false]);
     }
 
     #[test]
@@ -847,7 +1059,7 @@ mod tests {
                     return Ok(json!({ "devices": devices }));
                 }
                 let device = arguments.last().unwrap();
-                assert_eq!(arguments[2..4], ["-n", "standby,3,5"]);
+                assert_eq!(arguments[1..3], ["-n", "standby,3,5"]);
                 if *device == "/dev/nvme0" {
                     return Err(io::ErrorKind::TimedOut.into());
                 }
@@ -937,5 +1149,112 @@ mod tests {
         );
         assert!(row["reasons"][1].as_str().unwrap().contains("90–100%"));
         assert!(!value.to_string().contains("PRIVATE"));
+    }
+
+    #[test]
+    fn asks_an_nvme_drive_through_its_controller() {
+        for disk in crate::files::items("/sys/class/nvme") {
+            assert!(is_disk(&Path::new("/dev").join(disk.file_name())));
+        }
+        for other in ["/dev/null", "/dev/tty", "/dev/nvme-fabrics", "/etc/passwd"] {
+            assert!(!is_disk(Path::new(other)), "{other}");
+        }
+    }
+
+    fn disk(serial: &str) -> Value {
+        json!({
+            "model_name": "Test disk", "serial_number": serial, "device": { "protocol": "ATA" },
+            "smartctl": { "exit_status": 0 }, "smart_status": { "passed": true }, "temperature": { "current": 30 },
+        })
+    }
+
+    #[test]
+    fn the_health_comes_first_and_the_long_logs_follow() {
+        let root = place("logs");
+        let drives = Drives::with(
+            &root,
+            root.join("block"),
+            Box::new(|arguments| {
+                if arguments[0] == "--scan" {
+                    return Ok(json!({ "devices": [{ "name": "/dev/sda", "type": "scsi" }] }));
+                }
+                let mut data = disk("A");
+                match (arguments.contains(&"-x"), arguments.contains(&"sat")) {
+                    (_, false) => return Ok(json!({ "smartctl": { "exit_status": 4 } })),
+                    (true, _) => {
+                        data["smartctl"]["exit_status"] = 64.into();
+                        data["temperature"]["current"] = 99.into();
+                        let entry = json!({ "error_description": "Old error", "lifetime_hours": 7 });
+                        data["ata_smart_error_log"] = json!({ "extended": { "count": 1, "table": [entry] } });
+                    }
+                    _ => {}
+                }
+                Ok(data)
+            }),
+        );
+        let first = drives.collect().unwrap();
+        assert_eq!(
+            (&first["complete"], &first["drives"][0]["health"]),
+            (&json!(false), &json!("passed"))
+        );
+        let wanted = drives.state().wanted.clone();
+        assert_eq!(wanted[0].2, "sat");
+        drives.study(&wanted);
+        let second = drives.collect().unwrap();
+        let row = &second["drives"][0];
+        assert_eq!((&second["complete"], &row["errorCount"]), (&json!(true), &json!(1)));
+        assert_eq!((&row["temperature"], &row["health"]), (&json!(30), &json!("warning")));
+        let fresh = Drives::with(
+            &root,
+            root.join("block"),
+            Box::new(|_| Err(io::ErrorKind::TimedOut.into())),
+        );
+        let earlier = fresh.earlier().unwrap();
+        assert_eq!(
+            (&earlier["stale"], &earlier["drives"][0]["model"]),
+            (&json!(true), &json!("Test disk"))
+        );
+    }
+
+    #[test]
+    fn names_disks_that_nobody_can_ask() {
+        let root = place("others");
+        for (name, size, model) in [
+            ("vda", "2048", ""),
+            ("sda", "4096", "Old disk"),
+            ("sdb", "0", "Reader"),
+            ("dm-0", "9", ""),
+        ] {
+            std::fs::create_dir_all(root.join("block").join(name).join("device")).unwrap();
+            std::fs::write(root.join("block").join(name).join("size"), size).unwrap();
+            std::fs::write(root.join("block").join(name).join("device/model"), model).unwrap();
+        }
+        let none = Drives::with(
+            &root,
+            root.join("block"),
+            Box::new(|_| Err(io::ErrorKind::NotFound.into())),
+        );
+        let value = none.collect().unwrap();
+        let names: Vec<_> = value["drives"].each().map(|row| row["model"].text()).collect();
+        assert_eq!(names, ["Old disk", "Virtual disk"]);
+        assert_eq!(value["drives"][1]["capacityBytes"], 2048 * 512);
+        assert_eq!(none.others(&[("/dev/sda".into(), "sat".into())]).len(), 2);
+    }
+
+    /// `sudo` is needed: `cargo test --lib drives_here -- --ignored --nocapture`
+    #[test]
+    #[ignore = "reads the drives of this machine"]
+    fn drives_here() {
+        let root = place("here");
+        let drives = Drives::new(&root);
+        let since = Instant::now();
+        let value = drives.read();
+        println!("{} ms", since.elapsed().as_millis());
+        for row in value["drives"].each() {
+            println!(
+                "{} {} {} {} {}",
+                row["device"], row["model"], row["health"], row["temperature"], row["reasons"]
+            );
+        }
     }
 }

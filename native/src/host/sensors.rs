@@ -16,6 +16,8 @@ use crate::command::{last_words, output};
 const SHOWN: usize = 32;
 /// A card without any program using it takes a moment to get ready.
 const ANSWER: Duration = Duration::from_secs(5);
+/// These chips have more inputs than a board connects. An open one shows zero or less.
+const OPEN: [&str; 5] = ["nct", "it8", "w83", "f71", "asus"];
 /// How long Intel graphics are watched to see how much of the time they work.
 const WATCH: Duration = Duration::from_millis(500);
 const MIB: f64 = 1_048_576.0;
@@ -177,6 +179,9 @@ impl Scan<'_> {
                 } else {
                     if self.unreadable.get() == flags {
                         value = self.number(&chip.join(&input), low, 1_000_000);
+                        if hot && OPEN.iter().any(|kind| chip_name.starts_with(kind)) {
+                            value = value.filter(|value| *value > 0);
+                        }
                     }
                     value.map_or("unavailable", |_| "available")
                 };
@@ -325,7 +330,7 @@ fn activity(idle: &Idle) -> Option<f64> {
 /// Asks the driver's own tool. The driver's library cannot be used from a static program.
 fn ask(tool: &str, places: &str) -> Value {
     let arguments = [
-        "--query-gpu=pci.bus_id,utilization.gpu,memory.used,memory.total",
+        "--query-gpu=pci.bus_id,utilization.gpu,memory.used,memory.total,temperature.gpu",
         "--format=csv,noheader,nounits",
         "-i",
         places,
@@ -342,7 +347,7 @@ fn ask(tool: &str, places: &str) -> Value {
     let mut rows = serde_json::Map::new();
     for line in text.lines() {
         let fields: Vec<&str> = line.split(',').map(str::trim).collect();
-        let [place, busy, used, total] = fields[..] else {
+        let [place, busy, used, total, heat] = fields[..] else {
             continue;
         };
         // The tool writes more zeros in front of the place than the kernel.
@@ -358,7 +363,10 @@ fn ask(tool: &str, places: &str) -> Value {
         let used = bytes(used).filter(|used| total.is_none_or(|total| *used <= total));
         rows.insert(
             format!("{domain:04x}:{}", place.to_ascii_lowercase()),
-            json!({ "utilizationPercent": number(busy, 100.0), "memoryUsedBytes": used, "memoryTotalBytes": total }),
+            json!({
+                "utilizationPercent": number(busy, 100.0), "memoryUsedBytes": used, "memoryTotalBytes": total,
+                "celsius": number(heat, 200.0),
+            }),
         );
     }
     if !rows.is_empty() {
@@ -460,7 +468,23 @@ impl Sensors {
             cards.found.rows[idle.row]["utilizationPercent"] = json!(activity(idle));
         }
         self.ask_nvidia(&mut cards);
-        let cards = cards.found;
+        let mut cards = cards.found;
+        for card in &mut cards.rows {
+            // This driver tells its temperature only through its own tool.
+            let heat = card.as_object_mut().and_then(|card| card.remove("celsius"));
+            let id = card["id"]
+                .as_str()
+                .unwrap_or_default()
+                .replacen("gpu", "temperature", 1);
+            if let Some(heat) = heat.filter(Value::is_number)
+                && temperatures.room(&id)
+            {
+                temperatures.rows.push(json!({
+                    "id": id, "label": "GPU", "chip": "nvidia", "status": "available",
+                    "celsius": heat, "criticalCelsius": null,
+                }));
+            }
+        }
         json!({
             "available": true, "sampledAt": sample::iso(SystemTime::now()),
             "omitted": { "temperatures": temperatures.omitted, "fans": fans.omitted, "gpus": cards.omitted },
@@ -471,8 +495,8 @@ impl Sensors {
 
     pub fn read(self: &Arc<Self>) -> Value {
         let own = Arc::clone(self);
-        self.sample.renew(Duration::from_secs(30), move || Ok(own.collect()));
-        self.sample.latest(Duration::from_millis(50)).show("Sensor", 90)
+        self.sample.renew(Duration::from_secs(10), move || Ok(own.collect()));
+        self.sample.latest(Duration::from_millis(900)).show("Sensor", 90)
     }
 }
 
@@ -537,7 +561,7 @@ mod tests {
         machine.card("card2", "nvidia", "active");
         std::fs::remove_file(machine.0.join("sys/class/drm/card2/device")).unwrap();
         let known = "echo \"$@\" > \"$0.asked\"
-            echo '00000000:01:00.0, 7, 3054, 16303'; echo '00000000:02:00.0, [N/A], [N/A], [N/A]'";
+            echo '00000000:01:00.0, 7, 3054, 16303, 61'; echo '00000000:02:00.0, [N/A], [N/A], [N/A], [N/A]'";
         let value = machine.tool(known).collect();
         let cards = value["gpus"].as_array().unwrap();
         assert_eq!((cards.len(), &cards[1]["label"]), (2, &json!("0000:02:00.0")));
@@ -553,6 +577,9 @@ mod tests {
             (&cards[1]["utilizationPercent"], &cards[1]["note"]),
             (&Value::Null, &Value::Null)
         );
+        let heat = value["temperatures"].as_array().unwrap();
+        assert_eq!((heat.len(), &heat[0]["celsius"]), (1, &json!(61.0)));
+        assert_eq!(cards[0].get("celsius"), None);
         let asked = std::fs::read_to_string(machine.0.join("nvidia-smi.asked")).unwrap();
         assert!(asked.trim().ends_with("-i 0000:01:00.0,0000:02:00.0"), "{asked}");
     }
@@ -567,7 +594,7 @@ mod tests {
         assert!(note(machine.tool(updated)).contains("Restart the server"));
         assert!(note(machine.tool("echo 'No devices were found'; exit 6")).ends_with("No devices were found"));
         assert_eq!(note(machine.tool("exit 1")), SILENT);
-        let other = note(machine.tool("echo '00000000:09:00.0, 1, 1, 2'"));
+        let other = note(machine.tool("echo '00000000:09:00.0, 1, 1, 2, 40'"));
         assert_eq!(other, "The NVIDIA driver does not answer for this card.");
     }
 
@@ -670,6 +697,8 @@ mod tests {
         write("class/hwmon/hwmon0/temp2_fault", "1\n");
         write("class/hwmon/hwmon0/temp2_input", "1\n");
         write("class/hwmon/hwmon0/fan1_input", "-4\n");
+        write("class/hwmon/hwmon1/name", "nct6799\n");
+        write("class/hwmon/hwmon1/temp1_input", "-62000\n");
         std::os::unix::fs::symlink(root.join("secret"), root.join("sys/class/hwmon/hwmon0/temp3_input")).unwrap();
         write("devices/gpu/vendor", "0x1002\n");
         write("devices/gpu/gpu_busy_percent", "7\n");
@@ -684,7 +713,7 @@ mod tests {
         }
         let value = Sensors::new(root.join("sys")).collect();
         let heat = value["temperatures"].as_array().unwrap();
-        assert_eq!(heat.len(), 2);
+        assert_eq!((heat.len(), &heat[2]["status"]), (3, &json!("unavailable")));
         assert_eq!(
             (&heat[0]["celsius"], &heat[0]["criticalCelsius"]),
             (&json!(45.25), &json!(95.0))

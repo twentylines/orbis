@@ -104,14 +104,14 @@ describe('shared fixed-path process transport', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
     await rm(directory, { recursive: true, force: true });
   });
-  it('coalesces viewers with a ten-second shared cache and always uses the exact read-only path', async () => {
+  it('coalesces viewers with a short shared cache and always uses the exact read-only path', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     const service = new HostProcessesService();
     const [first, second] = await Promise.all([service.read(), service.read()]);
     expect(first).toBe(second);
     expect(await service.read()).toBe(first);
     expect(calls).toEqual(['GET /v1/processes']);
-    vi.setSystemTime(Date.now() + 10_001);
+    vi.setSystemTime(Date.now() + 1501);
     expect(await service.read()).not.toBe(first);
     expect(calls).toHaveLength(2);
   });
@@ -133,7 +133,7 @@ describe('shared fixed-path process transport', () => {
     body = { ...sample(), byCpu: [] };
     expect(await new HostProcessesService().read()).toHaveProperty('available', false);
   });
-  it('does not keep the first CPU comparison behind an extra ten-second cache', async () => {
+  it('does not keep the first CPU comparison behind an extra cache', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     body = { ...sample(), compared: 0, byCpu: [], byMemory: sample().byMemory.map((row) => ({ ...row, cpuPercent: null })) };
     const service = new HostProcessesService();

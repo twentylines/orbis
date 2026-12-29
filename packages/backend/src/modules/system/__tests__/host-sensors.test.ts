@@ -228,14 +228,14 @@ describe('read-only sensors socket and shared cache', () => {
     const pending = service.read();
     expect(service.read()).toBe(pending);
     await until(() => releases.length === 1);
-    vi.setSystemTime(start + 24000);
+    vi.setSystemTime(start + 7000);
     releases.shift()?.();
     const first = await pending;
-    vi.setSystemTime(start + 24999);
+    vi.setSystemTime(start + 7999);
     expect(await service.read()).toEqual(first);
     expect(calls).toEqual(['GET /v1/sensors']);
     held = false;
-    vi.setSystemTime(start + 25000);
+    vi.setSystemTime(start + 8000);
     expect(await service.read()).not.toBe(first);
     expect(calls).toEqual(['GET /v1/sensors', 'GET /v1/sensors']);
   });

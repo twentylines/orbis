@@ -13,6 +13,9 @@ use super::sample::{self, SAFE, Sample};
 
 const SHOWN: usize = 20;
 const SCAN: usize = 8192;
+/// Shares come from two looks. Closer together they are too rough, further apart they are no longer about now.
+const APART: std::ops::RangeInclusive<f64> = 0.25..=15.0;
+const PAUSE: Duration = Duration::from_millis(400);
 
 struct Process {
     name: String,
@@ -23,6 +26,7 @@ struct Process {
 
 #[derive(Default)]
 struct Before {
+    at: Option<Instant>,
     host: Option<(u64, Vec<u32>)>,
     seen: HashMap<(u32, u64), (Instant, u64)>,
 }
@@ -100,9 +104,37 @@ impl Processes {
         (values.len() >= 4 && !cores.is_empty()).then(|| (values.iter().sum(), cores))
     }
 
+    fn ids(&self) -> io::Result<impl Iterator<Item = u32>> {
+        Ok(std::fs::read_dir(&self.proc)?.flatten().filter_map(|entry| {
+            let name = entry.file_name();
+            let name = name.to_str().filter(|name| !name.starts_with('0'))?;
+            u32::try_from(sample::digits(name)?).ok()
+        }))
+    }
+
+    /// The first of the two looks, when nobody looked just now.
+    fn prepare(&self, before: &mut Before) -> io::Result<()> {
+        let fresh = |at: Instant| APART.contains(&at.elapsed().as_secs_f64());
+        if before.at.is_some_and(fresh) {
+            return Ok(());
+        }
+        let host = self.host();
+        let mut seen = HashMap::new();
+        for id in self.ids()?.take(SCAN) {
+            if let Ok(process) = self.process(id) {
+                seen.insert((id, process.started), (Instant::now(), process.ticks));
+            }
+        }
+        let at = Some(Instant::now());
+        *before = Before { at, host, seen };
+        std::thread::sleep(PAUSE);
+        Ok(())
+    }
+
     fn collect(&self) -> io::Result<Value> {
-        let began = Instant::now();
         let mut before = crate::files::locked(&self.before);
+        self.prepare(&mut before)?;
+        let began = Instant::now();
         let host = self.host();
         let passed = match (&host, &before.host) {
             (Some(now), Some(old)) if now.1 == old.1 => now.0.checked_sub(old.0).filter(|passed| *passed > 0),
@@ -111,16 +143,7 @@ impl Processes {
         let mut seen = HashMap::new();
         let mut rows = Vec::new();
         let (mut scanned, mut unreadable, mut limited) = (0, 0, false);
-        for entry in std::fs::read_dir(&self.proc)? {
-            let name = entry?.file_name();
-            let Some(id) = name
-                .to_str()
-                .filter(|name| !name.starts_with('0'))
-                .and_then(sample::digits)
-                .and_then(|id| u32::try_from(id).ok())
-            else {
-                continue;
-            };
+        for id in self.ids()? {
             if scanned >= SCAN || began.elapsed() >= Duration::from_secs(1) {
                 limited = true;
                 break;
@@ -134,13 +157,16 @@ impl Processes {
             let share = before.seen.get(&(id, process.started)).and_then(|(when, ticks)| {
                 let used = process.ticks.checked_sub(*ticks)?;
                 let elapsed = at.duration_since(*when).as_secs_f64();
-                ((2.0..=60.0).contains(&elapsed) && used <= passed?)
-                    .then(|| used as f64 / passed.unwrap() as f64 * 100.0)
+                (APART.contains(&elapsed) && used <= passed?).then(|| used as f64 / passed.unwrap() as f64 * 100.0)
             });
             seen.insert((id, process.started), (at, process.ticks));
             rows.push((id, process, share));
         }
-        *before = Before { host, seen };
+        *before = Before {
+            at: Some(Instant::now()),
+            host,
+            seen,
+        };
         drop(before);
         let compared = rows.iter().filter(|row| row.2.is_some()).count();
         let show = |rows: &[(u32, Process, Option<f64>)]| -> Value {
@@ -168,8 +194,8 @@ impl Processes {
 
     pub fn read(self: &Arc<Self>) -> Value {
         let own = Arc::clone(self);
-        self.sample.renew(Duration::from_secs(10), move || own.collect());
-        self.sample.latest(Duration::from_millis(50)).show("Process", 30)
+        self.sample.renew(Duration::from_secs(2), move || own.collect());
+        self.sample.latest(Duration::from_millis(1500)).show("Process", 30)
     }
 }
 
@@ -194,12 +220,9 @@ mod tests {
         host(1000);
         let processes = Processes::new(&root);
         let first = processes.collect().unwrap();
-        assert_eq!(
-            (&first["compared"], &first["byMemory"][0]["pid"]),
-            (&json!(0), &json!(6))
-        );
+        assert_eq!(first["byMemory"][0]["pid"], 6);
         assert_eq!(first["byMemory"][1]["name"], "a) (b\u{fffd}");
-        std::thread::sleep(Duration::from_millis(2010));
+        std::thread::sleep(PAUSE);
         write(5, "a", 150, 7, 3);
         write(7, "new", 60, 900, 1);
         host(1100);
@@ -208,5 +231,22 @@ mod tests {
             (&second["compared"], &second["byCpu"][0]["cpuPercent"]),
             (&json!(2), &json!(50.0))
         );
+    }
+
+    #[test]
+    fn the_first_look_already_knows_who_is_busy() {
+        let processes = Processes::new("/proc");
+        let busy = std::thread::spawn(|| {
+            let until = Instant::now() + Duration::from_millis(900);
+            while Instant::now() < until {
+                std::hint::spin_loop();
+            }
+        });
+        let value = processes.read();
+        busy.join().unwrap();
+        assert_eq!((&value["available"], &value["stale"]), (&json!(true), &json!(false)));
+        let own = value["byCpu"].as_array().unwrap();
+        let own = own.iter().find(|row| row["pid"] == std::process::id());
+        assert!(own.unwrap()["cpuPercent"].as_f64().unwrap() > 0.0, "{value}");
     }
 }

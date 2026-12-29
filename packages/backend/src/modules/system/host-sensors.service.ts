@@ -94,7 +94,7 @@ export function parseHostSensors(value: unknown, now = Date.now()): HostSensors 
 export class HostSensorsService {
   private readonly reading = cachedReading(
     () => readHostGroup('/v1/sensors', parseHostSensors, unavailable, 'see sensors'),
-    (result, startedAt) => (result.available ? startedAt + (result.stale ? 2000 : 25_000) : Date.now() + 2000),
+    (result, startedAt) => (result.available ? startedAt + (result.stale ? 2000 : 8000) : Date.now() + 2000),
   );
 
   read(): Promise<HostSensors> {

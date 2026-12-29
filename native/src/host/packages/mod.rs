@@ -641,6 +641,25 @@ impl Packages {
         self.plan(Some("smart-tools"), review_new(&System::read(), SMART)?)
     }
 
+    /// Drive health needs one small tool. It is installed when somebody looks at the drives, and tried once a day.
+    pub fn fetch_drive_tools(self: &std::sync::Arc<Self>) {
+        let tried = self.state.join("drive-tools-tried");
+        let recent = fs::metadata(&tried).and_then(|info| info.modified()).ok();
+        let recent = recent.and_then(|at| at.elapsed().ok());
+        if recent.is_some_and(|age| age.as_secs() < 86_400) || fs::write(&tried, "").is_err() {
+            return;
+        }
+        let own = std::sync::Arc::clone(self);
+        std::thread::spawn(move || {
+            let begun = own
+                .review_smart()
+                .and_then(|plan| own.apply(plan["planId"].text(), Some("smart-tools")));
+            if let Err(error) = begun {
+                eprintln!("The drive tools could not be installed: {error}");
+            }
+        });
+    }
+
     fn start(&self, mut job: Value) -> io::Result<Value> {
         let id = job["id"].text().to_owned();
         self.restart.before(|| {

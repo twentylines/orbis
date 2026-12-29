@@ -67,7 +67,7 @@ export function parseHostProcesses(value: unknown, now = Date.now()): HostProces
 export class HostProcessesService {
   private readonly reading = cachedReading(
     () => readHostGroup('/v1/processes', parseHostProcesses, unavailable, 'see processes'),
-    (result) => Date.now() + (!result.available || (result.readable > 0 && result.compared === 0) ? 2000 : 10_000),
+    () => Date.now() + 1500,
   );
 
   read(): Promise<HostProcesses> {
