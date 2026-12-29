@@ -10,6 +10,33 @@ pub fn run(program: &str, arguments: &[&str], timeout: Duration) -> io::Result<S
     Ok(String::from_utf8_lossy(&text).into_owned())
 }
 
+fn systemctl(arguments: &[&str], limit: Duration) -> io::Result<String> {
+    steady(Duration::from_secs(20), || run("systemctl", arguments, limit))
+}
+
+/// systemd drops every connection while the system updates it, and answers again a moment later.
+fn lost_touch(error: &io::Error) -> bool {
+    const LOST: [&str; 3] = [
+        "Transport endpoint is not connected",
+        "Connection reset by peer",
+        "Connection refused",
+    ];
+    let said = error.to_string();
+    LOST.iter().any(|words| said.contains(words))
+}
+
+fn steady<T>(limit: Duration, mut ask: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    let mut lost = None;
+    crate::files::retry(limit, 500, || match ask() {
+        Err(error) if lost_touch(&error) => {
+            lost = Some(error);
+            Err(())
+        }
+        result => Ok(result),
+    })
+    .unwrap_or_else(|()| Err(lost.unwrap()))
+}
+
 /// The first thing that went wrong with a unit, in the words of its journal and without what systemd says every time.
 fn told(unit: &str, journal: &str) -> Option<String> {
     const USUAL: [&str; 14] = [
@@ -103,7 +130,7 @@ impl Systemd {
         let mut arguments = verb.to_vec();
         arguments.extend(units.iter().map(String::as_str));
         let since = format!("@{}", crate::change::now());
-        run("systemctl", &arguments, Duration::from_secs(seconds))
+        systemctl(&arguments, Duration::from_secs(seconds))
             .map(drop)
             .map_err(|error| {
                 if verb == ["start"] || verb == ["restart"] {
@@ -146,8 +173,14 @@ impl Systemd {
         arguments.push("--");
         arguments.extend(program.iter().map(String::as_str));
         let since = format!("@{}", crate::change::now());
+        let runs = || run("systemctl", &["is-active", "--quiet", unit], Duration::from_secs(5)).is_ok();
         run("systemd-run", &arguments, Duration::from_secs(30))
             .map(drop)
+            // Asked again, it could run twice.
+            .or_else(|error| {
+                let started = lost_touch(&error) && crate::files::wait_for(Duration::from_secs(10), 250, runs);
+                started.then_some(()).ok_or(error)
+            })
             .map_err(|error| Self::reason(&[unit.to_owned()], &since, error))
     }
 }
@@ -159,8 +192,7 @@ impl Units for Systemd {
 
     fn active_within(&self, pattern: &str, limit: Duration) -> io::Result<Vec<String>> {
         let states = "--state=active,activating,deactivating,reloading";
-        let text = run(
-            "systemctl",
+        let text = systemctl(
             &["list-units", states, "--plain", "--no-legend", "--no-pager", pattern],
             limit,
         )?;
@@ -186,7 +218,7 @@ impl Units for Systemd {
     fn manage(&self, verb: &str, units: &[String]) -> io::Result<()> {
         let limit = Duration::from_secs(60);
         match verb {
-            "daemon-reload" => return run("systemctl", &[verb], limit).map(drop),
+            "daemon-reload" => return systemctl(&[verb], limit).map(drop),
             "sysusers" => return run("systemd-sysusers", &["orbis.conf"], limit).map(drop),
             "tmpfiles" => return run("systemd-tmpfiles", &["--create", "orbis.conf"], limit).map(drop),
             _ => {}
@@ -300,6 +332,25 @@ mod tests {
             docker.service: Start request repeated too quickly.\n";
         assert_eq!(told("docker.service", service).as_deref(), Some("The disk is full"));
         assert_eq!(told("a.service", "Starting a.service - A...\n"), None);
+    }
+
+    #[test]
+    fn a_lost_connection_to_systemd_is_tried_again_and_nothing_else_is() {
+        let ask = |answers: &[&str]| {
+            let mut left = answers.iter();
+            let result = steady(Duration::from_millis(200), || match *left.next().unwrap() {
+                "" => Ok(()),
+                words => Err(refuse(words)),
+            });
+            (result.map_err(|error| error.to_string()), left.len())
+        };
+        let lost = "Failed to start orbis-host.service: Transport endpoint is not connected";
+        assert_eq!(ask(&[lost, ""]), (Ok(()), 0));
+        assert_eq!(
+            ask(&["Unit x.service not found.", ""]),
+            (Err("Unit x.service not found.".into()), 1)
+        );
+        assert_eq!(ask(&[lost, lost, ""]), (Err(lost.into()), 1));
     }
 
     #[test]

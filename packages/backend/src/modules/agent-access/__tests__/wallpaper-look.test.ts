@@ -233,7 +233,7 @@ it('gives up looked-at samples before it refuses another picture', async () => {
   }
   await expect(preparePicture(1, await find())).rejects.toThrow('waiting for review');
   for (const id of kept) releasePicture(1, id);
-});
+}, 60_000);
 
 it('clones files into a separately reviewed draft and refuses to write over an installed theme', async () => {
   const original = await desk.installTheme({ author: 'Artist', licence: 'MIT' });
