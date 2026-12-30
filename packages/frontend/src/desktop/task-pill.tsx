@@ -26,6 +26,7 @@ export function useTaskPill() {
   const records = useRef(tasks);
   records.current = tasks;
   const label = running?.label;
+  const name = running?.name;
   const percentage = running?.percentage;
   const visible = useRef(false);
   visible.current = pill !== null;
@@ -33,7 +34,7 @@ export function useTaskPill() {
     if (label) {
       if (!applications) followed.current.clear();
       if (!visible.current) openedAt.current = performance.now();
-      setPill({ label, percentage, tone: 'running' });
+      setPill({ label, name, percentage, tone: 'running' });
       return;
     }
     if (!visible.current) return;
@@ -42,7 +43,7 @@ export function useTaskPill() {
     if (result) setPill(result);
     const timer = window.setTimeout(() => setPill(null), result ? resultTime : Math.max(0, openedAt.current + shortestVisit - performance.now()));
     return () => window.clearTimeout(timer);
-  }, [label, percentage, applications]);
+  }, [label, name, percentage, applications]);
   return pill;
 }
 

@@ -5,6 +5,7 @@
 @import "../desktop/host-battery.css";
 @import "../desktop/category-styles.css";
 @import "../components/layouts/dashboard/layout.css";
+@import "../desktop/system-bar.css";
 @import "../desktop/density.css";
 @import "../desktop/phone.css";
 @import "../desktop/task-pill.css";

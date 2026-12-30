@@ -1,10 +1,16 @@
 import type { TaskRecord } from '@runtipi/common/schemas';
 import type { DesktopActivity } from './desktop-activity-state';
+import type { Words } from './bar-context';
 import { taskLabels } from './tasks';
 
-export type TaskPill = { label: string; tone: 'running' | 'done' | 'failed'; percentage?: number };
+export type TaskPill = {
+  label: string /** The part of the label that names the app. */;
+  name?: string;
+  tone: 'running' | 'done' | 'failed';
+  percentage?: number;
+};
 
-const finished: Record<TaskRecord['action'], string> = {
+export const finished: Record<TaskRecord['action'], string> = {
   start: 'started',
   stop: 'stopped',
   install: 'installed',
@@ -24,7 +30,7 @@ export function runningTaskPill(groups: readonly DesktopActivity[]): TaskPill | 
   if (!item || !group) return null;
   if (items.length > 1) return { label: `${items.length} tasks running`, tone: 'running' };
   const label = item.state === 'checking' ? `${item.title} ${item.detail}` : item.title;
-  return { label, tone: 'running', percentage: group.percentage };
+  return { label, name: label.includes(group.detail) ? group.detail : undefined, tone: 'running', percentage: group.percentage };
 }
 
 export const taskResult = (task: TaskRecord, name: string) =>
@@ -40,7 +46,16 @@ export function finishedTaskPill(tasks: readonly TaskRecord[], names: ReadonlyMa
     return failures.length
       ? { label: failures.length === 1 ? '1 task failed' : `${failures.length} tasks failed`, tone: 'failed' }
       : { label: `${results.length} tasks finished`, tone: 'done' };
-  return { label: taskResult(task, names.get(task.id) ?? ''), tone: failures.length ? 'failed' : 'done' };
+  const name = names.get(task.id) ?? '';
+  return { label: taskResult(task, name), name, tone: failures.length ? 'failed' : 'done' };
+}
+
+export function pillWords({ label, name }: TaskPill): Words {
+  if (!name) return [{ text: label }];
+  const at = label.indexOf(name);
+  return [{ text: label.slice(0, at).trim(), quiet: true }, { text: name }, { text: label.slice(at + name.length).trim(), quiet: true }].filter(
+    ({ text }) => text,
+  );
 }
 
 export const taskPillInset = 12;

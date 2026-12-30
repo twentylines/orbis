@@ -1,42 +1,38 @@
-import { SystemToolbar } from '@/desktop/system-toolbar';
 import { useStartupComplete } from '@/components/startup/startup-boundary';
-import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
-import { useDecided, useLook } from '@/modules/themes/active-look';
+import { useLook } from '@/modules/themes/active-look';
 import { rememberCoverPerson } from '@/modules/themes/session/session-cover';
 import { PageTitle } from '@/components/page-title/page-title';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { DesktopWallpaper } from '@/desktop/wallpaper';
-import { DesktopTaskLink } from '@/desktop/desktop-task-link';
-import { AskBar } from '@/desktop/ask-bar';
 import { requestCatalogueReturn } from '@/desktop/catalogue-return';
 import { desktopNavigation as navigation, dockNavigation } from '@/desktop/navigation';
 import { useSectionMotion } from '@/desktop/section-motion';
 import { useEscapeBack } from '@/desktop/use-escape-back';
 import { isRestoredFocus, useTabFocus } from '@/desktop/use-tab-focus';
+import { SystemBar } from '@/desktop/system-bar';
 import { RouteSurface } from '@/desktop/route-surface';
 import { clearNavigation, rememberNavigation } from '@/components/startup/navigation-recovery';
 import { AppLauncherProvider, MinimizedApps } from '@/desktop/app-launcher';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
 import { HostUpdateProvider } from '@/desktop/host-update-watch';
 import { ErrorBoundary } from 'react-error-boundary';
+import { useAppUpdateCount, useDockAction } from '@/desktop/dock-action';
 import { DockBack, DockContent, DockGlass, DockMain, DockScrollReveal, useDockMotion } from '@/desktop/dock';
 import { useDockStartupReveal } from '@/desktop/dock-startup';
 import { dockMode, dockStyle } from '@/desktop/dock-scroll-state';
 import { useDockCorner } from '@/desktop/use-dock-corner';
 import { useDockScroll } from '@/desktop/use-dock-scroll';
 import { useNavigationPreload, useNavigationWarmup } from '@/desktop/navigation-warmup';
-import { OrbisUpdateIcon, OrbisUpdateNotice } from '@/desktop/orbis-update-notice';
+import { OrbisUpdateIcon } from '@/desktop/orbis-update-notice';
 import { useDockBackEntry, useDockBackHost } from '@/desktop/dock-back';
 import { useDockInUse } from '@/desktop/dock-tools';
 import { useDockSectionMenu } from '@/desktop/dock-sections';
 import { usePageScrollRestoration } from '@/desktop/page-scroll';
 import { revealPageFocus, watchTabViewport, watchViewportInsets } from '@/desktop/window-viewport';
-import { ClusterConnection, ClusterProvider, ClusterServerLabel } from '@/desktop/cluster';
-import { HostBatteryIndicator } from '@/desktop/host-battery';
-import { TailscaleAccessControl } from '@/desktop/tailscale-control';
-import { IconApps, IconLogout, IconMoon, IconSun } from '@tabler/icons-react';
+import { ClusterProvider } from '@/desktop/cluster';
+import { IconApps } from '@tabler/icons-react';
 import { DesktopRouteContent, hasOwnHeading } from './route-content';
 import { RestartUpdateCover, useLogout } from './session';
 import { Activity, lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
@@ -96,10 +92,9 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
 };
 
 const DefaultDashboard = ({ children }: PropsWithChildren) => {
-  const { isLoggedIn, sessionEpoch } = useUserContext();
+  const { sessionEpoch } = useUserContext();
   const { user } = useAppContext();
-  const { preferences, resolvedMode, update, requiresOnboarding } = useDesktopPreferences();
-  const decided = useDecided();
+  const { preferences, resolvedMode, requiresOnboarding } = useDesktopPreferences();
   const location = useLocation();
   const matches = useMatches();
   const routeNavigation = useNavigation();
@@ -223,6 +218,8 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
   const dockSection = pendingSection ?? current;
   useDockBackHost(dock, !requiresOnboarding);
   const dockBack = useDockBackEntry() !== null;
+  const updates = useAppUpdateCount();
+  const action = useDockAction(location.pathname, user.operator === true, updates);
   const sectionMenu = useDockSectionMenu(dock, corner ? undefined : dockSection?.path, dockScroll.collapsed);
   useDockMotion(
     dock,
@@ -237,6 +234,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
       sections: sectionMenu.sections?.items.length ?? 0,
       open: sectionMenu.open && !tools,
       tools,
+      action: action !== null && !pendingSection,
     },
     {
       onHot: (index) => {
@@ -283,55 +281,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
               data-desktop-wallpaper={preferences.wallpaper}
             >
               <DesktopWallpaper />
-              <header className="desktop-system-bar">
-                <span className="desktop-system-material" aria-hidden="true" />
-                <Link
-                  to="/dashboard"
-                  state={{ workspaceEntrance: true }}
-                  className="desktop-brand"
-                  aria-label="Orbis workspace"
-                  onClick={(event) => {
-                    if (location.pathname === '/dashboard' && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
-                      event.preventDefault();
-                  }}
-                >
-                  <OrbisLogo size={28} />
-                  <span className="desktop-product">Orbis</span>
-                  <span className="desktop-server-name">
-                    <ClusterServerLabel />
-                  </span>
-                </Link>
-                <span className="desktop-current" aria-current="page">
-                  <span className="desktop-current-label">{sectionLabel}</span>
-                </span>
-                <SystemToolbar
-                  actions={{
-                    mode: decided.has('mode') ? null : (
-                      <button
-                        type="button"
-                        className="desktop-mode-toggle"
-                        aria-label={`Switch to ${resolvedMode === 'dark' ? 'light' : 'dark'} mode`}
-                        aria-pressed={resolvedMode === 'dark'}
-                        onClick={() => update({ mode: resolvedMode === 'dark' ? 'light' : 'dark' })}
-                      >
-                        {resolvedMode === 'dark' ? <IconSun size={20} aria-hidden="true" /> : <IconMoon size={20} aria-hidden="true" />}
-                      </button>
-                    ),
-                    tasks: <DesktopTaskLink />,
-                    battery: <HostBatteryIndicator />,
-                    search: <AskBar />,
-                    connection: (
-                      <>
-                        <ClusterConnection />
-                        <TailscaleAccessControl />
-                      </>
-                    ),
-                    logout: <DesktopLogoutButton disabled={!isLoggedIn || loggingOff} onClick={() => void handleLogout()} />,
-                  }}
-                >
-                  <OrbisUpdateNotice />
-                </SystemToolbar>
-              </header>
+              <SystemBar page={sectionLabel} leaving={loggingOff} onLogout={() => void handleLogout()} />
               <main
                 className="desktop-main"
                 id="desktop-content"
@@ -398,7 +348,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                         if (!isRestoredFocus(event.nativeEvent)) warmNavigation(path);
                       }}
                       className={`desktop-dock-item ${dockSection?.path === path ? 'is-active' : ''}`}
-                      aria-label={label}
+                      aria-label={path === '/updates' && updates ? `${label}, ${updates} available` : label}
                       aria-current={current?.path === path ? 'page' : undefined}
                       aria-expanded={sectionMenu.sections?.path === path && location.pathname === path ? sectionMenu.open : undefined}
                       aria-busy={pendingSection?.path === path || undefined}
@@ -406,9 +356,11 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                       <DockContent
                         icon={path === '/updates' ? <OrbisUpdateIcon /> : <Icon size={20} stroke={1.8} aria-hidden="true" />}
                         label={dockLabel ?? label}
+                        count={path === '/updates' ? updates : 0}
                       />
                     </Link>
                   ))}
+                  action={action}
                   sections={sectionMenu.sections}
                   open={sectionMenu.open}
                   onChoose={() => sectionMenu.setOpen(false)}
@@ -436,14 +388,6 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
     </HostUpdateProvider>
   );
 };
-
-function DesktopLogoutButton({ disabled, onClick }: { disabled: boolean; onClick: () => void }) {
-  return (
-    <button type="button" className="desktop-icon-button" aria-label="Log out" disabled={disabled} onClick={onClick}>
-      <IconLogout size={20} aria-hidden="true" />
-    </button>
-  );
-}
 
 function RetainedHome({ active, children, sessionEpoch }: PropsWithChildren<{ active: boolean; sessionEpoch: object }>) {
   const [home, setHome] = useState<{ epoch: object; content: ReactNode } | null>(null);

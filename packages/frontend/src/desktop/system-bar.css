@@ -1,0 +1,483 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: The parts of the bar are told apart by where they stand. */
+.desktop-system-bar:where(:not(.desktop-guest-bar)) {
+  --bar-fill: rgb(255 255 255 / 9.5%);
+  --bar-fill-strong: rgb(255 255 255 / 12%);
+  --bar-size: 44px;
+  --bar-gap: 8px;
+  gap: 0;
+}
+.bar-dots {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  color: var(--desktop-chrome-ink);
+  pointer-events: none;
+  transition: opacity 260ms 90ms;
+}
+.bar-clock {
+  flex: 1 1 0;
+  align-self: stretch;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.bar-clock[data-gone] {
+  display: none;
+}
+
+/* bar-motion.ts gives every part its width while something moves. */
+.desktop-system-bar [data-gone]:is([data-bar-cell]) {
+  pointer-events: none;
+}
+.desktop-system-bar:not([data-moving]) [data-gone]:is([data-bar-cell]) {
+  display: none;
+}
+.desktop-system-bar[data-moving] [data-bar-cell] {
+  flex: none;
+  min-width: 0;
+}
+
+.desktop-system-bar:where(:not(.desktop-guest-bar)) .desktop-brand {
+  flex: none;
+  gap: 0;
+  height: var(--bar-size);
+  padding-inline-start: 8px;
+  font-size: 1.0625rem;
+}
+.desktop-system-bar:where(:not(.desktop-guest-bar)) .desktop-brand > .orbis-logo {
+  margin-inline-end: 12px;
+}
+.desktop-system-bar .desktop-product {
+  position: relative;
+  padding-inline-end: 16px;
+  line-height: var(--bar-size);
+  transition: opacity 200ms;
+}
+.desktop-system-bar .desktop-product::after {
+  content: "";
+  position: absolute;
+  inset: 12px 0 12px auto;
+  width: 1px;
+  background: rgb(255 255 255 / 24%);
+}
+.desktop-brand[data-short] > .desktop-product {
+  display: none;
+}
+.desktop-system-bar[data-moving] .desktop-brand[data-short] > .desktop-product {
+  display: block;
+  opacity: 0;
+}
+.desktop-system-bar[data-moving] .desktop-brand {
+  overflow: hidden;
+}
+.desktop-system-bar .desktop-current {
+  position: relative;
+  flex: none;
+  justify-content: flex-start;
+  height: var(--bar-size);
+  padding: 0 0 0 15px;
+  border-radius: 0;
+  background: none;
+  font-size: 1.0625rem;
+  letter-spacing: -0.01em;
+}
+.desktop-system-bar .desktop-brand[data-short] + .desktop-current {
+  padding-inline-start: 0;
+}
+.desktop-system-bar .desktop-current-label {
+  position: relative;
+  display: block;
+}
+.bar-line {
+  display: block;
+  min-width: 0;
+  line-height: var(--bar-size);
+  font-weight: 560;
+  white-space: nowrap;
+}
+.bar-line > b {
+  color: var(--desktop-chrome-ink);
+  font-weight: 680;
+}
+.desktop-current-label > .bar-line > b:only-child {
+  font-weight: 600;
+}
+.bar-line > span,
+.bar-hint {
+  color: var(--orbis-chrome-muted, rgb(244 249 244 / 75%));
+}
+.bar-ghosts {
+  position: absolute;
+  inset: 0 auto auto 0;
+}
+
+.desktop-system-bar:where(:not(.desktop-guest-bar)) .desktop-system-actions {
+  flex: 0 1 auto;
+  gap: 0;
+  margin: 0;
+}
+.desktop-system-bar:where(:not(.desktop-guest-bar)) .desktop-system-actions:where(:not([data-toolbar-editing])) .desktop-toolbar-action {
+  display: flex;
+  flex: none;
+  min-width: 0;
+}
+.desktop-system-bar:where(:not(.desktop-guest-bar)) .desktop-system-actions .desktop-toolbar-action[data-wide] {
+  flex: 0 1 auto;
+}
+.desktop-system-bar:where(:not(.desktop-guest-bar)) .desktop-system-actions:where(:not([data-toolbar-editing])) .desktop-toolbar-content {
+  display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin-inline-start: var(--bar-gap);
+}
+.desktop-system-bar[data-moving] .desktop-toolbar-content {
+  flex: 1 1 0;
+}
+.desktop-system-bar .desktop-system-actions .desktop-toolbar-action:has(> .desktop-toolbar-content:empty) {
+  display: none;
+}
+.desktop-system-actions[data-toolbar-editing] {
+  gap: var(--bar-gap);
+}
+
+.desktop-system-bar:where(:not(.desktop-guest-bar))
+  .desktop-system-actions
+  :is(.desktop-mode-toggle, .desktop-icon-button, .desktop-search-trigger, .desktop-update-notice, .bar-tile) {
+  height: var(--bar-size);
+  min-height: 0;
+  border: 0;
+  border-radius: 12px;
+  background: var(--bar-fill);
+  transition: background 160ms;
+}
+.desktop-system-bar:where(:not(.desktop-guest-bar))
+  .desktop-system-actions
+  :is(.desktop-mode-toggle, .desktop-icon-button, .desktop-search-trigger, .desktop-update-notice, .bar-tile:not([data-wide])):hover {
+  background: rgb(255 255 255 / 14%);
+}
+.desktop-system-bar:where(:not(.desktop-guest-bar)) .desktop-system-actions :is(.desktop-mode-toggle, .desktop-icon-button) {
+  flex: 1 1 auto;
+  width: var(--bar-size);
+  min-width: 0;
+  overflow: hidden;
+}
+.desktop-system-bar :is(.desktop-mode-toggle, .bar-tile-button, .desktop-search-trigger) > svg {
+  flex: none;
+  transition: scale 420ms var(--orbis-bounce);
+}
+.desktop-system-bar :is(.desktop-mode-toggle, .bar-tile-button, .desktop-search-trigger):active > svg {
+  scale: 0.8;
+}
+.desktop-system-bar .desktop-mode-toggle > svg {
+  animation: bar-turn 520ms var(--orbis-bounce);
+}
+@keyframes bar-turn {
+  from {
+    rotate: -140deg;
+    scale: 0.2;
+  }
+}
+
+.bar-tile {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--desktop-chrome-ink);
+}
+.bar-tile-button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  min-width: var(--bar-size);
+  height: var(--bar-size);
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.bar-tile-button:has(> .desktop-battery) {
+  min-width: 62px;
+}
+.bar-warning {
+  color: var(--orbis-chrome-warning, var(--desktop-warning));
+}
+.bar-room {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  height: var(--bar-size);
+  padding-inline-end: 4px;
+  font-size: 1rem;
+  letter-spacing: -0.01em;
+  opacity: 0;
+  transition: opacity 110ms;
+}
+.bar-tile:not([data-wide]) > .bar-room {
+  position: absolute;
+  left: var(--bar-size);
+  visibility: hidden;
+  transition:
+    opacity 110ms,
+    visibility 0s 110ms;
+}
+.bar-tile[data-wide] > .bar-room {
+  opacity: 1;
+  transition: opacity 220ms 90ms;
+}
+.bar-room > .bar-line:last-child {
+  padding-inline-end: 14px;
+}
+.bar-room > .bar-line,
+.bar-task,
+.bar-task > .bar-line {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bar-task {
+  display: flex;
+  flex: 0 1 auto;
+  align-items: center;
+  gap: 9px;
+}
+.bar-task > :first-child {
+  flex: none;
+  border-radius: 8px;
+}
+.bar-share {
+  flex: none;
+  min-width: 50px;
+  font-size: 1.375rem;
+  font-weight: 720;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  text-align: end;
+}
+.bar-share > small {
+  margin-inline-start: 1px;
+  color: var(--orbis-chrome-muted, rgb(244 249 244 / 75%));
+  font-size: 0.9375rem;
+}
+.bar-actions {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  margin-inline-start: auto;
+}
+.desktop-system-bar .bar-action {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--bar-fill-strong);
+  color: var(--desktop-chrome-ink);
+  font: inherit;
+  font-size: 0.96875rem;
+  font-weight: 660;
+  line-height: 1;
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background 160ms,
+    scale 420ms var(--orbis-bounce);
+}
+.desktop-system-bar .bar-action:hover {
+  background: rgb(255 255 255 / 20%);
+}
+.desktop-system-bar .bar-action:active {
+  scale: 0.95;
+}
+.desktop-system-bar .bar-action:disabled {
+  opacity: 0.55;
+}
+
+.bar-hint {
+  flex: none;
+  line-height: var(--bar-size);
+}
+.bar-hold {
+  position: relative;
+  flex: none;
+  width: 374px;
+  height: 36px;
+  margin-inline: -4px -10px;
+}
+.desktop-system-bar .bar-hold > .bar-action {
+  position: absolute;
+  inset: 0 auto auto 0;
+  padding: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.desktop-system-bar .bar-hold > .bar-action:active {
+  scale: 1;
+}
+.bar-hold-name,
+.bar-hold-words {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  transition: opacity 130ms;
+}
+.bar-hold-words {
+  gap: 0.28em;
+  opacity: 0;
+}
+.desktop-system-bar .bar-hold > [data-held] {
+  background: var(--orbis-dock-tone, var(--desktop-dock-tone));
+  color: var(--orbis-dock-tone-ink, var(--desktop-dock-tone-ink));
+}
+.bar-hold > [data-words] > .bar-hold-name {
+  opacity: 0;
+}
+.bar-hold > [data-words] > .bar-hold-words {
+  opacity: 1;
+  transition-delay: 60ms;
+}
+.bar-sheet {
+  display: none;
+}
+
+.desktop-system-bar:where(:not(.desktop-guest-bar)) .desktop-search-trigger {
+  flex: 1 1 auto;
+  justify-content: flex-start;
+  gap: 12px;
+  width: 236px;
+  min-width: 0;
+  padding: 0 13px 0 12px;
+  overflow: hidden;
+  font-size: 1rem;
+}
+.desktop-system-bar .desktop-search-trigger > :is(span:not(.ask-mark), kbd) {
+  display: block;
+  transition: opacity 140ms;
+}
+.desktop-system-bar .desktop-search-trigger > span:not(.ask-mark) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.desktop-system-bar [data-small] .desktop-search-trigger {
+  width: var(--bar-size);
+}
+.desktop-system-bar [data-small] .desktop-search-trigger > :is(span:not(.ask-mark), kbd, .ask-answer) {
+  opacity: 0;
+}
+
+/* Only a trouble with the connection is told, and the words of the bar already do that where they have room. */
+.desktop-system-bar > .desktop-connection {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+@media (max-width: 900px) {
+  .desktop-system-bar:where(:not(.desktop-guest-bar)) .desktop-search-trigger {
+    width: var(--bar-size);
+  }
+  .desktop-system-bar .desktop-search-trigger > :is(span:not(.ask-mark), kbd) {
+    opacity: 0;
+  }
+}
+@media (max-width: 760px) {
+  .desktop-system-bar:where(:not(.desktop-guest-bar)) {
+    --bar-gap: 6px;
+  }
+  .desktop-system-bar:where(:not(.desktop-guest-bar)) .desktop-system-actions:has(> [data-wide]) {
+    flex: 1 1 0;
+  }
+  .desktop-system-bar:where(:not(.desktop-guest-bar)) .desktop-system-actions .desktop-toolbar-action[data-wide] {
+    flex: 1 1 0;
+  }
+  .desktop-toolbar-action[data-wide] > .desktop-toolbar-content {
+    margin-inline-start: 0;
+  }
+  .bar-tile[data-wide] > .bar-room {
+    flex: 1;
+  }
+  .bar-room > .desktop-battery {
+    margin-inline: auto 10px;
+  }
+  .desktop-system-bar[data-open="power"] {
+    --bar-more: calc(var(--bar-rows, 2) * 50px);
+  }
+  .bar-sheet {
+    position: absolute;
+    top: calc(100% - 2px);
+    left: 8px;
+    right: 8px;
+    display: grid;
+    gap: 6px;
+    opacity: 0;
+    visibility: hidden;
+    transition:
+      opacity 90ms,
+      visibility 0s 90ms;
+  }
+  .bar-sheet[data-open] {
+    opacity: 1;
+    visibility: visible;
+    transition: opacity 220ms 120ms;
+  }
+  .bar-sheet-row {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .desktop-system-bar .bar-sheet .bar-action {
+    flex: 1 1 0;
+    height: var(--bar-size);
+    padding: 0;
+    border-radius: 12px;
+  }
+  .bar-sheet .bar-hold {
+    flex: 1;
+    width: auto;
+    height: var(--bar-size);
+    margin: 0;
+  }
+  .bar-sheet .bar-hint {
+    padding-inline: 8px 4px;
+    font-size: 1rem;
+    font-weight: 560;
+  }
+  .bar-hold-name > svg {
+    display: none;
+  }
+  .desktop-system-bar > .desktop-connection {
+    clip-path: none;
+    width: auto;
+    height: auto;
+  }
+  .desktop-system-bar[data-open] > .desktop-connection {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .desktop-system-bar .desktop-mode-toggle > svg {
+    animation: none;
+  }
+}

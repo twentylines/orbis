@@ -4,7 +4,16 @@ import { toolbarActionIds, workspaceEditingEvent, type ToolbarActionId } from '.
 import { useWorkspaceSortable } from './workspace-sortable';
 import './system-toolbar.css';
 
-export function SystemToolbar({ actions, children }: { actions: Record<ToolbarActionId, ReactNode>; children?: ReactNode }) {
+export function SystemToolbar({
+  actions,
+  parts,
+  children,
+}: {
+  actions: Record<ToolbarActionId, ReactNode>;
+  /** How each part stands in the bar just now. */
+  parts: Partial<Record<ToolbarActionId, object>>;
+  children?: ReactNode;
+}) {
   const { preferences, update, workspaceCapabilities } = useDesktopPreferences();
   const [editing, setEditing] = useState(false);
   useLayoutEffect(() => {
@@ -26,12 +35,12 @@ export function SystemToolbar({ actions, children }: { actions: Record<ToolbarAc
       {sortable.order
         .filter((id) => actions[id] !== null)
         .map((id) => (
-          <div className="desktop-toolbar-action" data-action={id} key={id} {...sortable.itemProps(id)}>
+          <div className="desktop-toolbar-action" data-action={id} data-bar-cell="right" key={id} {...parts[id]} {...sortable.itemProps(id)}>
             {enabled ? (
               <button
                 className="desktop-toolbar-grip"
                 type="button"
-                {...sortable.gripProps(id, `${id === 'connection' ? 'server address' : id} action`)}
+                {...sortable.gripProps(id, `${id === 'connection' ? 'Tailscale' : id === 'logout' ? 'power' : id} action`)}
               />
             ) : null}
             <div className="desktop-toolbar-content" inert={enabled || undefined}>

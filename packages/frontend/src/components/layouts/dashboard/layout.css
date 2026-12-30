@@ -17,7 +17,7 @@ html:has(.desktop) > body {
 }
 
 .desktop {
-  --desktop-bar-inset: 11px;
+  --desktop-bar-inset: 10px;
   min-height: var(--orbis-tab-height, 100vh);
   display: flow-root;
   overflow-x: clip;
@@ -70,7 +70,7 @@ html:has(.desktop) > body {
 :root[data-orbis-transparency="glass"] .desktop-system-material {
   display: block;
   position: absolute;
-  inset: -1px;
+  inset: -1px -1px calc(-1px - var(--bar-more, 0px));
   z-index: -1;
   pointer-events: none;
   border-radius: var(--bar-radius);
@@ -110,29 +110,6 @@ html:has(.desktop) > body {
   flex: none;
   letter-spacing: -0.035em;
 }
-.desktop-server-name {
-  position: relative;
-  min-width: 0;
-  max-width: 175px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  padding-block: 2px;
-  padding-left: 11px;
-  color: var(--orbis-chrome-muted, rgba(244, 249, 244, 0.7));
-  font-size: inherit;
-  font-weight: 600;
-}
-.desktop-server-name::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 50%;
-  translate: 0 -50%;
-  width: 1px;
-  height: 20px;
-  background: rgba(255, 255, 255, 0.22);
-}
-.desktop-current,
 .desktop-task-badge {
   display: inline-flex;
   align-items: center;
@@ -140,16 +117,8 @@ html:has(.desktop) > body {
   line-height: 1;
 }
 .desktop-current {
-  flex: none;
-  height: 40px;
-  font-size: 0.875rem;
-  font-weight: 650;
-  padding: 0 13px;
-  border-radius: 11px;
-  background: rgba(255, 255, 255, 0.09);
-}
-.desktop-current-label {
-  display: block;
+  display: flex;
+  align-items: center;
 }
 .desktop-system-actions {
   margin-left: auto;
@@ -303,15 +272,6 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
 .desktop .desktop-update-notice-critical:is(:hover, :focus-visible, :active) {
   background: color-mix(in srgb, var(--critical-accent) 18%, transparent);
 }
-@media (min-width: 601px) {
-  .desktop-system-bar:has(.desktop-update-notice) {
-    height: auto;
-    min-height: 64px;
-    flex-wrap: wrap;
-    padding-block: var(--desktop-bar-inset);
-    row-gap: 11px;
-  }
-}
 @keyframes orbis-update-notice-enter {
   from {
     opacity: 0;
@@ -386,13 +346,6 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
   height: 40px;
   border-radius: 11px;
 }
-.desktop-connection {
-  gap: 7px;
-  color: var(--orbis-chrome-muted, rgba(244, 249, 244, 0.77));
-  font-size: 0.8125rem;
-  line-height: 1.25rem;
-  max-width: clamp(80px, 18vw, 240px);
-}
 .desktop-connection-dot {
   display: block;
   flex-shrink: 0;
@@ -400,45 +353,6 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
   height: 7px;
   border-radius: 50%;
   background: #a28a62;
-}
-.desktop-connection-label {
-  display: block;
-  /* Leave room for descenders inside the ellipsis clip. */
-  padding-block: 0.3em;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.desktop-connection[data-connection-kind="status"] {
-  flex: none;
-  max-width: none;
-}
-.desktop-connection[data-connection-kind="status"] .desktop-connection-label {
-  overflow: visible;
-  text-overflow: clip;
-}
-.desktop-connection-dot.is-connected {
-  position: relative;
-  isolation: isolate;
-  background: transparent;
-}
-.desktop-connection-dot.is-connected > .desktop-connection-pulse,
-.desktop-connection-dot.is-connected::after {
-  position: absolute;
-  border-radius: 50%;
-  pointer-events: none;
-}
-.desktop-connection-dot.is-connected > .desktop-connection-pulse {
-  inset: -8px;
-  background: rgb(93, 184, 128);
-  opacity: 0;
-  animation: orbis-connection-pulse 3s ease-out infinite;
-}
-.desktop-connection-dot.is-connected::after {
-  content: "";
-  inset: 0;
-  z-index: 1;
-  background: #42815b;
 }
 .desktop-connection-dot.is-updating,
 .desktop-connection-dot.is-update-offline {
@@ -681,53 +595,6 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
   }
 }
 /* Preserve the original 7px, 17px and 23px pulse diameters. */
-@keyframes orbis-connection-pulse {
-  0% {
-    transform: scale(0.3043478261);
-    opacity: 0;
-  }
-  12% {
-    transform: scale(0.7391304348);
-    opacity: 0.25;
-  }
-  24%,
-  100% {
-    transform: scale(1);
-    opacity: 0;
-  }
-}
-@media (max-width: 1100px) {
-  .desktop-current,
-  .desktop-search-trigger > span:not(.ask-mark),
-  .desktop-mode-toggle span,
-  .desktop-search-trigger kbd {
-    display: none;
-  }
-  .desktop-search-trigger,
-  .desktop-mode-toggle {
-    width: 40px;
-    min-width: 40px;
-    padding: 0;
-  }
-  .desktop-search-trigger {
-    position: relative;
-  }
-  .desktop-search-trigger > .ask-answer {
-    position: absolute;
-    top: 5px;
-    right: 5px;
-    width: 10px;
-    height: 10px;
-    margin: 0;
-    padding: 0;
-    overflow: hidden;
-    border-radius: 50%;
-    color: transparent;
-  }
-  .desktop-connection-label {
-    font-size: 0.6875rem;
-  }
-}
 @media (max-width: 760px) {
   html:has(.desktop) {
     --orbis-chrome-gap: 10px;
@@ -744,26 +611,6 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
     padding: 0 var(--desktop-bar-inset);
     gap: 8px;
   }
-  .desktop-brand {
-    padding-inline-start: 6px;
-    font-size: 0.9375rem;
-  }
-  .desktop-current,
-  .desktop-search-trigger > span:not(.ask-mark),
-  .desktop-mode-toggle span,
-  .desktop-search-trigger kbd,
-  .desktop-system-actions:not([data-toolbar-editing]) .desktop-connection[data-connection-kind="address"],
-  .desktop-system-actions[data-toolbar-editing] .desktop-connection[data-connection-kind="address"] .desktop-connection-label {
-    display: none;
-  }
-  .desktop-system-actions {
-    gap: 8px;
-  }
-  .desktop-search-trigger {
-    min-width: 0;
-    width: 40px;
-    padding: 0;
-  }
   .desktop-main {
     --desktop-main-top-gap: 10px;
     padding: var(--desktop-main-top-gap) var(--desktop-inset) var(--orbis-dock-room);
@@ -773,7 +620,7 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
     border-radius: 22px;
   }
   /* A connection problem hangs from the bar, so nothing below it moves. */
-  .desktop-system-actions:not([data-toolbar-editing]) .desktop-connection {
+  .desktop-system-bar > .desktop-connection {
     position: absolute;
     z-index: 1;
     top: 100%;
@@ -794,9 +641,6 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
   .desktop {
     --desktop-inset: 8px;
     --orbis-compact-panel-space: 12px;
-  }
-  .desktop-system-actions {
-    gap: 6px;
   }
 }
 @supports not (backdrop-filter: blur(1px)) {
@@ -837,52 +681,8 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
   .desktop-update-notice svg {
     display: block;
   }
-  .desktop-product,
-  .desktop-guest-bar .desktop-brand span,
-  .desktop-system-bar:not(.desktop-guest-bar) .desktop-brand,
-  .desktop-system-bar:not(.desktop-guest-bar)
-    .desktop-system-actions:not([data-toolbar-editing])
-    .desktop-toolbar-action:has(> .desktop-toolbar-content:empty) {
+  .desktop-guest-bar .desktop-brand span {
     display: none;
-  }
-  .desktop-system-bar:not(.desktop-guest-bar) .desktop-system-actions {
-    flex: 1;
-    margin: 0;
-  }
-  .desktop-system-bar:not(.desktop-guest-bar)
-    :is(.desktop-toolbar-action:not([data-action="connection"]), .desktop-toolbar-action:not([data-action="connection"]) > .desktop-toolbar-content) {
-    display: flex;
-    flex: 1 1 0;
-    min-width: 0;
-  }
-  .desktop-system-bar:not(.desktop-guest-bar) .desktop-toolbar-action[data-action="battery"]:not([data-action="connection"]) {
-    min-width: 54px;
-  }
-  .desktop-system-bar:not(.desktop-guest-bar) .desktop-system-actions .desktop-toolbar-action[data-task-live]:not([data-action="connection"]) {
-    flex: 0 0 var(--task-width);
-  }
-  .desktop-system-bar:not(.desktop-guest-bar)
-    .desktop-system-actions
-    :is(
-      .desktop-update-notice,
-      .desktop-mode-toggle,
-      .desktop-task-trigger,
-      .desktop-battery-trigger,
-      .desktop-search-trigger,
-      .desktop-icon-button
-    ) {
-    flex: 1 1 0;
-    width: auto;
-    min-width: 0;
-    height: 44px;
-    min-height: 44px;
-    padding: 0;
-    border-radius: 12px;
-  }
-  .desktop-system-bar:not(.desktop-guest-bar) .desktop-system-actions[data-toolbar-editing] .desktop-toolbar-action[data-action="connection"] {
-    display: flex;
-    flex: 1 1 0;
-    justify-content: center;
   }
   .desktop-guest-bar {
     padding-inline: 12px;

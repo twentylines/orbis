@@ -7,10 +7,9 @@ import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { useRef, useState } from 'react';
 import { AppUpdateLine, versionsOf } from './app-update-line';
 import type { Elsewhere } from './update-question';
+import { isAppUpdateAvailable } from './app-update-available';
 
 type InstalledApp = GetInstalledAppsResponse['installed'][number];
-export const isAppUpdateAvailable = ({ app, metadata }: InstalledApp) =>
-  Number(app.version) < Number(metadata.latestVersion) && app.ignoredVersion !== metadata.latestVersion;
 
 export function applicationUpdateActivity(tasks: readonly TaskRecord[]) {
   const active = new Map<string, TaskRecord>();

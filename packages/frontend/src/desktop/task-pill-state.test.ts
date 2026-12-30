@@ -1,13 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import type { TaskRecord } from '@runtipi/common/schemas';
 import type { DesktopActivity } from './desktop-activity-state';
-import { finishedTaskPill, runningTaskPill, taskPillWidths } from './task-pill-state';
+import { finishedTaskPill, pillWords, runningTaskPill, taskPillWidths } from './task-pill-state';
 
 const task = (id: string, status: string, action = 'update') => ({ id, status, action }) as unknown as TaskRecord;
 const group = (titles: string[], percentage?: number) =>
   ({
     kind: 'app',
-    title: 'Apps',
+    title: 'Updating',
+    detail: titles[0]?.replace('Updating ', ''),
     percentage,
     items: titles.map((title) => ({ kind: 'app', title, detail: '', state: 'running' })),
   }) as unknown as DesktopActivity;
@@ -15,14 +16,19 @@ const group = (titles: string[], percentage?: number) =>
 describe('running task label', () => {
   test('stays closed without work', () => expect(runningTaskPill([])).toBeNull());
   test('names a single task and carries its progress', () =>
-    expect(runningTaskPill([group(['Updating Jellyfin'], 40)])).toEqual({ label: 'Updating Jellyfin', tone: 'running', percentage: 40 }));
+    expect(runningTaskPill([group(['Updating Jellyfin'], 40)])).toEqual({
+      label: 'Updating Jellyfin',
+      name: 'Jellyfin',
+      tone: 'running',
+      percentage: 40,
+    }));
   test('counts several tasks', () => expect(runningTaskPill([group(['A', 'B']), group(['C'])])?.label).toBe('3 tasks running'));
 });
 
 describe('finished task label', () => {
   const names = new Map([['1', 'Jellyfin']]);
   test('announces success and failure', () => {
-    expect(finishedTaskPill([task('1', 'succeeded')], names)).toEqual({ label: 'Jellyfin updated', tone: 'done' });
+    expect(finishedTaskPill([task('1', 'succeeded')], names)).toEqual({ label: 'Jellyfin updated', name: 'Jellyfin', tone: 'done' });
     expect(finishedTaskPill([task('1', 'failed')], names)?.tone).toBe('failed');
   });
   test('says nothing until every followed task has a result', () => {
@@ -35,6 +41,18 @@ describe('finished task label', () => {
     expect(finishedTaskPill([task('1', 'succeeded'), task('2', 'failed')], both)).toEqual({ label: '1 task failed', tone: 'failed' });
     expect(finishedTaskPill([task('1', 'succeeded'), task('2', 'succeeded')], both)).toEqual({ label: '2 tasks finished', tone: 'done' });
   });
+});
+
+test('the bar says the name louder than what happens to it', () => {
+  expect(pillWords({ label: 'Updating Jellyfin', name: 'Jellyfin', tone: 'running' })).toEqual([
+    { text: 'Updating', quiet: true },
+    { text: 'Jellyfin' },
+  ]);
+  expect(pillWords({ label: 'Jellyfin update failed', name: 'Jellyfin', tone: 'failed' })).toEqual([
+    { text: 'Jellyfin' },
+    { text: 'update failed', quiet: true },
+  ]);
+  expect(pillWords({ label: '3 tasks running', tone: 'running' })).toEqual([{ text: '3 tasks running' }]);
 });
 
 describe('task button width', () => {

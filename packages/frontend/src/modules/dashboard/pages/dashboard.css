@@ -83,6 +83,10 @@
     background 0.2s ease,
     box-shadow 0.2s ease;
 }
+/* The menu bar has the same button on the tile of Home. */
+.desktop[data-dock-action] .workspace-edit-toggle {
+  visibility: hidden;
+}
 .workspace-edit-toggle:hover {
   background: var(--desktop-action-hover);
   box-shadow: 0 16px 34px rgba(22, 50, 39, 0.28);

@@ -6,13 +6,15 @@ export const dockRow = 44;
 export const dockHeight = { open: 60, compact: 52 } as const;
 export const dockInset = { open: 6, compact: 5 } as const;
 const smallestCell = 40;
+/** The button on the tile of the open page. */
+export const dockAction = { size: 34, room: 42, smallestCell: 36 } as const;
 const widestCell = 76;
 const px = (value: number) => value.toFixed(2);
 
 // Only the current page is named while the rest keep a comfortable target.
-export function dockCells(count: number, available: number, named: number) {
+export function dockCells(count: number, available: number, named: number, smallest = smallestCell) {
   const rest = (available - named) / Math.max(1, count - 1);
-  return rest >= smallestCell
+  return rest >= smallest
     ? { named: true, current: named, rest: Math.min(widestCell, rest) }
     : { named: false, current: Math.min(widestCell, available / Math.max(1, count)), rest: Math.min(widestCell, available / Math.max(1, count)) };
 }

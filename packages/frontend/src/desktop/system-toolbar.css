@@ -40,9 +40,6 @@
   outline: 2px solid var(--desktop-focus);
   outline-offset: -2px;
 }
-.desktop-toolbar-action:has(> :last-child:empty) {
-  display: none;
-}
 @media (max-width: 600px) {
   .desktop-system-actions[data-toolbar-editing] .desktop-toolbar-action {
     justify-content: center;
@@ -52,7 +49,7 @@
   }
 }
 
-.desktop-system-actions[data-toolbar-editing] .desktop-toolbar-action[data-action="battery"]:not(:has(.desktop-battery-trigger))::after {
+.desktop-system-actions[data-toolbar-editing] .desktop-toolbar-action[data-action="battery"]:not(:has(.desktop-battery))::after {
   content: "Battery";
   min-height: 44px;
   align-content: center;

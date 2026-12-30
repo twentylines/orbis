@@ -12,6 +12,8 @@ export type DockMotionState = {
   open: boolean;
   /** A page shows its own controls instead of the navigation. */
   tools: boolean;
+  /** The open page has something to do right on its tile. */
+  action: boolean;
 };
 export type DockMotionOptions = { onHot: (index: number) => void; expand: () => void; onSections: (open: boolean) => void };
 export type DockBox = { left: number; top: number; width: number; height: number; radius: number; opacity: number };
@@ -27,6 +29,7 @@ export const dockAtRest: DockMotionState = {
   sections: 0,
   open: false,
   tools: false,
+  action: false,
 };
 
 export const paintDock = (node: HTMLElement | undefined, box: DockBox | null) => {

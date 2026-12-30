@@ -1,4 +1,5 @@
 import {
+  dockAction,
   dockCells,
   dockEdge,
   dockGap,
@@ -35,6 +36,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   const sections = find<HTMLElement>('.desktop-dock-sections');
   const reveal = find<HTMLElement>('.desktop-dock-reveal');
   const tools = find<HTMLElement>('.desktop-dock-tools');
+  const action = find<HTMLElement>('.desktop-dock-action');
   const read = (node: HTMLElement): Item[] => {
     const icon = node.querySelector<HTMLElement>('.desktop-dock-icon');
     const label = node.querySelector<HTMLElement>('.desktop-dock-label');
@@ -69,6 +71,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   const rise = new Spring(0, 260, 21);
   const lent = new Spring(0, 420, 33);
   const lentWidth = new Spring(0, 420, 34);
+  const acts = new Spring(0, 320, 24);
   const trayOut = new Spring(0, 260, 27);
   const trayWidth = new Spring(dockHeight.open, 260, 27);
   const trayPitch = new Spring(8, 260, 26);
@@ -87,6 +90,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     backOut,
     lent,
     lentWidth,
+    acts,
     trayOut,
     trayWidth,
     trayPitch,
@@ -171,15 +175,23 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     tools.style.height = `${height}px`;
     tile.style.transform = `translate3d(${from}px, ${middle - button / 2}px, 0)`;
 
+    const does = clamp(acts.value) * clamp(1 - lending * 2.5);
+    const side = (button - dockAction.size) / 2;
+    action.style.opacity = does.toFixed(3);
+    action.style.visibility = does < 0.01 ? 'hidden' : 'visible';
+    action.style.transform = `translate3d(${to - side - dockAction.size}px, ${middle - dockAction.size / 2}px, 0) scale(${mix(0.5, 1, acts.value)})`;
+
     const spot = (lead.value + trail.value) / 2;
     const show = (item: Item, start: number, opacity: number, lit: number) => {
       const name = clamp((item.width.value - cell) / Math.max(1, whole(item) - cell));
       const across = ((1 - name) * (page.gap + item.name)) / 2;
+      const beside = clamp(item.width.value - whole(item), 0, dockAction.room);
       item.node.style.width = `${item.width.value}px`;
       item.node.style.height = `${button}px`;
       item.node.style.opacity = String(opacity * clamp(1 - lending * 2.5));
       item.node.style.transform = `translate3d(${start}px, ${middle - button / 2}px, 0)`;
       item.node.style.setProperty('--orbis-dock-lit', `${(lit * 100).toFixed(1)}%`);
+      item.node.style.paddingInlineEnd = `${beside}px`;
       item.icon.style.transform = `translate3d(${across}px, 0, 0) scale(${item.pop.value})`;
       item.label.style.opacity = String(smooth(0.35, 0.95, name));
     };
@@ -231,13 +243,19 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     const room = dock.clientWidth - edge * 2 - (state.back ? dockHeight.open + dockGap : 0);
     traySize = dockTray(apps.size, collapsed, room * 0.42);
     const lone = items[selected] ?? menu[0];
+    let acting = state.action && hot < 0 && selected >= 0 && !state.tools;
     if (narrow) {
       // Every page can be named without the row changing its length.
       const longest = Math.max(0, ...items.map(whole));
-      const cells = dockCells(items.length, room - dockInset.open * 2, lone && selected >= 0 ? whole(lone) : longest);
+      const named = lone && selected >= 0 ? whole(lone) : longest;
+      const roomy = acting ? dockCells(items.length, room - dockInset.open * 2, named + dockAction.room, dockAction.smallestCell) : null;
+      if (!roomy?.named) acting = false;
+      const cells = roomy?.named ? roomy : dockCells(items.length, room - dockInset.open * 2, named);
       cell = cells.rest;
       for (const [index, item] of items.entries()) item.width.target = index === selected ? (collapsed ? whole(item) : cells.current) : cells.rest;
-    } else for (const item of items) item.width.target = whole(item);
+    } else for (const item of items) item.width.target = whole(item) + (acting && !collapsed && item === lone ? dockAction.room : 0);
+    dock.closest('.desktop')?.toggleAttribute('data-dock-action', acting);
+    acts.target = acting && !collapsed ? 1 : 0;
     const compact = dockHeight.compact - dockInset.compact * 2;
     if (collapsed && iconOnly && lone && selected >= 0) lone.width.target = compact;
     for (const item of menu) item.width.snap(iconOnly ? compact : whole(item));

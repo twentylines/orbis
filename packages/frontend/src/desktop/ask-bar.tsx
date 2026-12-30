@@ -9,6 +9,7 @@ import { keptConversation } from '@/modules/ask/ask-kept';
 import { AskMark } from '@/modules/ask/ask-mark';
 import { useResumes } from '@/modules/ask/use-resumes';
 import { assistantEvent, assistantQuestion, assistantReport } from '@/modules/assistant/assistant-access';
+import { useOptionalBar } from './bar-context';
 import { commandSearchEvent, commandSearchScope } from './command-search-event';
 
 const layer = createLazy(
@@ -43,10 +44,15 @@ export function AskBar() {
   const early = useRef('');
   useIdlePreload(layer.preload, !wish);
 
-  const show = useCallback((scope: AskWish['scope'], text = '', report?: AssistantReport) => {
-    setWish((before) => ({ count: (before?.count ?? 0) + 1, scope, text, report }));
-    setOpen(true);
-  }, []);
+  const fold = useOptionalBar()?.setOpen;
+  const show = useCallback(
+    (scope: AskWish['scope'], text = '', report?: AssistantReport) => {
+      setWish((before) => ({ count: (before?.count ?? 0) + 1, scope, text, report }));
+      setOpen(true);
+      fold?.(null);
+    },
+    [fold],
+  );
   const close = useCallback(() => setOpen(false), []);
   useEffect(() => {
     const search = (event: Event) => show(commandSearchScope(event) === 'apps' ? 'apps' : 'all');

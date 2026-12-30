@@ -10,7 +10,7 @@ import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ClusterServer } from '@/desktop/cluster';
 import { useClusterApps, usePairedServers } from '@/desktop/paired-apps';
-import { isAppUpdateAvailable } from '@/modules/updates/pages/application-update-row';
+import { isAppUpdateAvailable } from '@/modules/updates/pages/app-update-available';
 import { type Elsewhere, onEvery, waitsToo } from '@/modules/updates/pages/update-question';
 import { updateAppsOn } from '@/desktop/cluster-app-updates';
 import { useRef, useState, type RefObject } from 'react';

@@ -85,7 +85,8 @@ import { useTasks } from '@/desktop/tasks';
 import { appUpdateMutationKey } from '@/modules/app/components/app-update-review/use-app-update';
 import { ThemeUpdateRow, useThemeUpdates } from '@/modules/themes/library/theme-update-row';
 import { checkThemeUpdates } from '@/modules/themes/library/themes-api';
-import { ApplicationUpdateRow, applicationUpdateActivity, applicationUpdateStatus, isAppUpdateAvailable } from './application-update-row';
+import { ApplicationUpdateRow, applicationUpdateActivity, applicationUpdateStatus } from './application-update-row';
+import { isAppUpdateAvailable } from './app-update-available';
 import { OperatingSystemArtwork } from './operating-system-artwork';
 
 type HostPackageChangelog = {

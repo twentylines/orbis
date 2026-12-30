@@ -3,7 +3,6 @@ import { useContext, useEffect, useRef, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useSearchParams } from 'react-router';
 import type { AssistantFrom, ClusterArrangement, ServerLook } from '@runtipi/common/schemas/cluster';
-import { useDesktopDisplay } from './preferences';
 import { useAppContext } from '@/context/app-context';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useHostUpdateWatch } from './host-update-watch';
@@ -190,18 +189,12 @@ export function ClusterConnection() {
         <span part="tray.item.icon">{tray.picture('connection', <span className="shell-connection-dot" />)}</span>
       ) : (
         <>
-          <span className={`desktop-connection-dot is-${connectionState}`} aria-hidden="true">
-            {connectionState === 'connected' ? <span className="desktop-connection-pulse" /> : null}
-          </span>
+          <span className={`desktop-connection-dot is-${connectionState}`} aria-hidden="true" />
           <span className="desktop-connection-label">{label}</span>
         </>
       )}
     </output>
   );
-}
-
-export function ClusterServerLabel() {
-  return <span>{useDesktopDisplay().preferences.serverName}</span>;
 }
 
 export function useCluster() {

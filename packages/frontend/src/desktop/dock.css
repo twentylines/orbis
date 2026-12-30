@@ -109,6 +109,43 @@
   border-radius: var(--orbis-dock-item-radius);
   pointer-events: none;
 }
+.desktop-dock .desktop-dock-action {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--orbis-dock-tone-ink) 13%, transparent);
+  color: var(--orbis-dock-tone-ink);
+  visibility: hidden;
+  transition: background 160ms;
+}
+.desktop-dock .desktop-dock-action:hover {
+  background: color-mix(in srgb, var(--orbis-dock-tone-ink) 22%, transparent);
+}
+.desktop-dock-action > svg {
+  animation: desktop-dock-action-in 420ms var(--orbis-bounce);
+  transition: scale 420ms var(--orbis-bounce);
+}
+.desktop-dock-action:active > svg {
+  scale: 0.8;
+}
+@keyframes desktop-dock-action-in {
+  from {
+    scale: 0.4;
+    opacity: 0;
+  }
+}
+.desktop-dock-label > small {
+  font-size: inherit;
+  font-weight: 560;
+  opacity: 0.72;
+}
 .desktop-dock-scroll-ring {
   position: absolute;
   inset: 0;

@@ -198,7 +198,11 @@ export default function Dashboard({ focusOnMount = false }: { focusOnMount?: boo
   const endEditing = () => setEditor((now) => now && { ...now, active: false });
   const leaveEditor = () => {
     setEditor(undefined);
-    if (!grid.current?.contains(document.activeElement)) editToggle.current?.focus({ preventScroll: true });
+    if (!grid.current?.contains(document.activeElement)) {
+      const toggle = editToggle.current;
+      const inMenu = toggle?.closest('.desktop[data-dock-action]')?.querySelector<HTMLElement>('.desktop-dock-action');
+      (inMenu ?? toggle)?.focus({ preventScroll: true });
+    }
     if (wantsEditor) void navigate(pathname, { replace: true });
   };
   useLayoutEffect(() => {

@@ -5,6 +5,7 @@ import type { DockSections } from './dock-sections';
 import { createDockCorner } from './dock-corner-motion';
 import { createDockMotion } from './dock-motion';
 import type { DockMotionOptions, DockMotionState } from './dock-stage';
+import { DockAction, type useDockAction } from './dock-action';
 import { DockToolSlot } from './dock-tools';
 import { prefersReducedMotion } from './motion-setting';
 import './dock.css';
@@ -17,11 +18,14 @@ export function dockNavigationFocusTarget() {
   );
 }
 
-export function DockContent({ icon, label }: { icon: ReactNode; label: string }) {
+export function DockContent({ icon, label, count = 0 }: { icon: ReactNode; label: string; count?: number }) {
   return (
     <span className="desktop-dock-content">
       <span className="desktop-dock-icon">{icon}</span>
-      <span className="desktop-dock-label">{label}</span>
+      <span className="desktop-dock-label">
+        {label}
+        {count ? <small> {count}</small> : null}
+      </span>
     </span>
   );
 }
@@ -88,12 +92,14 @@ function DockSectionSheet({ sections, open, onChoose }: { sections: DockSections
 export function DockMain({
   inert,
   links,
+  action,
   sections,
   open,
   onChoose,
 }: {
   inert: boolean;
   links: ReactNode;
+  action: ReturnType<typeof useDockAction>;
   sections: DockSections | null;
   open: boolean;
   onChoose: () => void;
@@ -102,6 +108,7 @@ export function DockMain({
     <div className="desktop-dock-main" inert={inert || undefined}>
       <span className="desktop-dock-tile" aria-hidden="true" />
       {links}
+      <DockAction action={action} />
       <span className="desktop-dock-menu" aria-hidden="true">
         <DockContent icon={<IconApps size={20} stroke={1.8} />} label="Menu" />
       </span>
@@ -146,10 +153,10 @@ export function useDockMotion(
       controller.dispose();
     };
   }, [dock, enabled, corner]);
-  const { selected, collapsed, scrollTop, iconOnly, back, sections, open, tools } = state;
+  const { selected, collapsed, scrollTop, iconOnly, back, sections, open, tools, action } = state;
   useLayoutEffect(() => {
-    motion.current?.update({ selected, collapsed, scrollTop, iconOnly, back, sections, open, tools });
-  }, [selected, collapsed, scrollTop, iconOnly, back, sections, open, tools]);
+    motion.current?.update({ selected, collapsed, scrollTop, iconOnly, back, sections, open, tools, action });
+  }, [selected, collapsed, scrollTop, iconOnly, back, sections, open, tools, action]);
 }
 
 const openGuard = 400;

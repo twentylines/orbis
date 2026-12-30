@@ -1,12 +1,19 @@
 /* While it opens and closes, ask-bar-layer.tsx moves these. */
-.desktop-system-bar[data-ask] > .desktop-brand > :not(.orbis-logo),
-.desktop-system-bar[data-ask] > .desktop-current,
-.desktop-system-bar[data-ask] .desktop-system-actions > :not(.desktop-toolbar-action),
-.desktop-system-bar[data-ask] .desktop-toolbar-content > * {
+.desktop-system-bar[data-ask="bar"] > .desktop-brand > :not(.orbis-logo),
+.desktop-system-bar[data-ask="bar"] > .desktop-current,
+.desktop-system-bar[data-ask="bar"] .desktop-system-actions > :not(.desktop-toolbar-action),
+.desktop-system-bar[data-ask="bar"] .desktop-toolbar-content > * {
   opacity: 0;
 }
-.desktop-system-bar[data-ask] :is(.desktop-search-trigger, .desktop-brand > .orbis-logo) {
+.desktop-system-bar[data-ask] .desktop-search-trigger,
+.desktop-system-bar[data-ask="bar"] .desktop-brand > .orbis-logo {
   visibility: hidden;
+}
+/* The time makes room for what is looked for. How far an update is stays. */
+.desktop-system-bar[data-ask="bar"] > .bar-dots,
+.desktop-system-bar[data-ask] > .bar-dots:not([data-busy]) {
+  opacity: 0;
+  transition: opacity 170ms;
 }
 
 .ask-layer {
@@ -381,7 +388,7 @@
 }
 .ask-panel {
   position: absolute;
-  top: calc(var(--bar-top) + var(--bar-height) + 8px);
+  top: var(--ask-below);
   left: var(--bar-left);
   box-sizing: border-box;
   width: var(--bar-width);
@@ -429,9 +436,41 @@
 }
 .ask-layer > .ask-models {
   position: absolute;
-  top: calc(var(--bar-top) + var(--bar-height) + 8px);
+  top: var(--ask-below);
   left: max(var(--bar-left), var(--bar-left) + var(--bar-width) - (var(--bar-height) - 40px) / 2 - 500px);
   max-width: var(--bar-width);
+}
+/* Only the field grows, inside the bar. */
+.ask-layer[data-inside] {
+  .ask-glide {
+    border: 0;
+    background: rgb(255 255 255 / calc(9.5% + 3.5% * var(--glide-progress)));
+  }
+  .ask-rest,
+  .ask-query,
+  .ask-bar-mark {
+    translate: var(--glide-left);
+  }
+  .ask-rest > svg {
+    left: 12px;
+  }
+  .ask-rest > span {
+    left: 44px;
+    font-size: 1rem;
+  }
+  .ask-bar-mark {
+    left: calc(var(--ask-edge) - var(--mark-size) * 3 / 28);
+  }
+  .ask-field {
+    --field-inset: 4px;
+  }
+  :is(.ask-pick, .ask-go, .ask-context, .ask-context > button, .ask-context-more > span) {
+    height: 36px;
+    border-radius: 9px;
+  }
+  .ask-go {
+    width: 36px;
+  }
 }
 @media (max-width: 640px) {
   .ask-context > button > span {

@@ -30,6 +30,8 @@ import { dropConversation, keepConversation } from '@/modules/ask/ask-kept';
 import '@/modules/ask/ask.css';
 import { UninstallDialog } from '@/modules/app/components/dialogs/uninstall-dialog/uninstall-dialog';
 import type { AskNews, AskWish } from './ask-bar';
+import { useOptionalBar } from './bar-context';
+import type { BarMotion } from './bar-motion';
 import './ask-bar.css';
 import { Follow } from './ask-follow';
 import { prefersReducedMotion } from './motion-setting';
@@ -46,6 +48,10 @@ type Place = {
   room: number;
   /** The small field at rest, measured from the edges of the bar. */
   field: { left: number; right: number; top: number; radius: number; icon: number; label: number | null };
+  /** The whole bar, which stays bright. */
+  bar: { left: number; top: number; width: number; height: number; radius: number };
+  /** Where there is room, only the field grows, and its part of the bar pushes the others aside. */
+  inside?: { part: HTMLElement; after: number; from: number; margin: number };
   /** The mark of Orbis at rest. A bar without one shows it only while it is open. */
   mark: { left: number; size: number; seen: boolean };
 };
@@ -61,7 +67,26 @@ const asideIn = (bar: HTMLElement) =>
     ] as const
   ).flatMap(([selector, side]) => [...bar.querySelectorAll<HTMLElement>(selector)].map(({ style }): Aside => ({ style, side })));
 
-function measure(trigger: HTMLElement): Place | null {
+const widest = 640;
+const least = 420;
+
+/** The field as a part of the bar, if it can grow large enough there. */
+function measureInside(
+  trigger: HTMLElement,
+  bar: DOMRect,
+  motion: BarMotion | null | undefined,
+): Pick<Place, 'left' | 'width' | 'inside'> | undefined {
+  const part = trigger.closest<HTMLElement>('[data-bar-cell]');
+  if (!part || !motion || window.innerWidth <= 760) return;
+  const room = motion.room(part);
+  if (!room) return;
+  const margin = Number.parseFloat(getComputedStyle(trigger.parentElement ?? part).marginInlineStart) || 0;
+  const width = Math.min(widest, room.most - margin - 16);
+  if (width < least) return;
+  return { left: bar.right - room.after - width, width, inside: { part, after: room.after, from: room.now - margin, margin } };
+}
+
+function measure(trigger: HTMLElement, motion?: BarMotion | null): Place | null {
   const bar = trigger.closest<HTMLElement>('.desktop-system-bar');
   if (!bar) return null;
   const box = bar.getBoundingClientRect();
@@ -77,12 +102,18 @@ function measure(trigger: HTMLElement): Place | null {
   );
   const seen = Boolean(logo?.width);
   const radius = Number.parseFloat(getComputedStyle(trigger).borderTopLeftRadius) || 11;
-  return {
+  const whole = {
     left: box.left,
     top: box.top,
     width: box.width,
     height: box.height,
     radius: Number.parseFloat(getComputedStyle(bar).borderTopLeftRadius) || 18,
+  };
+  const inside = measureInside(trigger, box, motion);
+  return {
+    ...whole,
+    bar: whole,
+    ...(inside && { ...inside, top: field.top, height: field.height, radius }),
     room: Math.max(120, floor - box.bottom - gap * 2),
     field: {
       left: field.left - box.left,
@@ -92,7 +123,7 @@ function measure(trigger: HTMLElement): Place | null {
       icon: icon ? icon.left - box.left : field.left - box.left + 10,
       label: label?.width ? label.left - box.left : null,
     },
-    mark: { left: seen && logo ? logo.left - box.left : 15, size: 28, seen },
+    mark: inside ? { left: 15, size: 26, seen: false } : { left: seen && logo ? logo.left - box.left : 15, size: 28, seen },
   };
 }
 
@@ -188,6 +219,8 @@ export function AskBarLayer({
   const current = useRef({ ask, open, place });
   current.current = { ask, open, place };
 
+  const bars = useOptionalBar()?.motion;
+
   const springs = useRef<{ left: Spring; right: Spring; height: Spring; scroll: Spring; frame: number; last: number }>(null);
   springs.current ??= {
     left: new Spring(0, 430, 29),
@@ -214,11 +247,21 @@ export function AskBarLayer({
     const style = whole.current?.style;
     if (!style || !whole.current) return;
     style.setProperty('--ask-left', left.toFixed(4));
-    style.scale = `${over.toFixed(5)} 1`;
-    style.setProperty('--glide-left', pixels(Math.max(0, mix(from.left, 0, left))));
-    style.setProperty('--glide-right', pixels(Math.max(0, mix(from.right, 0, right))));
-    style.setProperty('--glide-top', pixels(Math.max(0, mix(from.top, 0, Math.min(1, left)))));
-    style.setProperty('--glide-radius', pixels(mix(from.radius, at.radius, clamp(left))));
+    if (at.inside) {
+      const { part, from: narrow, margin, after } = at.inside;
+      const width = mix(narrow, at.width, left);
+      const beside = (bars?.current?.lend(part, width + margin, at.width + margin) ?? after) - after;
+      style.setProperty('--glide-left', pixels(at.width - width - beside));
+      style.setProperty('--glide-right', pixels(beside));
+      style.setProperty('--glide-top', '0px');
+      style.setProperty('--glide-radius', pixels(at.radius));
+    } else {
+      style.scale = `${over.toFixed(5)} 1`;
+      style.setProperty('--glide-left', pixels(Math.max(0, mix(from.left, 0, left))));
+      style.setProperty('--glide-right', pixels(Math.max(0, mix(from.right, 0, right))));
+      style.setProperty('--glide-top', pixels(Math.max(0, mix(from.top, 0, Math.min(1, left)))));
+      style.setProperty('--glide-radius', pixels(mix(from.radius, at.radius, clamp(left))));
+    }
     for (const { style: item, side } of aside.current) {
       if (!side) {
         item.scale = `${over.toFixed(5)} 1`;
@@ -257,7 +300,7 @@ export function AskBarLayer({
       flying.ghost.style.setProperty('--ask-body', clamp(down * 1.6).toFixed(3));
       flying.ghost.style.setProperty('--ask-under', clamp(down * (1 - down) * 6).toFixed(3));
     }
-  }, [end]);
+  }, [end, bars]);
 
   const land = useCallback(() => {
     const flying = flight.current;
@@ -273,6 +316,7 @@ export function AskBarLayer({
     if (bar) {
       bar.removeAttribute('data-ask');
       bar.inert = false;
+      bars?.current?.giveBack();
       for (const { style } of aside.current) for (const name of ['opacity', 'translate', 'scale']) style.removeProperty(name);
       aside.current = [];
     }
@@ -289,7 +333,7 @@ export function AskBarLayer({
     if (!inside) return;
     const back = returnTo.current;
     (back?.isConnected && !back.closest('[inert], [hidden]') ? back : trigger.current)?.focus({ preventScroll: true });
-  }, [trigger, end]);
+  }, [trigger, end, bars]);
 
   const wake = useCallback(() => {
     const motion = springs.current;
@@ -398,15 +442,15 @@ export function AskBarLayer({
     if (!shown) {
       const active = document.activeElement;
       returnTo.current = active instanceof HTMLElement && active !== document.body && !layer.current?.contains(active) ? active : null;
-      const at = measure(trigger.current);
+      const at = measure(trigger.current, bars?.current);
       if (!at) return;
       setPlace(at);
       setShown(true);
       const bar = trigger.current.closest<HTMLElement>('.desktop-system-bar');
       if (bar) {
-        aside.current = asideIn(bar);
-        bar.setAttribute('data-ask', '');
-        bar.inert = true;
+        aside.current = at.inside ? [] : asideIn(bar);
+        bar.setAttribute('data-ask', at.inside ? 'field' : 'bar');
+        bar.inert = !at.inside;
       }
     }
     const text = wish.text || early.current;
@@ -437,9 +481,12 @@ export function AskBarLayer({
     stands.current = false;
     input.current?.blur();
     setPicking((now) => (now ? 'closing' : now));
+    const inside = current.current.place?.inside;
+    const natural = inside && bars?.current?.room(inside.part)?.natural;
+    if (inside && natural && motion.left.value > 0.9) inside.from = natural - inside.margin;
     for (const spring of [motion.left, motion.right, motion.height]) spring.target = 0;
     wake();
-  }, [open, shown, draw, fit, wake]);
+  }, [open, shown, draw, fit, wake, bars]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: What is shown decides the height.
   useLayoutEffect(() => {
@@ -492,8 +539,11 @@ export function AskBarLayer({
     const watch = new ResizeObserver(fit);
     watch.observe(content.current);
     const resize = () => {
-      const at = trigger.current && measure(trigger.current);
-      if (at) setPlace(at);
+      const at = trigger.current && measure(trigger.current, bars?.current);
+      if (at) {
+        trigger.current?.closest('.desktop-system-bar')?.setAttribute('data-ask', at.inside ? 'field' : 'bar');
+        setPlace(at);
+      }
       draw();
     };
     window.addEventListener('resize', resize);
@@ -505,7 +555,7 @@ export function AskBarLayer({
       window.visualViewport?.removeEventListener('resize', resize);
       window.visualViewport?.removeEventListener('scroll', resize);
     };
-  }, [shown, fit, draw, trigger]);
+  }, [shown, fit, draw, trigger, bars]);
   useEffect(
     () => () => {
       if (springs.current) cancelAnimationFrame(springs.current.frame);
@@ -514,8 +564,9 @@ export function AskBarLayer({
       if (!bar) return;
       bar.removeAttribute('data-ask');
       bar.inert = false;
+      bars?.current?.giveBack();
     },
-    [land],
+    [land, bars],
   );
 
   const away = useRef(onClose);
@@ -533,6 +584,10 @@ export function AskBarLayer({
         input.current?.focus({ preventScroll: true });
       } else if (!((now.doing?.stage === 'asking' || now.deleting) && now.back())) away.current();
     };
+    // The other parts of the bar stay in reach, and pressing one of them ends the search.
+    const elsewhere = ({ target }: PointerEvent) => {
+      if (target instanceof Element && target.closest('.desktop-system-bar')) away.current();
+    };
     const still = (event: WheelEvent | TouchEvent) => {
       if (event.ctrlKey || ('touches' in event && event.touches.length > 1)) return;
       if (event.target instanceof Element && event.target.closest('.ask-scroll, .ask-model-list, [role="menu"], [role="dialog"]:not(.ask-models)'))
@@ -541,10 +596,12 @@ export function AskBarLayer({
     };
     const options = { capture: true, passive: false };
     document.addEventListener('keydown', dismiss);
+    document.addEventListener('pointerdown', elsewhere);
     window.addEventListener('wheel', still, options);
     window.addEventListener('touchmove', still, options);
     return () => {
       document.removeEventListener('keydown', dismiss);
+      document.removeEventListener('pointerdown', elsewhere);
       window.removeEventListener('wheel', still, true);
       window.removeEventListener('touchmove', still, true);
     };
@@ -586,7 +643,7 @@ export function AskBarLayer({
   const listed = ask.view !== 'chat' && !ask.doing;
   const models = picking !== false && ask.choice;
   const problem = ask.view === 'chat' ? undefined : (ask.problem ?? (ask.usesAi ? ask.missing : undefined));
-  const { mark, field } = place;
+  const { mark, field, bar } = place;
   const said = ask.doing
     ? `${ask.doing.label}. ${ask.doing.detail}${ask.doing.stage === 'asking' ? `. Press Enter to ${ask.doing.yes.toLowerCase()}, Escape to go back.` : ''}`
     : listed && ask.text.trim()
@@ -809,6 +866,7 @@ export function AskBarLayer({
       ref={layer}
       className="ask-layer"
       data-open={open || undefined}
+      data-inside={place.inside ? '' : undefined}
       data-ai={ask.ai || undefined}
       data-local={(ask.text.trim() !== '' && !ask.usesAi) || undefined}
       data-working={ask.lit || undefined}
@@ -819,6 +877,7 @@ export function AskBarLayer({
           '--bar-width': `${place.width}px`,
           '--bar-height': `${place.height}px`,
           '--bar-round': `${place.radius}px`,
+          '--ask-below': `${bar.top + bar.height + gap}px`,
           '--ask-room': `${place.room}px`,
           '--mark-left': `${mark.left}px`,
           '--mark-size': `${mark.size}px`,
@@ -847,7 +906,7 @@ export function AskBarLayer({
         className="ask-dim"
         aria-hidden="true"
         style={{
-          clipPath: `path(evenodd, "M0 0H${window.innerWidth}V${window.innerHeight}H0ZM${place.left + place.radius} ${place.top}h${place.width - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${place.radius}v${place.height - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${place.radius}h${2 * place.radius - place.width}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${-place.radius}v${2 * place.radius - place.height}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${-place.radius}z")`,
+          clipPath: `path(evenodd, "M0 0H${window.innerWidth}V${window.innerHeight}H0ZM${bar.left + bar.radius} ${bar.top}h${bar.width - 2 * bar.radius}a${bar.radius} ${bar.radius} 0 0 1 ${bar.radius} ${bar.radius}v${bar.height - 2 * bar.radius}a${bar.radius} ${bar.radius} 0 0 1 ${-bar.radius} ${bar.radius}h${2 * bar.radius - bar.width}a${bar.radius} ${bar.radius} 0 0 1 ${-bar.radius} ${-bar.radius}v${2 * bar.radius - bar.height}a${bar.radius} ${bar.radius} 0 0 1 ${bar.radius} ${-bar.radius}z")`,
         }}
         onPointerDown={(event) => {
           event.preventDefault();

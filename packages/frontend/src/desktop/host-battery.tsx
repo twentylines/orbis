@@ -1,13 +1,11 @@
-import { usePanelPosition } from './use-panel-position';
 import { readJson } from '@/lib/dashboard-json';
 import { hostTelemetryQueryKey, telemetryFreshMs } from './telemetry';
 import { useWindowVisible } from './window-visibility';
 import { useConnectionStore } from '@/stores/connection-store';
 import type { HostBattery, HostTelemetry } from '@runtipi/common/schemas';
 import { useQuery } from '@tanstack/react-query';
-import * as Dialog from '@radix-ui/react-dialog';
-import { IconBolt, IconClock, IconHeart } from '@tabler/icons-react';
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import type { Words } from './bar-context';
 import './host-battery.css';
 
 const path = hostTelemetryQueryKey[1];
@@ -34,7 +32,7 @@ export function visibleHostBattery(
 const cell = { width: 30, height: 16, radius: 5.4 };
 const bolt = 'M30.6 1.4 24.4 9h3.9l-1 5.6L33.6 7h-4Z';
 
-export function BatteryGlyph({ battery, variant = 'toolbar' }: { battery: HostBattery; variant?: 'toolbar' | 'panel' }) {
+export function BatteryGlyph({ battery }: { battery: HostBattery }) {
   const id = useId();
   const { percent, charging } = battery;
   const label = `Host battery ${percent}%${charging === true ? ', charging' : charging === false ? ', not charging' : ''}`;
@@ -49,7 +47,6 @@ export function BatteryGlyph({ battery, variant = 'toolbar' }: { battery: HostBa
       role="img"
       aria-label={label}
       data-state={charging ? 'charging' : percent <= 10 ? 'critical' : percent <= 20 ? 'low' : 'normal'}
-      data-variant={variant}
       style={{ '--battery-level': `${percent}%` } as CSSProperties}
     >
       <svg viewBox="0 0 34 16" aria-hidden="true" focusable="false">
@@ -86,7 +83,6 @@ export function BatteryGlyph({ battery, variant = 'toolbar' }: { battery: HostBa
 }
 
 const availableNumber = (value: number | null | undefined): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
-const wattHours = (value: number) => `${Number(value.toFixed(1))} Wh`;
 
 export function batteryStateLabel(battery: HostBattery) {
   switch (battery.state) {
@@ -105,130 +101,30 @@ export function batteryStateLabel(battery: HostBattery) {
   }
 }
 
-export function batteryTimeLabel(battery: HostBattery) {
-  const state = battery.state ?? (battery.charging === true ? 'charging' : 'unknown');
-  const label = state === 'charging' ? 'Time to full' : state === 'discharging' ? 'Time remaining' : 'Time estimate';
-  const seconds = battery.timeRemainingSeconds;
-  if (!availableNumber(seconds) || (state !== 'charging' && state !== 'discharging')) return { label, value: 'Unavailable' };
-  const minutes = Math.ceil(seconds / 60);
-  if (minutes < 1) return { label, value: 'Less than a minute' };
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return { label, value: `${hours ? `${hours}h` : ''}${hours && rest ? ' ' : ''}${rest ? `${rest}m` : ''} estimated` };
+/** What is known about the battery, in the words of the bar. */
+export function batteryWords(battery: HostBattery): Words[] {
+  const {
+    state = battery.charging === true ? 'charging' : 'unknown',
+    timeRemainingSeconds: seconds,
+    powerWatts,
+    healthPercent,
+    cycleCount,
+  } = battery;
+  const facts: Words[] = [
+    [{ text: 'Battery', quiet: true }, { text: `${battery.percent}%` }, { text: batteryStateLabel(battery).toLowerCase(), quiet: true }],
+  ];
+  if (availableNumber(seconds) && (state === 'charging' || state === 'discharging')) {
+    const minutes = Math.max(1, Math.ceil(seconds / 60));
+    const text = [Math.floor(minutes / 60) ? `${Math.floor(minutes / 60)}h` : '', minutes % 60 ? `${minutes % 60}m` : ''].filter(Boolean).join(' ');
+    facts.push(state === 'charging' ? [{ text: 'Full in', quiet: true }, { text }] : [{ text }, { text: 'left', quiet: true }]);
+  }
+  if (availableNumber(powerWatts) && powerWatts > 0) facts.push([{ text: `${Number(powerWatts.toFixed(1))} W` }]);
+  if (availableNumber(healthPercent)) facts.push([{ text: 'Health', quiet: true }, { text: `${Math.round(Math.min(100, healthPercent))}%` }]);
+  if (availableNumber(cycleCount)) facts.push([{ text: String(cycleCount) }, { text: cycleCount === 1 ? 'cycle' : 'cycles', quiet: true }]);
+  return facts;
 }
 
-export function BatteryDetails({ battery }: { battery: HostBattery }) {
-  const time = batteryTimeLabel(battery);
-  const estimated = time.value.endsWith(' estimated');
-  const health = availableNumber(battery.healthPercent) ? Math.min(100, battery.healthPercent) : null;
-  const capacity = availableNumber(battery.energyFullWh)
-    ? `${wattHours(battery.energyFullWh)}${availableNumber(battery.energyDesignWh) ? ` / ${wattHours(battery.energyDesignWh)} design` : ''}`
-    : 'Unavailable';
-  const powerLabel =
-    battery.state === 'discharging' ? 'Discharge rate' : battery.state === 'charging' || battery.charging === true ? 'Charging power' : 'Power draw';
-  return (
-    <>
-      <div className="desktop-battery-heading">
-        <span className="desktop-battery-hero" aria-hidden="true">
-          <BatteryGlyph battery={battery} variant="panel" />
-        </span>
-        <span>
-          <strong>{batteryStateLabel(battery)}</strong>
-          {availableNumber(battery.energyNowWh) ? <small>{wattHours(battery.energyNowWh)} stored</small> : null}
-        </span>
-      </div>
-      <dl className="desktop-battery-metrics">
-        <div>
-          <dt>
-            <IconClock size={16} aria-hidden="true" />
-            <span className="orbis-control-label">{time.label}</span>
-          </dt>
-          <dd data-unavailable={time.value === 'Unavailable'}>
-            {estimated ? time.value.slice(0, -10) : time.value}
-            {estimated ? <small>Estimated</small> : null}
-          </dd>
-        </div>
-        <div>
-          <dt>
-            <IconBolt size={16} aria-hidden="true" />
-            <span className="orbis-control-label">{powerLabel}</span>
-          </dt>
-          <dd data-unavailable={!availableNumber(battery.powerWatts)}>
-            {availableNumber(battery.powerWatts) ? `${Number(battery.powerWatts.toFixed(1))} W` : 'Unavailable'}
-          </dd>
-        </div>
-      </dl>
-      <div className="desktop-battery-health">
-        <div className="desktop-battery-health-heading">
-          <span>
-            <IconHeart size={16} aria-hidden="true" />
-            <span className="orbis-control-label">Battery health</span>
-          </span>
-          <strong>{health !== null ? `${Number(health.toFixed(1))}%` : 'Unavailable'}</strong>
-        </div>
-        {health !== null ? (
-          <div className="desktop-battery-health-track" aria-hidden="true">
-            <span style={{ width: `${health}%` }} />
-          </div>
-        ) : null}
-      </div>
-      <dl className="desktop-battery-details">
-        <div>
-          <dt>Full charge capacity</dt>
-          <dd>{capacity}</dd>
-        </div>
-        {availableNumber(battery.cycleCount) ? (
-          <div>
-            <dt>Charge cycles</dt>
-            <dd>{battery.cycleCount}</dd>
-          </div>
-        ) : null}
-      </dl>
-      {battery.model || battery.manufacturer || (battery.batteryCount ?? 0) > 1 ? (
-        <p className="desktop-battery-device">
-          {[battery.manufacturer, battery.model, (battery.batteryCount ?? 0) > 1 ? `${battery.batteryCount} batteries` : null]
-            .filter(Boolean)
-            .join(' · ')}
-        </p>
-      ) : null}
-    </>
-  );
-}
-
-export function HostBatteryButton({ battery }: { battery: HostBattery }) {
-  const [open, setOpen] = useState(false);
-  const { trigger, panel, position } = usePanelPosition(open);
-  return (
-    <Dialog.Root open={open} onOpenChange={setOpen} modal={false}>
-      <Dialog.Trigger asChild>
-        <button
-          ref={trigger}
-          type="button"
-          className="desktop-battery-trigger"
-          aria-label={`Host battery ${battery.percent}%, ${batteryStateLabel(battery).toLowerCase()}. Battery details`}
-        >
-          <BatteryGlyph battery={battery} />
-        </button>
-      </Dialog.Trigger>
-      <Dialog.Portal>
-        <Dialog.Content
-          ref={panel}
-          part="popover"
-          className="orbis-dropdown-menu desktop-battery-panel"
-          style={{ ...position.style, maxHeight: `calc(100dvh - ${position.taken}px - 16px)` }}
-          aria-describedby={undefined}
-        >
-          <Dialog.Title part="popover.title" className="desktop-battery-title">
-            Battery details
-          </Dialog.Title>
-          <BatteryDetails battery={battery} />
-        </Dialog.Content>
-      </Dialog.Portal>
-    </Dialog.Root>
-  );
-}
-
-export function HostBatteryIndicator() {
+export function useHostBattery() {
   const previous = useRef<BatterySample | null>(null);
   const [now, setNow] = useState(Date.now);
   const visible = useWindowVisible();
@@ -254,5 +150,5 @@ export function HostBatteryIndicator() {
     const timer = window.setTimeout(() => setNow(Date.now()), Math.max(0, expiresAt - Date.now()));
     return () => window.clearTimeout(timer);
   }, [expiresAt]);
-  return previous.current ? <HostBatteryButton battery={previous.current.battery} /> : null;
+  return previous.current?.battery ?? null;
 }
