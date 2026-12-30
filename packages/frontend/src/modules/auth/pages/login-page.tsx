@@ -20,14 +20,16 @@ import { homeApps } from '@/desktop/workspace-apps';
 import { isTailscaleAddress } from '@/desktop/platform-access';
 import { useUserContext } from '@/context/user-context';
 import type { TranslatableError } from '@/types/error.types';
+import type { SignInLock } from '@runtipi/common/schemas/signed-in';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { Navigate, redirect, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { LoginForm } from '../components/login-form';
+import { LockedStage, LockScreen } from '../components/lock-screen';
 import { TotpForm } from '../components/totp-form/totp-form';
-import { AuthBack, AuthStages, type AuthStage } from '../components/auth-stages';
+import { AuthBack, type AuthProblem, AuthStages, type AuthStage } from '../components/auth-stages';
 import { IconFingerprint } from '@tabler/icons-react';
 import { readChoiceEarly } from '@/modules/themes/theme-choice';
 import ResetPasswordPage from './reset-password-page';
@@ -40,6 +42,8 @@ import {
   cancelPasskeyCeremony,
 } from '../passkeys/passkey-api';
 import { isSafeRedirect } from '../safe-redirect';
+import { readLock, useLock } from '../use-lock';
+import { usePause } from '../use-pause';
 
 const capitalize = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
@@ -63,7 +67,7 @@ const createForwardAuthSession = async (redirectUrl: string) => {
 };
 
 export async function clientLoader({ request }: { request: Request }) {
-  const user = await routeSession(request);
+  const [user, lock] = await Promise.all([routeSession(request), readLock(request.signal)]);
 
   if (!user.data?.isConfigured) {
     return redirect('/register');
@@ -72,24 +76,28 @@ export async function clientLoader({ request }: { request: Request }) {
   if (user.data?.isLoggedIn) {
     const redirectUrl = new URL(window.location.href).searchParams.get('redirect_url');
     if (redirectUrl && isSafeRedirect(redirectUrl)) {
-      return;
+      return { lock };
     }
 
     return redirect(
       signInDestination(new URL(window.location.href).searchParams.get('return_to'), window.history.state?.usr, currentAuthenticatedSessionId()),
     );
   }
+  return { lock };
 }
 
-export default () => {
+export default ({ loaderData }: { loaderData?: { lock?: SignInLock } }) => {
   const { isLoggedIn, isConfigured, refreshUserContext, setUserContext } = useUserContext();
   const queryClient = useQueryClient();
   const boot = useSignInBoot();
   const [totpSessionId, setTotpSessionId] = useState<string | null>(null);
   const [passkeyPending, setPasskeyPending] = useState(false);
-  const sounds = useLook()?.theme?.sounds;
+  const theme = useLook()?.theme;
+  const sounds = theme?.sounds;
+  const { lock, check: checkLock } = useLock(loaderData?.lock);
   useEffect(() => (sounds ? primeSound(sounds['session.startup']) : undefined), [sounds]);
-  const [authError, setAuthError] = useState<{ stage: AuthStage; message: string } | null>(null);
+  const [authError, setAuthError] = useState<(AuthProblem & { stage: AuthStage }) | null>(null);
+  const pause = usePause();
   const passkeyActive = useRef(false);
   const passkeyAttempt = useRef(0);
   const challenge = useRef<string | null>(null);
@@ -192,6 +200,8 @@ export default () => {
     if (!boot.isActive()) return;
     await boot.finish(true);
     if (!boot.isActive()) return;
+    if (error.message === 'AUTH_ERROR_SIGN_IN_PAUSED') return pause.begin(Number(error.intlParams?.seconds) || 60);
+    if ((error.message === 'AUTH_ERROR_DEVICE_LOCKED' || error.message === 'AUTH_ERROR_LOCKDOWN') && (await checkLock())) return;
     const message = stage === 'credentials' && error.message === 'AUTH_ERROR_USER_NOT_FOUND' ? 'AUTH_ERROR_INVALID_CREDENTIALS' : error.message;
     setAuthError({ stage, message: t(message, error.intlParams) });
   };
@@ -222,7 +232,7 @@ export default () => {
     } catch (error) {
       if (active()) {
         await boot.finish(true);
-        if (active()) setAuthError({ stage: 'credentials', message: passkeyErrorMessage(error) });
+        if (!(await checkLock()) && active()) setAuthError({ stage: 'credentials', message: passkeyErrorMessage(error) });
       }
     } finally {
       if (passkeyAttempt.current === attempt) {
@@ -271,12 +281,22 @@ export default () => {
     cancelPasskeyCeremony();
     setPasskeyPending(false);
   };
-  const stage: AuthStage = pathname === '/reset-password' ? 'recovery' : totpSessionId ? 'authenticator' : passkeyPending ? 'passkey' : 'credentials';
+  const stage: AuthStage = lock.lock
+    ? 'locked'
+    : pathname === '/reset-password'
+      ? 'recovery'
+      : totpSessionId
+        ? 'authenticator'
+        : passkeyPending
+          ? 'passkey'
+          : 'credentials';
+  const problemAt = (at: AuthStage): AuthProblem | undefined =>
+    pause.left ? { message: t('AUTH_ERROR_SIGN_IN_PAUSED'), wait: pause.left } : authError?.stage === at ? authError : undefined;
   const authenticator = lastChallenge.current ? (
     <TotpForm
       key={lastChallenge.current}
       loading={verifyTotp.isPending}
-      error={authError?.stage === 'authenticator' ? authError.message : undefined}
+      problem={problemAt('authenticator')}
       onEdit={() => setAuthError(null)}
       onBack={backToSignIn}
       onSubmit={(totpCode) => {
@@ -286,12 +306,13 @@ export default () => {
   ) : null;
   const credentials = (
     <LoginForm
+      key={lock.lock}
       onSubmit={(values) => {
         rememberCoverPerson({ user: values.username.trim() });
         login.mutate({ body: { password: values.password, redirectUrl: redirect_url ?? undefined, username: values.username.trim() } });
       }}
       loading={login.isPending || passkeyPending}
-      error={authError?.stage === 'credentials' ? authError.message : undefined}
+      problem={problemAt('credentials')}
       onEdit={() => setAuthError(null)}
       loginType={loginType}
       onPasskey={() => void beginPasskey()}
@@ -305,24 +326,28 @@ export default () => {
     />
   );
   return (
-    <AuthStages stage={stage}>
-      {{
-        credentials,
-        authenticator,
-        recovery: <ResetPasswordPage />,
-        passkey: (
-          <div className="desktop-auth-passkey" aria-busy={passkeyPending}>
-            <div className="desktop-auth-passkey-symbol">
-              <IconFingerprint size={36} aria-hidden="true" />
+    <>
+      {theme ? null : <LockScreen lock={lock} />}
+      <AuthStages stage={stage}>
+        {{
+          credentials,
+          authenticator,
+          recovery: <ResetPasswordPage />,
+          locked: <LockedStage lock={lock} />,
+          passkey: (
+            <div className="desktop-auth-passkey" aria-busy={passkeyPending}>
+              <div className="desktop-auth-passkey-symbol">
+                <IconFingerprint size={36} aria-hidden="true" />
+              </div>
+              <h2 part="login.title" className="desktop-auth-heading" data-auth-focus="" tabIndex={-1}>
+                Use your passkey
+              </h2>
+              <p part="login.text">Continue in your device’s passkey prompt. You can use your fingerprint, face or device PIN.</p>
+              <AuthBack onBack={backToSignIn} />
             </div>
-            <h2 part="login.title" className="desktop-auth-heading" data-auth-focus="" tabIndex={-1}>
-              Use your passkey
-            </h2>
-            <p part="login.text">Continue in your device’s passkey prompt. You can use your fingerprint, face or device PIN.</p>
-            <AuthBack onBack={backToSignIn} />
-          </div>
-        ),
-      }}
-    </AuthStages>
+          ),
+        }}
+      </AuthStages>
+    </>
   );
 };

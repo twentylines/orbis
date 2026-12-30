@@ -2,8 +2,6 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { HttpException, HttpStatus } from '@nestjs/common';
 
 const limits = {
-  password: { attempts: 10, window: 60_000 },
-  totp: { attempts: 12, window: 120_000 },
   'account-action': { attempts: 12, window: 60_000 },
   'passkey-code': { attempts: 8, window: 60_000 },
 } as const;

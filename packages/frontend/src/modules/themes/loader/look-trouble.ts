@@ -40,6 +40,8 @@ export function hasTrouble(): boolean | undefined {
   if (document.visibilityState === 'hidden' || currentCover() || document.querySelector(busy)) return undefined;
   const signIn = document.querySelector('.desktop-auth:not([inert])');
   if (signIn) {
+    // A locked device has nothing to press.
+    if (signIn.querySelector('[data-auth-stage="locked"][data-active="true"]')) return false;
     // The other steps, such as a new password, stand beside the one on the screen.
     const shown = (wanted: string) => [...signIn.querySelectorAll(wanted)].filter((element) => !element.closest('[inert]'));
     const needed = shown(fields);

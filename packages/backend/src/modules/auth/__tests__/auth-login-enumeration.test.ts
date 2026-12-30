@@ -12,6 +12,8 @@ import { CacheService } from '@/core/cache/cache.service';
 import { AuthController } from '../auth.controller';
 import { AuthService } from '../auth.service';
 import { PasskeyService } from '../passkey.service';
+import { SignInGuard } from '../sign-in-guard';
+import { newGuard } from './kept-cache';
 import { SessionManager } from '../session.manager';
 
 const knownUser = {
@@ -35,6 +37,7 @@ it('returns indistinguishable HTTP failures for unknown and wrong-password accou
       AuthService,
       PasswordService,
       { provide: PasskeyService, useValue: mock<PasskeyService>() },
+      { provide: SignInGuard, useValue: newGuard() },
       { provide: LoggerService, useValue: mock<LoggerService>() },
       { provide: ConfigurationService, useValue: mock<ConfigurationService>() },
       { provide: CacheService, useValue: mock<CacheService>() },
@@ -83,7 +86,7 @@ it('returns indistinguishable HTTP failures for unknown and wrong-password accou
     expect(unknown.body).toEqual(wrongPassword.body);
     expect(unknown.headers['content-type']).toBe(wrongPassword.headers['content-type']);
     for (const response of [unknown, wrongPassword, unknownAgain]) {
-      expect(response.headers['set-cookie']).toBeUndefined();
+      expect(response.headers['set-cookie']).toEqual([expect.stringMatching(/^orbis-known-device=0\./)]);
       expect(response.headers.location).toBeUndefined();
       expect(response.headers['www-authenticate']).toBeUndefined();
       expect(response.body).not.toHaveProperty('success');
@@ -101,30 +104,27 @@ it('returns indistinguishable HTTP failures for unknown and wrong-password accou
     expect(sessionManager.createSession).not.toHaveBeenCalled();
     expect(cache.set).not.toHaveBeenCalled();
 
-    for (let index = 0; index < 9; index++) {
-      await request(app.getHttpServer())
+    const statuses: number[] = [];
+    for (let index = 0; index < 6; index++) {
+      const { status } = await request(app.getHttpServer())
         .post('/auth/login')
         .set('Host', 'dashboard.example')
         .set('Origin', 'http://dashboard.example')
         .set('X-Orbis-Session-Transport', 'authorization-v1')
-        .send({ username: `  ${knownUser.username.toUpperCase()}  `, password: 'wrong-fixture-password' })
-        .expect(400);
+        .send({ username: `  ${knownUser.username.toUpperCase()}  `, password: 'wrong-fixture-password' });
+      statuses.push(status);
     }
-    await request(app.getHttpServer())
-      .post('/auth/login')
-      .set('Host', 'dashboard.example')
-      .set('Origin', 'http://dashboard.example')
-      .set('X-Orbis-Session-Transport', 'authorization-v1')
-      .send({ username: knownUser.username, password: 'wrong-fixture-password' })
-      .expect(429);
-    expect(verify).toHaveBeenCalledTimes(12);
+    expect(statuses.at(-1)).toBe(429);
+    expect(verify.mock.calls.length).toBeLessThanOrEqual(6);
+    const paused = verify.mock.calls.length;
     await request(app.getHttpServer())
       .post('/auth/login')
       .set('Host', 'dashboard.example')
       .set('Origin', 'http://dashboard.example')
       .set('X-Orbis-Session-Transport', 'authorization-v1')
       .send({ username: 'another@example.invalid', password: 'wrong-fixture-password' })
-      .expect(400);
+      .expect(429);
+    expect(verify).toHaveBeenCalledTimes(paused);
   } finally {
     await app.close();
   }

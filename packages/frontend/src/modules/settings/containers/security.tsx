@@ -7,10 +7,11 @@ import { UsernameRow } from '../components/change-username-form/change-username-
 import { TwoFactorRow } from '../components/otp-form/otp-form';
 import { PasskeySettings } from '../components/passkey-settings/passkey-settings';
 import { PasswordQuestions } from '../components/password-questions/password-questions';
+import { LockdownCard, LockdownSettings } from '../components/lockdown/lockdown';
+import { RemoteAccess } from '../components/remote-access/remote-access';
 import { SettingCard, SettingToggleRow } from '../components/setting-rows/setting-rows';
-import { SignedInDevicesCard, StaySignedInRow } from '../components/signed-in-devices/signed-in-devices';
+import { LockedDevicesCard, SignedInDevicesCard, StaySignedInRow } from '../components/signed-in-devices/signed-in-devices';
 import { useGeneralSettingToggle } from '../hooks/use-general-setting-toggles';
-import { useSsh, useSshToggle } from '../hooks/use-ssh';
 
 function Visitors() {
   const guests = useGeneralSettingToggle('guest-dashboard', true);
@@ -27,27 +28,11 @@ function Visitors() {
   );
 }
 
-function RemoteAccess() {
-  const { data: ssh } = useSsh();
-  const toggle = useSshToggle();
-  if (!ssh?.available) return null;
-  const { user, address } = ssh;
-  return (
-    <SettingCard title="Remote access">
-      <SettingToggleRow
-        id="setting-ssh"
-        toggle={toggle}
-        label="SSH"
-        detail={toggle.checked && user && address ? `ssh ${user}@${address}` : 'Linux terminal from another computer at home'}
-      />
-    </SettingCard>
-  );
-}
-
 export function SecurityContainer({ totpEnabled, username }: { totpEnabled: boolean; username?: string }) {
   const { user } = useAppContext();
   return (
     <div className="setting-cards">
+      {user.operator ? <LockdownCard /> : null}
       <SettingCard title="Sign-in">
         <UsernameRow username={username} />
         <PasswordRow />
@@ -55,7 +40,9 @@ export function SecurityContainer({ totpEnabled, username }: { totpEnabled: bool
         <StaySignedInRow />
       </SettingCard>
       <PasskeySettings totpEnabled={totpEnabled} />
+      <LockedDevicesCard />
       <SignedInDevicesCard />
+      {user.operator ? <LockdownSettings /> : null}
       {user.operator ? <PasswordQuestions /> : null}
       {user.operator ? <Visitors /> : null}
       {user.operator ? <RemoteAccess /> : null}

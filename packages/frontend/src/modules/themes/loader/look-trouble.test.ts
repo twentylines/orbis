@@ -101,3 +101,8 @@ test('tells of lasting trouble only, when it is over, and at once when a page of
   expect(tell.mock.calls).toEqual([[true]]);
   stop();
 });
+
+test('a locked device has nothing to press, which is no trouble', () => {
+  document.body.innerHTML = '<div class="desktop-auth"><div data-auth-stage="locked" data-active="true"><h2>This device is locked</h2></div></div>';
+  expect(hasTrouble()).toBe(false);
+});

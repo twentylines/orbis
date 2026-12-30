@@ -214,8 +214,10 @@ fn check(config: &Config) -> io::Result<i32> {
 }
 
 pub fn takes(command: &str, rest: &[String]) -> bool {
-    matches!(command, "apps" | "app" | "reset-password" | "logs" | "doctor" | "url")
-        || command == "update" && rest == ["--check"]
+    matches!(
+        command,
+        "apps" | "app" | "reset-password" | "unlock" | "logs" | "doctor" | "url"
+    ) || command == "update" && rest == ["--check"]
 }
 
 pub fn run(command: &str, rest: &[String], config: &Config) -> io::Result<i32> {

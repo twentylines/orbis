@@ -17,6 +17,8 @@ import { forwardAuthProblem } from '../external-forward-auth';
 import { issueBrowserSession } from '../browser-session';
 import { AuthService } from '../auth.service';
 import { PasskeyService } from '../passkey.service';
+import { SignInGuard } from '../sign-in-guard';
+import { newGuard } from './kept-cache';
 import { PlatformAccessService } from '../../platform-access/platform-access.service';
 
 const cliUser = {
@@ -41,6 +43,7 @@ describe('AuthController reset-password security', () => {
       controllers: [AuthController],
       providers: [
         { provide: PasskeyService, useValue: mock<PasskeyService>() },
+        { provide: SignInGuard, useValue: newGuard() },
         { provide: PlatformAccessService, useValue: platformAccess },
         AuthGuard,
         {

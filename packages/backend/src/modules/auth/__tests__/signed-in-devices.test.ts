@@ -3,33 +3,31 @@ import os from 'node:os';
 import path from 'node:path';
 import { fromAny } from '@total-typescript/shoehorn';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { TranslatableError } from '@/common/error/translatable-error';
 import type { CacheService } from '@/core/cache/cache.service';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import { readBrowserSession } from '../browser-session';
 import { SessionManager } from '../session.manager';
-import { SignedInDevicesController } from '../signed-in-devices.controller';
+import { LockdownController, SignedInDevicesController } from '../signed-in-devices.controller';
 import { SignedInDevicesService } from '../signed-in-devices.service';
+import type { SignInGuard } from '../sign-in-guard';
+import { keptCache, newGuard } from './kept-cache';
 
 const origin = 'https://orbis.test';
 const day = 24 * 60 * 60 * 1000;
 let folder: string;
-let kept: Map<string, { value: string; until: number }>;
 let cache: CacheService;
 let sessions: SessionManager;
 let devices: SignedInDevicesService;
+let guard: SignInGuard;
 
 beforeEach(async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   folder = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-devices-'));
-  kept = new Map();
-  cache = fromAny<CacheService, unknown>({
-    set: (key: string, value: string, seconds: number) => void kept.set(key, { value, until: Date.now() + seconds * 1000 }),
-    get: (key: string) => ((kept.get(key)?.until ?? 0) > Date.now() ? kept.get(key)?.value : undefined),
-    del: (key: string) => void kept.delete(key),
-    getByPrefix: async (prefix: string) => [...kept].filter(([key]) => key.startsWith(prefix)).map(([key, { value: val }]) => ({ key, val })),
-  });
+  ({ cache } = keptCache());
   sessions = new SessionManager(cache);
-  devices = new SignedInDevicesService(sessions, fromAny<ConfigurationService, unknown>({ get: () => ({ dataDir: folder }) }));
+  guard = newGuard(cache, undefined, folder);
+  devices = new SignedInDevicesService(sessions, fromAny<ConfigurationService, unknown>({ get: () => ({ dataDir: folder }) }), guard);
 });
 afterEach(async () => {
   vi.useRealTimers();
@@ -91,7 +89,7 @@ it('stays signed in for as long as somebody chose, from the next sign-in', async
 });
 
 it('is only for a person who is signed in here', () => {
-  const controller = new SignedInDevicesController(devices);
+  const controller = new SignedInDevicesController(devices, guard);
   const request = { authMethod: 'session', dashboardSessionId: 'one', user: { id: 1 } };
   for (const wrong of [
     { ...request, agent: {} },
@@ -99,4 +97,63 @@ it('is only for a person who is signed in here', () => {
     { ...request, dashboardSessionId: undefined },
   ])
     expect(() => controller.read(fromAny(wrong))).toThrow('Sign in');
+});
+
+it('shows whoever runs the server which devices are locked, and only they can unlock one', async () => {
+  const visitor = { address: '203.0.113.9', agent: 'Stranger' };
+  const wrong = () => Promise.reject(new TranslatableError('AUTH_ERROR_INVALID_CREDENTIALS', {}, 400));
+  while (!(await guard.locked()).length) {
+    await guard.watch(visitor, 1, wrong).catch(() => undefined);
+    vi.advanceTimersByTime(30 * 60 * 1000);
+  }
+  const here = await signIn(1);
+  const controller = new SignedInDevicesController(devices, guard);
+  const request = (operator: boolean) => fromAny<never, unknown>({ authMethod: 'session', dashboardSessionId: here.id, user: { id: 1, operator } });
+  const [locked] = (await controller.read(request(true))).locked;
+  expect(locked).toMatchObject({ agent: 'Stranger', address: '203.0.113.9' });
+  expect((await controller.read(request(false))).locked).toEqual([]);
+  await expect(controller.unlock(request(false), locked?.id as string)).rejects.toThrow('Forbidden');
+  expect((await controller.unlock(request(true), locked?.id as string)).locked).toEqual([]);
+});
+
+it('begins a lockdown at the chosen number of locked devices, and only an operator ends it', async () => {
+  const wrong = () => Promise.reject(new TranslatableError('AUTH_ERROR_INVALID_CREDENTIALS', {}, 400));
+  const lockOut = async (address: string) => {
+    const before = (await guard.locked()).length;
+    while ((await guard.locked()).length === before) {
+      await guard.watch({ address, agent: 'Stranger' }, 1, wrong).catch(() => undefined);
+      vi.advanceTimersByTime(30 * 60 * 1000);
+    }
+  };
+  const lockdown = new LockdownController(guard);
+  const as = (operator: boolean) => fromAny<never, unknown>({ user: { id: 1, operator } });
+  expect(await lockdown.read(as(true))).toEqual({ enabled: false, devices: 3, keepSignedIn: true, since: null });
+  await lockOut('203.0.113.1');
+  await lockdown.choose(as(true), { enabled: true, devices: 2, keepSignedIn: true });
+  await expect(lockdown.choose(as(true), { enabled: true, devices: 0, keepSignedIn: true })).rejects.toThrow('Choose 1 to 20');
+  await expect(lockdown.choose(as(false), { enabled: false, devices: 2, keepSignedIn: true })).rejects.toThrow('Forbidden');
+  const here = await signIn(1);
+  const known = { address: '192.168.1.5', cookie: guard.remember({}, 1) };
+
+  await lockOut('203.0.113.2');
+  expect(await guard.lockOf(known)).toEqual({ lock: null });
+  await lockOut('203.0.113.3');
+  expect(await guard.lockOf(known)).toEqual({ lock: 'lockdown', keepSignedIn: true });
+  await expect(guard.watch(known, 1, async () => 'in')).rejects.toMatchObject({ status: 423, message: 'AUTH_ERROR_LOCKDOWN' });
+  await expect(guard.admit(known)).rejects.toMatchObject({ message: 'AUTH_ERROR_LOCKDOWN' });
+  expect(sessions.isSessionForUser(here.id, 1)).toBe(true);
+  expect(() => lockdown.end(as(false))).toThrow('Forbidden');
+  expect((await lockdown.end(as(true))).since).toBeNull();
+  await expect(guard.watch(known, 1, async () => 'in')).resolves.toBe('in');
+
+  await lockdown.choose(as(true), { enabled: true, devices: 1, keepSignedIn: false });
+  const other = await signIn(2);
+  await lockOut('203.0.113.4');
+  expect([sessions.isSessionForUser(here.id, 1), sessions.isSessionForUser(other.id, 2)]).toEqual([false, false]);
+  const cli = (device?: string) => new SignedInDevicesController(devices, guard).unlockHere(fromAny({ authMethod: 'cli' }), device);
+  expect(await cli('203.0.113.4')).toMatchObject({ unlocked: [{ address: '203.0.113.4' }], lockdown: 'on' });
+  expect(await cli()).toMatchObject({ lockdown: 'ended' });
+  expect(await guard.locked()).toEqual([]);
+  await expect(guard.watch(known, 1, async () => 'in')).resolves.toBe('in');
+  await expect(new SignedInDevicesController(devices, guard).unlockHere(as(true))).rejects.toThrow('Forbidden');
 });

@@ -4,3 +4,15 @@
 .setting-row > svg {
   color: var(--desktop-muted);
 }
+:root:not([data-orbis-theme]) .setting-row.security-locked {
+  background: oklch(from var(--desktop-negative) 0.58 0.2 h / 0.24);
+}
+.setting-row.security-locked > svg {
+  color: var(--desktop-negative);
+}
+.security-locked .setting-row-words small span {
+  display: block;
+}
+.security-locked-count {
+  width: 10rem;
+}

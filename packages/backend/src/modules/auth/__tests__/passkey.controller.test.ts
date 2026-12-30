@@ -17,6 +17,8 @@ import { AuthController } from '../auth.controller';
 import { AuthService } from '../auth.service';
 import { AuthGuard } from '../auth.guard';
 import { PasskeyService } from '../passkey.service';
+import { SignInGuard } from '../sign-in-guard';
+import { newGuard } from './kept-cache';
 import { PasskeyStore } from '../passkey.store';
 import { SessionManager } from '../session.manager';
 import { passkeyAuthenticator } from './passkey.fixture';
@@ -84,6 +86,7 @@ describe('passkey HTTP boundaries and cookies', () => {
         },
         AuthGuard,
         { provide: APP_GUARD, useClass: ThrottlerGuard },
+        { provide: SignInGuard, useValue: newGuard() },
         { provide: AuthService, useValue: auth },
         { provide: ConfigurationService, useValue: config },
         { provide: UserRepository, useValue: users },

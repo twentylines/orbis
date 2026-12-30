@@ -80,6 +80,11 @@ export class SessionManager {
     }
   }
 
+  public async destroyAllSessions() {
+    const users = (await this.cache.getByPrefix('session:')).map(({ key, val }) => (key.split(':').length === 2 ? Number(val) : 0));
+    for (const user of new Set(users)) if (user) await this.destroyAllSessionsByUserId(user);
+  }
+
   /**
    * Given a user ID, destroy all sessions for that user
    *

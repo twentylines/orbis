@@ -5,6 +5,8 @@ import path from 'node:path';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import { BadRequestException, Body, ConflictException, Controller, Get, Header, HttpCode, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
+import { AuthService } from '@/modules/auth/auth.service';
+import { backupCredentials, backupOperator } from '../system-backups/backup-access';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { HostUpdatesGuard } from './host-updates.guard';
 import { HostUpdatesService, type HostAppDataReview, type HostAppDataStatus } from './host-updates.service';
@@ -24,6 +26,7 @@ export class HostUpdatesController {
     private readonly downgrades: OrbisDowngradeService,
     private readonly config: ConfigurationService,
     private readonly apps: AppLifecycleService,
+    private readonly auth: AuthService,
   ) {}
 
   @Put('channel')
@@ -80,11 +83,18 @@ export class HostUpdatesController {
     return this.hostUpdates.ssh();
   }
 
+  /** Letting people in needs the password again. Shutting them out does not. */
   @Post('ssh')
   @HttpCode(200)
-  changeSsh(@Body() body: unknown) {
-    if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.enabled !== 'boolean') throw new BadRequestException('Turn SSH on or off.');
-    return this.hostUpdates.changeSsh(body.enabled);
+  async changeSsh(@Body() body: unknown, @Req() request: Request) {
+    const { enabled, ...proof } = isRecord(body) ? body : {};
+    if (typeof enabled !== 'boolean' || (!enabled && Object.keys(proof).length)) throw new BadRequestException('Turn SSH on or off.');
+    if (enabled) {
+      if (!proof.password) throw new BadRequestException('Turning SSH on needs your account password.');
+      const { password, totpCode } = backupCredentials(proof);
+      await this.auth.verifySensitiveAction(backupOperator(request), password, totpCode);
+    }
+    return this.hostUpdates.changeSsh(enabled);
   }
 
   @Get('status')

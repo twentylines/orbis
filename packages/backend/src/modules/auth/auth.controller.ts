@@ -36,6 +36,7 @@ import { askForwardAuth, isBeingChecked, isExternalForwardAuth } from './externa
 import { nativeDownloadPath, nativeDownloadRequiresOperator, nativeDownloadTickets } from './native-download-ticket';
 import { PasskeyService, PASSKEY_COOKIE, PASSKEY_TTL } from './passkey.service';
 import { SignedInDevicesService } from './signed-in-devices.service';
+import { KNOWN_DEVICE_AGE, KNOWN_DEVICE_COOKIE, plainAddress, SignInGuard, type Visitor } from './sign-in-guard';
 import {
   ChangePasswordBody,
   ChangeUsernameBody,
@@ -86,6 +87,7 @@ export class AuthController {
     private readonly cache: CacheService,
     private readonly passkeys: PasskeyService,
     private readonly config: ConfigurationService,
+    private readonly guard: SignInGuard,
     @Optional() private readonly platformAccess?: PlatformAccessService,
     @Optional() private readonly devices?: SignedInDevicesService,
   ) {}
@@ -158,16 +160,44 @@ export class AuthController {
     return origin;
   }
 
+  private visitor(req: Request): Visitor {
+    return { address: plainAddress(req.ip), agent: req.headers['user-agent'], cookie: req.cookies?.[KNOWN_DEVICE_COOKIE] };
+  }
+
+  private rememberDevice(res: Response, sessionId: string, req: Request, origin: string) {
+    const account = Number(this.cache.get(`session:${sessionId}`));
+    if (Number.isSafeInteger(account) && account > 0) this.keepDevice(res, this.guard.remember(this.visitor(req), account), origin);
+  }
+
+  private async guarded<T>(attempt: Parameters<AuthService['accountOf']>[0], req: Request, res: Response, origin: string, check: () => Promise<T>) {
+    const visitor = this.visitor(req);
+    try {
+      return await this.guard.watch(visitor, await this.authService.accountOf(attempt), check);
+    } catch (error) {
+      const mark = this.guard.mark(visitor);
+      if (mark) this.keepDevice(res, mark, origin);
+      throw error;
+    }
+  }
+
+  private keepDevice(res: Response, value: string, origin: string) {
+    res.cookie(KNOWN_DEVICE_COOKIE, value, {
+      httpOnly: true,
+      secure: origin.startsWith('https://'),
+      sameSite: 'strict',
+      path: '/api/auth',
+      maxAge: KNOWN_DEVICE_AGE,
+    });
+  }
+
   private async publishBrowserSession(res: Response, sessionId: string, req: Request, origin: string) {
     const days = await this.devices?.daysFor(sessionId);
     const domain = this.authService.getCookieDomain(this.getRequestHost(req));
     res.clearCookie(SESSION_COOKIE_NAME);
     if (domain) res.clearCookie(SESSION_COOKIE_NAME, { domain });
+    this.rememberDevice(res, sessionId, req, origin);
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader(
-      BROWSER_SESSION_RESPONSE_HEADER,
-      this.authService.bindBrowserSession(sessionId, origin, { agent: req.headers['user-agent'], address: req.ip }, days),
-    );
+    res.setHeader(BROWSER_SESSION_RESPONSE_HEADER, this.authService.bindBrowserSession(sessionId, origin, this.visitor(req), days));
   }
 
   private consumeForwardAuthGrant(res: Response, redirectUrl: URL, appUrn?: string) {
@@ -204,12 +234,21 @@ export class AuthController {
     }
   }
 
+  /** Whether this device may try to sign in at all. */
+  @Get('/lock')
+  @Header('Cache-Control', 'no-store')
+  @ApiExcludeEndpoint()
+  lock(@Req() req: Request) {
+    return this.guard.lockOf(this.visitor(req));
+  }
+
   @Post('/login')
   @Throttle({ default: { ttl: AUTH_THROTTLE_TTL, limit: AUTH_THROTTLE_LIMIT } })
   @ApiResponse({ type: LoginDto })
   async login(@Body() body: LoginBody, @Res({ passthrough: true }) res: Response, @Req() req: Request) {
     const origin = this.browserSessionOrigin(req);
-    return this.finishLogin(await this.authService.login(body), res, req, origin, body.redirectUrl);
+    const result = await this.guarded(body, req, res, origin, () => this.authService.login(body));
+    return this.finishLogin(result, res, req, origin, body.redirectUrl);
   }
 
   private async finishLogin(
@@ -227,6 +266,12 @@ export class AuthController {
       return { success: true, totpSessionId };
     }
 
+    try {
+      this.guard.refuseInLockdown();
+    } catch (error) {
+      await this.authService.logout(sessionId);
+      throw error;
+    }
     await this.publishBrowserSession(res, sessionId, req, origin);
 
     const redirectUrl = target ? ((await this.createForwardAuthRedirectUrl(sessionId, req, target)) ?? undefined) : undefined;
@@ -293,6 +338,7 @@ export class AuthController {
   @Post('/passkeys/login/options')
   @Throttle({ default: { ttl: AUTH_THROTTLE_TTL, limit: AUTH_THROTTLE_LIMIT } })
   async passkeyLoginOptions(@Req() req: Request, @Body() body: unknown, @Res({ passthrough: true }) res: Response) {
+    await this.guard.admit(this.visitor(req));
     const { id, options } = await this.passkeys.loginOptions(req, body);
     res.setHeader('Cache-Control', 'no-store');
     res.cookie(PASSKEY_COOKIE, id, {
@@ -310,6 +356,7 @@ export class AuthController {
   async passkeyLoginVerify(@Req() req: Request, @Body() body: unknown, @Res({ passthrough: true }) res: Response) {
     try {
       const origin = this.browserSessionOrigin(req);
+      await this.guard.admit(this.visitor(req));
       const result = await this.passkeys.verifyLogin(req, body);
       const redirectUrl = (body as { redirectUrl?: unknown }).redirectUrl;
       return this.finishLogin(result, res, req, origin, typeof redirectUrl === 'string' ? redirectUrl : undefined);
@@ -323,7 +370,8 @@ export class AuthController {
   @ApiResponse({ type: LoginDto })
   async verifyTotp(@Body() body: VerifyTotpBody, @Res({ passthrough: true }) res: Response, @Req() req: Request) {
     const origin = this.browserSessionOrigin(req);
-    return this.finishLogin(await this.authService.verifyTotp(body), res, req, origin, body.redirectUrl);
+    const result = await this.guarded(body, req, res, origin, () => this.authService.verifyTotp(body));
+    return this.finishLogin(result, res, req, origin, body.redirectUrl);
   }
 
   @Post('/register')
@@ -331,6 +379,7 @@ export class AuthController {
   async register(@Body() body: RegisterBody, @Res({ passthrough: true }) res: Response, @Req() req: Request) {
     const origin = this.browserSessionOrigin(req);
     const { sessionId } = await this.authService.register(body);
+    await this.guard.clear();
 
     await this.publishBrowserSession(res, sessionId, req, origin);
 
@@ -436,6 +485,7 @@ export class AuthController {
     }
 
     const { email } = await this.authService.changeOperatorPassword(body);
+    await this.guard.clear();
 
     return ResetPasswordDto.parse({ success: true, email }, { reportOnly: true });
   }

@@ -2,10 +2,10 @@ import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Link } from 'react-router';
-import { IconAlertCircle, IconArrowLeft } from '@tabler/icons-react';
+import { IconAlertCircle, IconClockPause, IconArrowLeft } from '@tabler/icons-react';
 import './auth-stages.css';
 
-export type AuthStage = 'credentials' | 'authenticator' | 'passkey' | 'recovery';
+export type AuthStage = 'credentials' | 'authenticator' | 'passkey' | 'recovery' | 'locked';
 
 export function AuthStages({ stage, children }: { stage: AuthStage; children: Record<AuthStage, ReactNode> }) {
   const frame = useRef<HTMLDivElement>(null);
@@ -97,7 +97,7 @@ export function AuthStages({ stage, children }: { stage: AuthStage; children: Re
   return (
     <div className="desktop-auth-stages">
       <div className="desktop-auth-stage-frame" ref={frame}>
-        {(['credentials', 'authenticator', 'passkey', 'recovery'] as const).map((name) => (
+        {(['credentials', 'authenticator', 'passkey', 'recovery', 'locked'] as const).map((name) => (
           <div
             key={name}
             className="desktop-auth-stage"
@@ -114,12 +114,27 @@ export function AuthStages({ stage, children }: { stage: AuthStage; children: Re
   );
 }
 
-export function AuthError({ message, id }: { message?: string; id: string }) {
-  if (!message) return null;
+/** What went wrong, and how long somebody has to wait for the next try. */
+export type AuthProblem = { message: string; wait?: string };
+
+export function AuthError({ problem, id }: { problem?: AuthProblem; id: string }) {
+  if (!problem) return null;
+  const { message, wait } = problem;
   return (
-    <div part="notice" data-level="error" className="desktop-auth-feedback" role="alert" id={id}>
-      <IconAlertCircle part="notice.icon" size={20} aria-hidden="true" />
-      <p part="notice.text">{message}</p>
+    <div part="notice" data-level="error" className="desktop-auth-feedback" id={id}>
+      {wait ? (
+        <IconClockPause part="notice.icon" size={20} aria-hidden="true" />
+      ) : (
+        <IconAlertCircle part="notice.icon" size={20} aria-hidden="true" />
+      )}
+      <p part="notice.text" role="alert">
+        {message}
+      </p>
+      {wait ? (
+        <span className="desktop-auth-wait" role="timer">
+          {wait}
+        </span>
+      ) : null}
     </div>
   );
 }

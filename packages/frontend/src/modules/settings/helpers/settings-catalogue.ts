@@ -626,7 +626,16 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     label: 'Signed-in devices',
     section: 'security',
     anchor: 'setting-devices',
-    aliases: 'sessions sign out other devices logout browsers active',
+    aliases: 'sessions sign out other devices logout browsers active locked unlock blocked wrong password',
+  },
+  {
+    id: 'lockdown',
+    look: 'every',
+    label: 'Lockdown mode',
+    section: 'security',
+    anchor: 'setting-lockdown',
+    aliases: 'lock down brute force failed sign in attempts wrong password limit block everyone',
+    operator: true,
   },
   {
     id: 'password-questions',

@@ -15,6 +15,7 @@ pub mod drives;
 mod hardware;
 mod listeners;
 mod nearby;
+mod neighbours;
 mod nvme;
 pub mod orbis_power;
 pub mod packages;
@@ -223,8 +224,9 @@ impl Host {
             ("POST", "/v1/discovery/suspend") => answer(self.nearby.stop()),
             ("GET", "/v1/setup-code") => answered(200, self.claim.read()),
             ("POST", "/v1/setup-code") => answered(200, self.claim.check(field("code"))),
+            ("GET", "/v1/neighbours") => answer(neighbours::read()),
             ("GET", "/v1/ssh") => answer(ssh::read()),
-            ("POST", "/v1/ssh") => answered(200, ssh::choose(&body["enabled"])),
+            ("POST", "/v1/ssh") => answered(200, ssh::choose(&self.config.state, &body["enabled"])),
             ("GET", "/v1/tailscale/status") => answer(self.tailscale.status()),
             ("GET", "/v1/tailscale/setup") => answer(self.tailscale.progress()),
             ("POST", "/v1/tailscale/setup") => answered(202, self.tailscale.set_up()),

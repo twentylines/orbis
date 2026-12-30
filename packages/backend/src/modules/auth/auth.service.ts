@@ -75,9 +75,7 @@ export class AuthService {
    * @param password - The password of the user to login.
    * @returns The session ID.
    */
-  public login = (input: LoginBody) => this.attempts.verify('password', input.username.trim().toLowerCase(), () => this.verifyPasswordLogin(input));
-
-  private verifyPasswordLogin = credentialWriters.wrap(async (input: LoginBody) => {
+  public login = credentialWriters.wrap(async (input: LoginBody) => {
     const { username, password } = input;
 
     const user = await this.userRepository.getUserByUsername(username);
@@ -95,6 +93,13 @@ export class AuthService {
 
     return this.beginVerifiedLogin(user);
   });
+
+  /** Whose sign-in this is about, before anything was checked. */
+  public async accountOf(attempt: { username: string } | { totpSessionId: string }) {
+    if ('username' in attempt) return (await this.userRepository.getUserByUsername(attempt.username))?.id;
+    const id = Number(this.cache.get(attempt.totpSessionId));
+    return Number.isSafeInteger(id) && id > 0 ? id : undefined;
+  }
 
   public beginVerifiedLogin = credentialWriters.wrap(async (user: NonNullable<Awaited<ReturnType<UserRepository['getUserById']>>>) => {
     if (user.totpEnabled) {
@@ -127,7 +132,7 @@ export class AuthService {
       throw new TranslatableError('AUTH_ERROR_TOTP_SESSION_NOT_FOUND', {}, HttpStatus.BAD_REQUEST);
     }
 
-    return this.attempts.verify('totp', Number(userId), () => this.verifyTotpChallenge(totpSessionId, totpCode, userId, attemptKey));
+    return this.verifyTotpChallenge(totpSessionId, totpCode, userId, attemptKey);
   });
 
   private async verifyTotpChallenge(totpSessionId: string, totpCode: string, userId: string, attemptKey: string) {

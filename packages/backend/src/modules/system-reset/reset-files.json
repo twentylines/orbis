@@ -1,5 +1,5 @@
 {
-  "always": ["themes", "disk-use.json"],
+  "always": ["themes", "disk-use.json", "sign-in-lockdown.json"],
   "perAccount": [
     "account-sign-in/{id}.json",
     "desktop/{id}.json",

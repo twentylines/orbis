@@ -52,7 +52,7 @@ export class MainExceptionFilter implements ExceptionFilter {
       (status === HttpStatus.BAD_REQUEST || status === HttpStatus.FORBIDDEN) &&
       request.authMethod === 'session' &&
       request.user?.operator === true &&
-      /^\/(?:api\/)?system-backups\//.test(request.path) &&
+      /^\/(?:api\/)?(?:system-backups\/|host-updates\/ssh$)/.test(request.path) &&
       (message === 'AUTH_ERROR_INVALID_PASSWORD' || message === 'AUTH_ERROR_TOTP_INVALID_CODE')
     ) {
       const password = message === 'AUTH_ERROR_INVALID_PASSWORD';
@@ -64,6 +64,7 @@ export class MainExceptionFilter implements ExceptionFilter {
       });
       return;
     }
+    if (status === HttpStatus.TOO_MANY_REQUESTS && intlParams?.seconds) response.setHeader('Retry-After', intlParams.seconds);
     response.status(status).json({
       statusCode: status,
       message,

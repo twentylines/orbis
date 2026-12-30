@@ -85,7 +85,10 @@ fn refusal(reason: &Refusal) -> Response {
     match reason {
         Refusal::Password => problem(400, "AUTH_ERROR_INVALID_PASSWORD"),
         Refusal::Code => problem(400, "AUTH_ERROR_TOTP_INVALID_CODE"),
-        Refusal::TooMany => problem(429, "Wait a minute before trying again."),
+        Refusal::TooMany(wait) => problem(
+            429,
+            &format!("Too many wrong tries. Wait {}.", crate::auth::waiting(*wait)),
+        ),
         Refusal::Unavailable => problem(503, "Sentinel could not check your password."),
     }
 }

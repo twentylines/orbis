@@ -1,19 +1,22 @@
 import { OtpInput } from '@/components/ui/OtpInput/OtpInput';
 import React from 'react';
 import { useTranslation } from 'react-i18next';
-import { AuthBack, AuthError } from '../auth-stages';
+import { AuthBack, AuthError, type AuthProblem } from '../auth-stages';
 import { IconLoader2 } from '@tabler/icons-react';
 
 type Props = {
   onSubmit: (totpCode: string) => void;
   loading?: boolean;
-  error?: string;
+  problem?: AuthProblem;
   onEdit: () => void;
   onBack: () => void;
 };
 
 export const TotpForm = (props: Props) => {
-  const { onSubmit, loading, error, onEdit, onBack } = props;
+  const { onSubmit, loading, problem, onEdit, onBack } = props;
+  const error = problem?.message;
+  const waiting = Boolean(problem?.wait);
+  const waited = React.useRef(false);
   const { t } = useTranslation();
   const [totpCode, setTotpCode] = React.useState('');
   const submitted = React.useRef(false);
@@ -22,14 +25,16 @@ export const TotpForm = (props: Props) => {
     if (!loading) submitted.current = false;
   }, [loading]);
   React.useEffect(() => {
-    if (!error) return;
+    if (!error && !waited.current) return;
     setTotpCode('');
     submitted.current = false;
+    waited.current = waiting;
+    if (waiting) return;
     const focus = requestAnimationFrame(() => {
       if (!form.current?.closest('[inert]')) form.current?.querySelector('input')?.focus({ preventScroll: true });
     });
     return () => cancelAnimationFrame(focus);
-  }, [error]);
+  }, [error, waiting]);
 
   return (
     <>
@@ -44,9 +49,9 @@ export const TotpForm = (props: Props) => {
           <OtpInput
             valueLength={6}
             value={totpCode}
-            invalid={Boolean(error)}
+            invalid={Boolean(error) && !waiting}
             describedBy={error ? 'authenticator-feedback' : undefined}
-            disabled={loading}
+            disabled={loading || waiting}
             onChange={(value) => {
               setTotpCode(value);
               onEdit();
@@ -64,7 +69,7 @@ export const TotpForm = (props: Props) => {
               </span>
             </output>
           )}
-          <AuthError id="authenticator-feedback" message={error} />
+          <AuthError id="authenticator-feedback" problem={problem} />
         </div>
         <AuthBack onBack={onBack} />
       </form>

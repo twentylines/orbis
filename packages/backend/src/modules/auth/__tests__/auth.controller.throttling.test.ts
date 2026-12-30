@@ -7,12 +7,14 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 import { ArkValidationPipe } from 'nestjs-arktype';
 import request from 'supertest';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AuthController } from '../auth.controller';
 import { AuthGuard } from '../auth.guard';
 import { AuthService } from '../auth.service';
 import { PasskeyService } from '../passkey.service';
+import { SignInGuard } from '../sign-in-guard';
+import { newGuard } from './kept-cache';
 import { INTERNAL_FORWARD_AUTH_URL } from '@/common/constants';
 import { installVerifiedIngress } from '@/common/verified-ingress';
 
@@ -26,6 +28,7 @@ async function withApp(authService: AuthService, run: (app: NestExpressApplicati
     providers: [
       AuthGuard,
       { provide: PasskeyService, useValue: mock<PasskeyService>() },
+      { provide: SignInGuard, useValue: newGuard() },
       { provide: APP_GUARD, useClass: ThrottlerGuard },
       { provide: AuthService, useValue: authService },
       { provide: LoggerService, useValue: mock<LoggerService>() },
@@ -80,5 +83,22 @@ it('does not throttle repeated traefik auth checks', async () => {
       expect(response.status).toBe(302);
       expect(response.headers.location).toBe('https://example.com/login?redirect_url=https%3A%2F%2Fapp.example.com%2F&app=app');
     }
+  });
+});
+
+it('lets the owner of a server that was reset in, whatever was locked before', async () => {
+  const authService = mock<AuthService>();
+  authService.register.mockResolvedValue({ sessionId: '550e8400-e29b-41d4-a716-446655440000' });
+  authService.bindBrowserSession.mockReturnValue('Orbis fixture');
+  await withApp(authService, async (app) => {
+    const cleared = vi.spyOn(app.get(SignInGuard), 'clear');
+    await request(app.getHttpServer())
+      .post('/auth/register')
+      .set('Host', 'dashboard.example')
+      .set('Origin', 'http://dashboard.example')
+      .set('X-Orbis-Session-Transport', 'authorization-v1')
+      .send({ username: 'operator', password: 'password-1' })
+      .expect(201);
+    expect(cleared).toHaveBeenCalledOnce();
   });
 });

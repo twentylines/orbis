@@ -36,6 +36,7 @@ const sentinel = { unseen: 'Sentinel. It works while themes are the problem, so 
 const surfaces: Record<string, Surface> = {
   'components/error/error-page.tsx': { parts: ['desktop'], template: 'question' },
   'components/layouts/auth/layout.tsx': { parts: ['login', 'card', 'login.text'], template: 'login' },
+  'modules/auth/components/lock-screen.tsx': { parts: ['login.title', 'login.text'], template: 'login' },
   'components/layouts/dashboard/base-dashboard-layout.tsx': { parts: ['desktop'] },
   'components/layouts/dashboard/layout.tsx': { parts: ['desktop', 'taskbar'], template: 'shell' },
   'components/layouts/dashboard/route-content.tsx': { inside: 'desktop/route-loading.tsx' },

@@ -139,7 +139,7 @@ impl Watch {
 
     fn learn(&mut self) -> Server {
         let mut server = Server {
-            switch: ssh::offered(),
+            switch: ssh::made_by_setup(),
             ..tty::machine()
         };
         self.looks += 1;

@@ -28,6 +28,7 @@ const usage = `Usage:
   orbis app update all
   orbis update --check
   orbis reset-password
+  orbis unlock [address]
 
 Updates create an app backup by default. --no-backup skips the optional archive; migrations still create a recovery checkpoint.`;
 
@@ -157,7 +158,7 @@ function appRequest({
 }: {
   port: number;
   secret: string;
-  method: 'POST' | 'PATCH' | 'GET';
+  method: 'POST' | 'PATCH' | 'GET' | 'DELETE';
   route: string;
   signal: AbortSignal;
   body?: string;
@@ -334,10 +335,36 @@ export async function manageApps(dataDir: string, action: string, app?: string, 
   );
 }
 
+export async function unlockDevices(dataDir: string, device?: string, port = 3000) {
+  const secret = readCliSecret(dataDir);
+  if (!secret) throw new AppJobError('The local Orbis CLI key is unavailable.');
+  const { status, payload } = await appRequest({
+    port,
+    secret,
+    signal: AbortSignal.timeout(20_000),
+    method: 'DELETE',
+    route: `/api/auth/devices/locked${device ? `?device=${encodeURIComponent(device)}` : ''}`,
+  }).catch(() => {
+    throw new AppJobError('Orbis did not answer. Check it with: orbis status');
+  });
+  if (status === 404) throw new AppJobError(`${device} is not locked.`);
+  const { unlocked, lockdown } = (payload ?? {}) as { unlocked?: { address: string | null; mac: string | null }[]; lockdown?: 'ended' | 'on' | null };
+  if (status !== 200 || !Array.isArray(unlocked)) throw new AppJobError(`Orbis declined the request (HTTP ${status}).`);
+  const plain = (text: string | null) => text?.replace(/[^\w.:-]/g, '');
+  const lines = unlocked.map(({ address, mac }) => `Unlocked ${[plain(address), plain(mac)].filter(Boolean).join(', ')}`);
+  if (lockdown === 'ended') lines.push('Lockdown ended.');
+  if (lockdown === 'on') lines.push('Lockdown is still on. End it with: orbis unlock');
+  return lines.join('\n') || 'No device is locked.';
+}
+
 async function main(args: string[]) {
   if (args.length === 1 && args[0] === 'reset-password') {
     await resetOperatorPassword(DATA_DIR, await promptForPassword());
     process.stdout.write('The Orbis operator password was reset. Sign in with the new password and set up your sign-in methods again in Security.\n');
+    return;
+  }
+  if (args[0] === 'unlock' && args.length <= 2) {
+    process.stdout.write(`${await unlockDevices(DATA_DIR, args[1])}\n`);
     return;
   }
   if (args.length === 1 && args[0] === '--help') {

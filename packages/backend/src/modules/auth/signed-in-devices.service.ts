@@ -8,6 +8,8 @@ import { sha256Hex } from '@/common/values';
 import { writePrivateFile } from '@/common/write-private-file';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { SessionManager } from './session.manager';
+import { neighbours } from './neighbours';
+import { plainAddress, SignInGuard } from './sign-in-guard';
 
 /** The id of a session is part of its credential, so a list only names what was made of it. */
 const nameOf = (sessionId: string) => sha256Hex(sessionId).slice(0, 32);
@@ -18,6 +20,7 @@ export class SignedInDevicesService {
   constructor(
     private readonly sessions: SessionManager,
     private readonly config: ConfigurationService,
+    private readonly guard: SignInGuard,
   ) {}
 
   private file(userId: number) {
@@ -48,19 +51,26 @@ export class SignedInDevicesService {
     await writePrivateFile(file, `${JSON.stringify(value)}\n`);
   }
 
-  async read(userId: number, current: string): Promise<SignedInDevices> {
-    const [days, sessions] = await Promise.all([this.days(userId), this.sessions.signedIn(userId)]);
+  /** Who was locked out matters to whoever runs the server. */
+  async read(userId: number, current: string, operator = false): Promise<SignedInDevices> {
+    const [days, sessions, locked, near] = await Promise.all([
+      this.days(userId),
+      this.sessions.signedIn(userId),
+      operator ? this.guard.locked() : [],
+      neighbours(),
+    ]);
     const devices = sessions
       .map(({ sessionId, agent, address, signedInAt, usedAt }) => ({
         id: nameOf(sessionId),
         here: sessionId === current,
         agent,
-        address,
+        address: address && plainAddress(address),
+        mac: near.get(plainAddress(address ?? '')) ?? null,
         signedInAt,
         usedAt,
       }))
       .sort((a, b) => Number(b.here) - Number(a.here) || (b.usedAt ?? b.signedInAt ?? 0) - (a.usedAt ?? a.signedInAt ?? 0));
-    return { days, devices };
+    return { days, devices, locked };
   }
 
   /** Without an id, every device but this one. */

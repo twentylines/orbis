@@ -23,8 +23,12 @@ use crate::passkey::{self, Answer, Passkey};
 
 pub const LIFETIME: Duration = Duration::from_secs(600);
 /// One address runs out long before everybody does, so a stranger's guesses do not keep the owner out.
-const ATTEMPTS: usize = 5;
-const ALL_ATTEMPTS: usize = 30;
+const FREE: u32 = 5;
+const ALL_ATTEMPTS: u32 = 30;
+/// Nobody is locked out here for long: this is the way in when everything else failed.
+const FIRST_PAUSE: Duration = Duration::from_secs(20);
+const LONGEST_PAUSE: Duration = Duration::from_secs(300);
+const FORGET: Duration = Duration::from_secs(900);
 const CHALLENGES: usize = 64;
 const CEREMONY: Duration = Duration::from_secs(300);
 const WINDOW: Duration = Duration::from_secs(60);
@@ -59,8 +63,39 @@ struct Totp {
 pub enum Refusal {
     Password,
     Code,
-    TooMany,
+    TooMany(Duration),
     Unavailable,
+}
+
+struct Tries {
+    count: u32,
+    last: Instant,
+    until: Instant,
+}
+
+/// One home usually has a whole IPv6 network of its own.
+fn network(address: &str) -> String {
+    match address.trim().parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V6(six)) if six.to_ipv4_mapped().is_none() => format!("{:x?}", &six.segments()[..4]),
+        Ok(found) => found.to_canonical().to_string(),
+        Err(_) => address.to_owned(),
+    }
+}
+
+/// Twice as long each time, and never the same.
+fn pause(over: u32) -> Duration {
+    let usual = (FIRST_PAUSE * 2u32.pow(over.min(8))).min(LONGEST_PAUSE);
+    let chance = random::<2>().map_or(0, u16::from_le_bytes);
+    usual.mul_f64(0.6 + f64::from(chance) / f64::from(u16::MAX))
+}
+
+pub fn waiting(wait: Duration) -> String {
+    let seconds = wait.as_secs() + 1;
+    if seconds < 60 {
+        format!("{seconds}\u{a0}s")
+    } else {
+        format!("{}\u{a0}min", seconds.div_ceil(60))
+    }
 }
 
 struct Grant {
@@ -85,7 +120,8 @@ pub struct Gate {
     own: Access,
     changes: PathBuf,
     grants: HashMap<String, Grant>,
-    failures: Vec<(Instant, String)>,
+    failures: HashMap<String, Tries>,
+    everybody: (Instant, u32),
     challenges: HashMap<String, (Instant, String)>,
     used: HashMap<u64, u64>,
 }
@@ -100,7 +136,8 @@ impl Gate {
             },
             changes: changes.to_owned(),
             grants: HashMap::new(),
-            failures: Vec::new(),
+            failures: HashMap::new(),
+            everybody: (Instant::now(), 0),
             challenges: HashMap::new(),
             used: HashMap::new(),
         }
@@ -245,16 +282,41 @@ impl Gate {
 
     fn guess<T>(&mut self, from: &str, check: impl FnOnce(&mut Self) -> Result<T, Refusal>) -> Result<T, Refusal> {
         let now = Instant::now();
-        self.failures.retain(|(at, _)| now.duration_since(*at) < WINDOW);
-        let own = self.failures.iter().filter(|(_, address)| address == from).count();
-        if own >= ATTEMPTS || self.failures.len() >= ALL_ATTEMPTS {
-            return Err(Refusal::TooMany);
+        self.failures
+            .retain(|_, tries| tries.until.max(tries.last + FORGET) > now);
+        if self.everybody.0 + WINDOW <= now {
+            self.everybody = (now, 0);
+        }
+        let from = network(from);
+        let all = self.everybody.0 + WINDOW;
+        let until = self.failures.get(&from).map_or(now, |tries| tries.until);
+        let until = if self.everybody.1 >= ALL_ATTEMPTS {
+            until.max(all)
+        } else {
+            until
+        };
+        if until > now {
+            return Err(Refusal::TooMany(until - now));
         }
         let result = check(self);
-        if matches!(result, Err(Refusal::Password | Refusal::Code)) {
-            self.failures.push((now, from.to_owned()));
+        if !matches!(result, Err(Refusal::Password | Refusal::Code)) {
+            return result;
         }
-        result
+        self.everybody.1 += 1;
+        let now = Instant::now();
+        let tries = self.failures.entry(from).or_insert(Tries {
+            count: 0,
+            last: now,
+            until: now,
+        });
+        tries.count += 1;
+        tries.last = now;
+        if tries.count < FREE {
+            return result;
+        }
+        let wait = pause(tries.count - FREE);
+        tries.until = now + wait;
+        Err(Refusal::TooMany(wait))
     }
 
     fn grant(&mut self, account: u64, binding: Binding) -> Result<String, Refusal> {
@@ -337,7 +399,10 @@ impl Gate {
     pub fn idle(&self) -> bool {
         let now = Instant::now();
         self.grants.values().all(|grant| grant.until <= now)
-            && self.failures.iter().all(|(at, _)| now.duration_since(*at) >= WINDOW)
+            && self
+                .failures
+                .values()
+                .all(|tries| tries.until.max(tries.last + FORGET) <= now)
             && self.challenges.values().all(|(until, _)| *until <= now)
     }
 }
@@ -460,29 +525,68 @@ pub(crate) mod tests {
         assert!(!gate.granted(&token) && gate.account(&token).is_none());
     }
 
+    /// Guesses until a pause begins, and says how long it is.
+    fn exhaust(gate: &mut Gate, from: &str) -> Duration {
+        for _ in 0..40 {
+            if let Err(Refusal::TooMany(wait)) = gate.unlock(from, "wrong", None) {
+                return wait;
+            }
+        }
+        panic!("nobody was slowed down");
+    }
+
+    fn end_pause(gate: &mut Gate) {
+        gate.everybody.1 = 0;
+        gate.failures
+            .values_mut()
+            .for_each(|tries| tries.until = Instant::now());
+    }
+
     #[test]
     fn slows_guessing_and_ends_grants_when_accounts_change() {
         let (lab, mut gate) = Lab::new("limit");
         let token = gate.unlock("a", "fixture password", Some(&code())).unwrap();
         lab.write(&format!("{ACCOUNTS}\n "));
         assert!(!gate.granted(&token));
-        for _ in 0..ATTEMPTS {
+        for _ in 1..FREE {
             assert_eq!(gate.unlock("a", "wrong", None), Err(Refusal::Password));
         }
-        assert_eq!(
+        let first = exhaust(&mut gate, "a");
+        assert!(matches!(
             gate.unlock("a", "fixture password", Some(&code())),
-            Err(Refusal::TooMany)
-        );
+            Err(Refusal::TooMany(left)) if left <= first
+        ));
+        assert!(!gate.idle(), "ending now would forget it");
+    }
+
+    #[test]
+    fn pauses_grow_have_no_pattern_and_end() {
+        let (_lab, mut gate) = Lab::new("pauses");
+        let pauses: Vec<Duration> = (0..7)
+            .map(|_| {
+                let wait = exhaust(&mut gate, "a");
+                end_pause(&mut gate);
+                wait
+            })
+            .collect();
+        assert!(pauses[0] <= Duration::from_secs(32) && pauses[6] > pauses[0]);
+        assert!(pauses.iter().all(|wait| *wait <= LONGEST_PAUSE.mul_f64(1.6)));
+        assert!(pauses[4..].windows(2).any(|pair| pair[0] != pair[1]));
+        assert!(gate.unlock("a", "fixture password", Some(&code())).is_ok());
     }
 
     #[test]
     fn a_stranger_cannot_keep_the_owner_out() {
         let (_lab, mut gate) = Lab::new("stranger");
-        for _ in 0..ATTEMPTS {
-            let _ = gate.unlock("stranger", "wrong", None);
-        }
-        assert_eq!(gate.unlock("stranger", "wrong", None), Err(Refusal::TooMany));
-        assert!(gate.unlock("owner", "fixture password", Some(&code())).is_ok());
+        exhaust(&mut gate, "2001:db8:1:2::1");
+        assert!(
+            matches!(
+                gate.unlock("2001:db8:1:2:ffff::9", "wrong", None),
+                Err(Refusal::TooMany(_))
+            ),
+            "one network is one visitor"
+        );
+        assert!(gate.unlock("192.168.1.5", "fixture password", Some(&code())).is_ok());
     }
 
     #[test]
@@ -501,9 +605,7 @@ pub(crate) mod tests {
             gate.unlock_with_passkey("a", &answer("made-up"), None),
             Err(Refusal::Password)
         );
-        for _ in 0..ATTEMPTS {
-            let _ = gate.unlock("a", "wrong", None);
-        }
+        exhaust(&mut gate, "a");
         let token = gate.unlock_with_passkey("a", &answer(&challenge), None).unwrap();
         assert!(gate.granted(&token));
         assert_eq!(

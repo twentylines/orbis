@@ -1,4 +1,11 @@
-import { type SignedInDays, type SignedInDevice, type SignedInDevices, signedInDays, signedInDevicesSchema } from '@runtipi/common/schemas/signed-in';
+import {
+  type LockedDevice,
+  type SignedInDays,
+  type SignedInDevice,
+  type SignedInDevices,
+  signedInDays,
+  signedInDevicesSchema,
+} from '@runtipi/common/schemas/signed-in';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconDeviceDesktop, IconDeviceMobile } from '@tabler/icons-react';
 import { useState } from 'react';
@@ -21,7 +28,13 @@ const ask = async (path: string, request: { method?: string; body?: unknown; sig
 function useSignedInDevices() {
   const { user } = useAppContext();
   const enabled = useWindowVisible();
-  return useQuery({ queryKey: devicesKey(user.id), queryFn: ({ signal }) => ask(url, { signal }), enabled, staleTime: 15_000 });
+  return useQuery({
+    queryKey: devicesKey(user.id),
+    queryFn: ({ signal }) => ask(url, { signal }),
+    enabled,
+    staleTime: 15_000,
+    refetchInterval: 15_000,
+  });
 }
 /** Every change answers with how it is now. */
 function useDeviceChange<Values>(request: (values: Values) => Promise<SignedInDevices>) {
@@ -74,10 +87,55 @@ export function StaySignedInRow() {
   );
 }
 
-const about = ({ here, address, usedAt, signedInAt }: SignedInDevice, now: number) => {
+const place = ({ address, mac }: { address: string | null; mac: string | null }) => [address, mac?.toUpperCase()].filter(Boolean).join(', ');
+const about = ({ here, usedAt, signedInAt, ...device }: SignedInDevice, now: number) => {
   const seen = usedAt ?? signedInAt;
-  return [here ? 'This device' : seen ? (now - seen < 60_000 ? 'Now' : fromNow(seen, now)) : null, address].filter(Boolean).join(', ');
+  return [here ? 'This device' : seen ? (now - seen < 60_000 ? 'Now' : fromNow(seen, now)) : null, place(device)].filter(Boolean).join(', ');
 };
+
+const attempts = ({ tries, lockedAt }: LockedDevice, now: number) =>
+  `${tries} wrong tries, ${now - lockedAt < 60_000 ? 'Now' : fromNow(lockedAt, now)}`;
+
+/** Too many wrong passwords lock a device out. Somebody who is signed in can let it try again. */
+export function LockedDevicesCard() {
+  const { data, dataUpdatedAt } = useSignedInDevices();
+  const unlock = useDeviceChange((id: string) => ask(`${url}/locked/${id}`, { method: 'DELETE' }));
+  if (!data?.locked.length) return null;
+  return (
+    <SettingCard id="setting-locked-devices" title="Locked devices">
+      {data.locked.map((device) => {
+        const Icon = isHandheld(device.agent) ? IconDeviceMobile : IconDeviceDesktop;
+        const name = deviceName(device.agent);
+        return (
+          <SettingRow
+            key={device.id}
+            className="security-locked"
+            icon={<Icon size={22} aria-hidden="true" />}
+            label={name}
+            detail={
+              <>
+                <span>{place(device)}</span>
+                <span>{attempts(device, dataUpdatedAt)}</span>
+              </>
+            }
+          >
+            <Button
+              type="button"
+              variant="outline"
+              aria-label={`Unlock ${name}`}
+              loading={unlock.isPending && unlock.variables === device.id}
+              disabled={unlock.isPending}
+              onClick={() => unlock.mutate(device.id)}
+            >
+              Unlock
+            </Button>
+          </SettingRow>
+        );
+      })}
+      {unlock.error ? <InlineFeedback>{unlock.error.message}</InlineFeedback> : null}
+    </SettingCard>
+  );
+}
 
 export function SignedInDevicesCard() {
   const { data, error, dataUpdatedAt } = useSignedInDevices();

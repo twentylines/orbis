@@ -82,7 +82,23 @@ export const actions: Record<string, Action> = {
   },
   network_change: read('/user-settings/network/:id'),
   ssh_status: read('/host-updates/ssh'),
-  ssh_access: { ...post('/host-updates/ssh'), fields: { enabled: { type: 'boolean' } }, required: ['enabled'] },
+  ssh_access: {
+    ...post('/host-updates/ssh'),
+    fields: { enabled: { type: 'boolean', description: 'true needs the account password' } },
+    required: ['enabled'],
+    privateFields: ['password', 'totpCode'],
+  },
+  lockdown_status: read('/auth/lockdown'),
+  lockdown_mode: {
+    ...put('/auth/lockdown', ''),
+    fields: {
+      enabled: { type: 'boolean' },
+      devices: { type: 'integer', description: 'How many locked devices start it, 1 to 20' },
+      keepSignedIn: { type: 'boolean', description: 'false also signs everyone out, and only orbis unlock on the server ends it' },
+    },
+    required: ['enabled', 'devices', 'keepSignedIn'],
+  },
+  end_lockdown: remove('/auth/lockdown'),
   nearby_status: read('/nearby-discovery'),
   nearby_interfaces: read('/nearby-discovery/interfaces'),
   nearby_scan: post('/nearby-discovery/scan', '{interface} from nearby_interfaces'),
@@ -463,6 +479,7 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
       const verify: Record<string, { path: string; wanted: Input }> = {
         nearby_policy: { path: '/nearby-discovery', wanted: { enabled: data.enabled } },
         ssh_access: { path: '/host-updates/ssh', wanted: { enabled: data.enabled } },
+        lockdown_mode: { path: '/auth/lockdown', wanted: { enabled: data.enabled, devices: data.devices, keepSignedIn: data.keepSignedIn } },
         change_channel: { path: '/system/orbis-release-channels', wanted: { current: data.channel } },
         set_account_security: {
           path: action.route,

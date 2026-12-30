@@ -4,7 +4,7 @@ import React from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
-import { AuthError } from './auth-stages';
+import { AuthError, type AuthProblem } from './auth-stages';
 import { isSignInIdentifier, isSignInPassword, signInIdentifierMessage, signInPasswordMessage } from '../sign-in-fields';
 import { PasskeySignIn } from './passkey-sign-in';
 import { SecureConnectionIndicator } from '@/components/secure-connection-indicator';
@@ -19,7 +19,7 @@ interface IProps {
   warmPasskey: () => void;
   passkeyAvailable: boolean;
   passkeyReason?: string;
-  error?: string;
+  problem?: AuthProblem;
   onEdit: () => void;
 }
 
@@ -31,7 +31,7 @@ export const LoginForm: React.FC<IProps> = ({
   warmPasskey,
   passkeyAvailable,
   passkeyReason,
-  error,
+  problem,
   onEdit,
 }) => {
   const { t } = useTranslation();
@@ -48,7 +48,9 @@ export const LoginForm: React.FC<IProps> = ({
   const watchUsername = watch('username');
   const watchPassword = watch('password');
 
-  const refused = Boolean(error) && !loading;
+  const refused = Boolean(problem) && !loading;
+  const invalid = Boolean(problem && !problem.wait);
+  const describedBy = problem ? 'credentials-feedback' : undefined;
   React.useEffect(() => {
     if (refused && getValues('password')) setFocus('password', { shouldSelect: true });
   }, [refused, getValues, setFocus]);
@@ -68,8 +70,8 @@ export const LoginForm: React.FC<IProps> = ({
           name="username"
           label="Username or email"
           error={errors.username ? signInIdentifierMessage : undefined}
-          isInvalid={Boolean(error)}
-          aria-describedby={error ? 'credentials-feedback' : undefined}
+          isInvalid={invalid}
+          aria-describedby={describedBy}
           disabled={loading}
           type="text"
           autoCapitalize="none"
@@ -83,21 +85,27 @@ export const LoginForm: React.FC<IProps> = ({
           name="password"
           label={t('AUTH_FORM_PASSWORD')}
           error={errors.password ? signInPasswordMessage : undefined}
-          isInvalid={Boolean(error)}
-          aria-describedby={error ? 'credentials-feedback' : undefined}
+          isInvalid={invalid}
+          aria-describedby={describedBy}
           disabled={loading}
           type="password"
           className="mb-3 password-input"
           autoComplete="current-password"
         />
+        <AuthError id="credentials-feedback" problem={problem} />
         <div className="form-footer desktop-login-actions">
-          <Button disabled={isDisabled || loading} aria-busy={loading || undefined} type="submit" intent="primary" className="w-100">
+          <Button
+            disabled={isDisabled || loading || Boolean(problem?.wait)}
+            aria-busy={loading || undefined}
+            type="submit"
+            intent="primary"
+            className="w-100"
+          >
             {t('AUTH_LOGIN_SUBMIT')}
           </Button>
           <div className="desktop-login-passkey">
             <PasskeySignIn available={passkeyAvailable} loading={loading} reason={passkeyReason} onPasskey={onPasskey} warmPasskey={warmPasskey} />
           </div>
-          <AuthError id="credentials-feedback" message={error} />
           <div className="form-text desktop-login-recovery">
             <Link part="link" to={`/reset-password${location.search}`}>
               {t('AUTH_FORM_FORGOT')}

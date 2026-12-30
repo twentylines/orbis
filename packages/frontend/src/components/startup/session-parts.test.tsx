@@ -59,7 +59,7 @@ it('login with its picture, title, text and form', () => {
           onPasskey={nothing}
           warmPasskey={nothing}
           passkeyAvailable
-          error={error}
+          problem={error ? { message: error } : undefined}
           onEdit={nothing}
         />
       </AuthLayout>,

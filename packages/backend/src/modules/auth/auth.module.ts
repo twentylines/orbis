@@ -9,15 +9,25 @@ import { PasskeyStore } from './passkey.store';
 import { PasskeyService } from './passkey.service';
 import { AccountSecurityService } from './account-security.service';
 import { AccountSecurityController } from './account-security.controller';
-import { SignedInDevicesController } from './signed-in-devices.controller';
+import { LockdownController, SignedInDevicesController } from './signed-in-devices.controller';
 import { SignedInDevicesService } from './signed-in-devices.service';
+import { SignInGuard } from './sign-in-guard';
 import { CredentialChanges } from './credential-changes';
 import { PlatformAccessModule } from '../platform-access/platform-access.module';
 
 @Module({
   imports: [UserModule, EncryptionModule, PasswordModule, PlatformAccessModule],
-  controllers: [AuthController, AccountSecurityController, SignedInDevicesController],
-  providers: [AuthService, SessionManager, PasskeyStore, PasskeyService, AccountSecurityService, SignedInDevicesService, CredentialChanges],
+  controllers: [AuthController, AccountSecurityController, SignedInDevicesController, LockdownController],
+  providers: [
+    AuthService,
+    SessionManager,
+    PasskeyStore,
+    PasskeyService,
+    AccountSecurityService,
+    SignedInDevicesService,
+    SignInGuard,
+    CredentialChanges,
+  ],
   exports: [AuthService, PasskeyService, PasskeyStore, SessionManager, AccountSecurityService, CredentialChanges],
 })
 export class AuthModule {}

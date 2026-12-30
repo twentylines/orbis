@@ -1,16 +1,17 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { refusal, requestJson } from '@/lib/dashboard-json';
-import { useAutosavedToggle } from './use-autosaved-toggle';
+import { backupRefusal } from '@/modules/system-backups/backup-api';
 
 export type SshAccess = { available: false } | { available: true; enabled: boolean; user: string | null; address: string | null };
+export type SshChange = { enabled: false } | { enabled: true; password: string; totpCode?: string };
 const key = ['ssh-access'] as const;
+/** Only a refusal of the password names the field it belongs to. */
+const refused = (response: Response) => (response.status === 403 ? backupRefusal(response) : refusal(response));
 
-export async function requestSsh(signal: AbortSignal, enabled?: boolean) {
-  const body = enabled === undefined ? undefined : { enabled };
-  return (await requestJson('/api/host-updates/ssh', { body, signal, timeout: 50_000, refused: (response) => refusal(response) })) as SshAccess;
-}
+export const requestSsh = async (change?: SshChange, signal?: AbortSignal) =>
+  (await requestJson('/api/host-updates/ssh', { body: change, signal, timeout: 50_000, refused })) as SshAccess;
 
 export function useSsh(needed = true) {
   const { user } = useAppContext();
@@ -19,22 +20,22 @@ export function useSsh(needed = true) {
     enabled: useWindowVisible() && needed && user.operator === true,
     retry: false,
     staleTime: 15_000,
-    queryFn: ({ signal }) => requestSsh(signal),
+    queryFn: ({ signal }) => requestSsh(undefined, signal),
   });
 }
 
-export function useSshToggle() {
+export function useSshChange(done: () => void) {
   const client = useQueryClient();
-  const { data } = useSsh();
-  return useAutosavedToggle({
-    id: 'ssh',
-    scope: 'ssh-access',
-    saved: data?.available === true && data.enabled,
-    disabled: !data?.available,
-    save: async (enabled, signal) => {
-      const saved = await requestSsh(signal, enabled);
+  return useMutation({
+    meta: { invalidates: false },
+    mutationFn: async (change: SshChange) => {
       await client.cancelQueries({ queryKey: key, exact: true });
-      client.setQueryData(key, saved);
+      return requestSsh(change);
     },
+    onSuccess: (now) => {
+      client.setQueryData(key, now);
+      done();
+    },
+    onError: () => client.invalidateQueries({ queryKey: key }),
   });
 }

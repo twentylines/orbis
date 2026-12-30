@@ -31,7 +31,7 @@ impl Default for Claim {
     fn default() -> Self {
         Self {
             file: CODE.into(),
-            offered: super::ssh::offered,
+            offered: super::ssh::made_by_setup,
             guesses: Mutex::default(),
         }
     }
@@ -158,6 +158,12 @@ mod tests {
             files::locked(&claim.guesses).until = None;
         }
         std::fs::remove_dir_all(claim.file.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn an_ssh_service_alone_asks_nobody_for_a_code() {
+        assert!(!Path::new("/var/lib/orbis-start/settings").exists());
+        assert_eq!(Claim::default().read().unwrap(), json!({ "needed": false }));
     }
 
     #[test]

@@ -41,7 +41,14 @@ describe('Cached session enumeration', () => {
   });
 
   it('forgets everything but who is signed in when the version changes', () => {
-    const sessions = ['session:one', 'session:41:one', 'browser-session:one', 'forward-auth-session:two', 'forward-auth-by-session:one:session:two'];
+    const sessions = [
+      'session:one',
+      'session:41:one',
+      'browser-session:one',
+      'sign-in-guard:one',
+      'forward-auth-session:two',
+      'forward-auth-by-session:one:session:two',
+    ];
     for (const key of [...sessions, 'en', 'app-embedding:demo']) cache.set(key, 'kept');
     cache.clearExceptSessions();
     expect(sessions.map((key) => cache.get(key))).toEqual(sessions.map(() => 'kept'));

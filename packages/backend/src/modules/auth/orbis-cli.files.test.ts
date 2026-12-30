@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import jwt from 'jsonwebtoken';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { getCliSecret } from '@/common/helpers/permissions-helpers';
-import { manageApps, resetOperatorPassword, runAppJob } from '@/orbis-cli';
+import { manageApps, resetOperatorPassword, runAppJob, unlockDevices } from '@/orbis-cli';
 import type { AppJob } from '@runtipi/common/schemas/app-job';
 
 let directory: string;
@@ -295,4 +295,28 @@ it('uses the dashboard bulk update path once and never prints installed app conf
   await manageApps(directory, 'restart', 'test:local', port);
   await expect(manageApps(directory, 'start', '../invalid', port)).rejects.toThrow();
   expect(routes).toEqual(['PATCH /api/app-lifecycle/update-all', 'GET /api/apps/installed', 'POST /api/app-lifecycle/test%3Alocal/restart']);
+});
+
+it('unlocks devices from the server itself and says which', async () => {
+  await getCliSecret(directory);
+  const answers: unknown[] = [
+    {
+      unlocked: [
+        { address: '192.168.1.23', mac: 'a4:83:e7:12:9f:c0' },
+        { address: '\u001b[2J203.0.113.9', mac: null },
+      ],
+      lockdown: 'ended',
+    },
+    { unlocked: [], lockdown: null },
+  ];
+  const asked: string[] = [];
+  const port = await listen(async (request, response) => {
+    asked.push(`${request.method} ${request.url}`);
+    const answer = answers.shift();
+    response.writeHead(answer ? 200 : 404).end(JSON.stringify(answer ?? {}));
+  });
+  expect(await unlockDevices(directory, undefined, port)).toBe('Unlocked 192.168.1.23, a4:83:e7:12:9f:c0\nUnlocked 2J203.0.113.9\nLockdown ended.');
+  expect(await unlockDevices(directory, undefined, port)).toBe('No device is locked.');
+  await expect(unlockDevices(directory, 'fe80::1', port)).rejects.toThrow('fe80::1 is not locked.');
+  expect(asked).toEqual(['DELETE /api/auth/devices/locked', 'DELETE /api/auth/devices/locked', 'DELETE /api/auth/devices/locked?device=fe80%3A%3A1']);
 });

@@ -45,6 +45,7 @@ Orbis   /   Local operator
   orbis doctor                Look for problems and say how to fix them
   orbis logs [NAME] [-f]      Show logs of core, proxy, database, host or sentinel
   orbis reset-password        Choose a new operator password
+  orbis unlock [ADDRESS]      Let locked devices sign in again
 
   orbis apps                  List installed apps and their IDs
   orbis app start ID          Also stop, restart and backup
