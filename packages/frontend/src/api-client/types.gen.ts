@@ -22,6 +22,7 @@ export type UserContextDto = {
             version: string;
         }>;
     };
+    setupCode?: boolean;
 };
 
 export type AppContextDto = {
@@ -719,6 +720,7 @@ export type RegisterBody = {
     password: string;
     username: string;
     redirectUrl?: string;
+    setupCode?: string;
 };
 
 export type RegisterDto = {

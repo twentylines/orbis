@@ -1,8 +1,9 @@
 import { reservedUsernames } from '@runtipi/common/schemas/account-identifier';
 
-export type Secret = 'user' | 'password' | 'again';
-export type You = Record<Secret, string>;
-export const secrets: Secret[] = ['user', 'password', 'again'];
+export type Secret = 'user' | 'password' | 'again' | 'code';
+/** Without a code on the screen of the server, `code` is null. */
+export type You = Record<Exclude<Secret, 'code'>, string> & { code: string | null };
+export const secretsOf = (you: You): Secret[] => ['user', 'password', 'again', ...(you.code === null ? [] : (['code'] as const))];
 
 const easy =
   /^(password|passwort|letmein|welcome|qwerty|qwertz|abc|admin|iloveyou|test)?[\W_]*(1234567890|123456789|12345678|1234567|123456|12345|1234|123|12|1|\d{4})?[\W_]*$/i;
@@ -29,19 +30,26 @@ function passwordDoubt({ user, password }: You, accepted: string) {
   return /\p{L}/u.test(password) ? '' : 'It has no letters';
 }
 
+function codeProblem(code: string | null) {
+  if (code === null || code.length === 4) return '';
+  return code ? 'The code has 4 digits' : 'The code is on the screen of the server';
+}
+
 export function problemOf(field: Secret, you: You, accepted: string) {
   if (field === 'user') return nameProblem(you.user);
+  if (field === 'code') return codeProblem(you.code);
   if (field === 'again') return you.again ? (you.again === you.password ? '' : 'The two passwords are different') : 'Enter it once more';
   const missing = 8 - you.password.length;
   if (!you.password) return 'Your password is missing';
   return missing > 0 ? `Needs ${missing} more ${missing === 1 ? 'character' : 'characters'}` : passwordDoubt(you, accepted);
 }
-export const firstProblem = (you: You, accepted: string) => secrets.find((field) => problemOf(field, you, accepted));
+export const firstProblem = (you: You, accepted: string) => secretsOf(you).find((field) => problemOf(field, you, accepted));
 
 const visibleWhileTyping = (you: You, accepted: string): Secret | undefined => {
   if (/[^a-z0-9._@+-]/i.test(you.user.trim())) return 'user';
   if (you.password && problemOf('password', you, accepted)) return 'password';
-  return you.again && !you.password.startsWith(you.again) ? 'again' : undefined;
+  if (you.again && !you.password.startsWith(you.again)) return 'again';
+  return you.code === '' ? 'code' : undefined;
 };
 
 /** The one line under the fields. `asked` is the field somebody tried to leave. */
@@ -52,7 +60,7 @@ export function hintOf(you: You, accepted: string, asked?: Secret) {
   return {
     field,
     text,
-    wrong: Boolean(told || (field && field !== 'password')),
+    wrong: Boolean(told || (field && field !== 'password' && field !== 'code')),
     canAccept: field === 'password' && text !== '' && text === passwordDoubt(you, accepted) && you.password.length >= 8,
   };
 }

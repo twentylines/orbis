@@ -7,6 +7,13 @@ const credentialsSchema = type({
   redirectUrl: 'string.url?',
 });
 
+const registerSchema = type({
+  username: 'string',
+  password: 'string',
+  redirectUrl: 'string.url?',
+  setupCode: 'string?',
+});
+
 const verifyTotpSchema = type({
   totpCode: 'string',
   totpSessionId: 'string',
@@ -69,7 +76,7 @@ export class VerifyTotpBody extends createArkDto(verifyTotpSchema, { name: 'Veri
 export class LoginDto extends createArkDto(loginResponseSchema, { name: 'LoginDto' }) {}
 
 // Register
-export class RegisterBody extends createArkDto(credentialsSchema, { name: 'RegisterBody', input: true }) {}
+export class RegisterBody extends createArkDto(registerSchema, { name: 'RegisterBody', input: true }) {}
 export class RegisterDto extends createArkDto(registerResponseSchema, { name: 'RegisterDto' }) {}
 
 // Change username

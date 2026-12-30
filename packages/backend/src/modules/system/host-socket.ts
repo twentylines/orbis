@@ -9,6 +9,7 @@ type Endpoint =
   | '/v1/processes'
   | '/v1/sensors'
   | '/v1/hardware'
+  | '/v1/setup-code'
   | '/v1/drives'
   | '/v1/disk-use'
   | '/v1/tailscale/status'

@@ -8,10 +8,10 @@ afterEach(cleanup);
 const apps = ['Jellyfin', 'Immich'].map((name) => ({ urn: `${name.toLowerCase()}:store`, name, form: {} }));
 const all: Card[] = ['you', 'server', 'look', 'apps'];
 
-function Setup({ onNext, cards = all }: { onNext: (card: Card) => void; cards?: Card[] }) {
+function Setup({ onNext, cards = all, code = null }: { onNext: (card: Card) => void; cards?: Card[]; code?: string | null }) {
   const [open, setOpen] = useState<Card>(cards[0] ?? 'server');
   const [values, setValues] = useState<SetupValues>({
-    you: { user: '', password: '', again: '' },
+    you: { user: '', password: '', again: '', code },
     accepted: '',
     name: 'Atlas',
     picture: { device: 'mini', colour: 'blue' },
@@ -72,4 +72,21 @@ it('the arrow keys choose a look and only move between apps', () => {
   expect(pressed()).toEqual(['Ocean', 'Dark']);
   fireEvent.click(screen.getByRole('button', { name: 'Immich', hidden: true }));
   expect(screen.getByRole('button', { name: 'Immich', hidden: true }).getAttribute('aria-pressed')).toBe('true');
+});
+
+it('a server with a code on its screen also asks for that', () => {
+  const next = vi.fn();
+  render(<Setup onNext={next} code="" />);
+  expect(screen.getByText('The code is on the screen of the server')).toBeTruthy();
+  field('username').focus();
+  enter('sam');
+  enter('moonlight42');
+  enter('moonlight42');
+  expect(document.activeElement).toBe(field('code'));
+  enter('48 2a');
+  expect(field('code').value).toBe('482');
+  expect(field('code').getAttribute('aria-invalid')).toBe('true');
+  expect(next).not.toHaveBeenCalled();
+  enter('4827');
+  expect(next).toHaveBeenCalledExactlyOnceWith('you');
 });

@@ -80,6 +80,7 @@ const userContextDto = type({
   themeBase: 'string',
   localDomain: 'string',
   sslPort: 'number',
+  'setupCode?': 'boolean',
 });
 
 export class UserContextDto extends createArkDto(userContextDto, { name: 'UserContextDto' }) {}

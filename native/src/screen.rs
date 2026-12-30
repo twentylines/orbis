@@ -1,27 +1,25 @@
 //! What a server that Orbis Setup made shows on its own display.
 
-use std::cell::RefCell;
-use std::collections::BTreeMap;
-use std::io::{self, Read};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io;
 use std::path::Path;
-use std::sync::Arc;
-use std::time::SystemTime;
+use std::time::{Duration, Instant};
 
-use orbis_screen::field::{App, Picture};
-use orbis_screen::server::Server;
+use orbis_screen::server::{Server, Status};
 use orbis_screen::tty;
 use serde_json::Value;
-use zune_core::bytestream::ZCursor;
-use zune_core::colorspace::ColorSpace;
-use zune_core::options::DecoderOptions;
 
-use crate::backup::folder;
+use crate::backup::{self, Origin, Store};
 use crate::config::Config;
-use crate::docker::Docker;
 use crate::files;
 use crate::host::ssh;
 use crate::json::Json;
+use crate::systemd::Systemd;
+use crate::{change, http, launch, power, restore, update};
+
+const FIRST_UPDATE: &str = "/run/orbis-first-update";
+const HOST: &str = "/run/orbis/host.sock";
+/// In GB. With less than this, apps start to fail.
+const TIGHT: f32 = 5.;
 
 /// The owner is the first account that arranged a desktop.
 fn preferences(root: &Path) -> Option<Value> {
@@ -39,142 +37,142 @@ fn preferences(root: &Path) -> Option<Value> {
     all.iter().find_map(|(_, path)| files::load(path, 1 << 20))
 }
 
-const SIDE: usize = 128;
-
-/// The pictures of the apps, small and square. Each is read again only when its file changes.
-#[derive(Default)]
-struct Pictures(RefCell<BTreeMap<String, Known>>);
-
-type Known = (SystemTime, Option<Arc<Picture>>);
-
-impl Pictures {
-    fn of(&self, root: Option<&Path>, urn: &str) -> Option<Arc<Picture>> {
-        let (root, folder) = (root?, folder(urn)?);
-        let (name, store) = urn.split_once(':')?;
-        let homes = [
-            root.join("apps").join(folder),
-            root.join("repos").join(store).join("apps").join(name),
-        ];
-        let (path, changed) = ["logo.jpg", "icon.png", "icon.jpg"].iter().find_map(|file| {
-            homes.iter().find_map(|home| {
-                let path = home.join("metadata").join(file);
-                let changed = std::fs::symlink_metadata(&path).ok()?.modified().ok()?;
-                Some((path, changed))
-            })
-        })?;
-        let mut known = self.0.borrow_mut();
-        match known.get(urn) {
-            Some((at, picture)) if *at == changed => picture.clone(),
-            _ => {
-                let picture = read(&path)
-                    .ok()
-                    .and_then(|bytes| std::panic::catch_unwind(|| decode(&bytes)).ok()?)
-                    .map(Arc::new);
-                known.insert(urn.to_owned(), (changed, picture.clone()));
-                picture
-            }
-        }
+fn ago(then: u64, now: u64) -> String {
+    match now.saturating_sub(then) / 60_000 {
+        0 => "just now".into(),
+        minutes @ 1..60 => format!("{minutes} min ago"),
+        minutes @ 60..1440 => format!("{} h ago", minutes / 60),
+        1440..2880 => "yesterday".into(),
+        minutes => format!("{} days ago", minutes / 1440),
     }
 }
 
-fn read(path: &Path) -> io::Result<Vec<u8>> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-        .open(path)?;
-    let mut bytes = Vec::new();
-    if file.metadata()?.is_file() {
-        file.take(2 << 20).read_to_end(&mut bytes)?;
-    }
-    Ok(bytes)
+/// How the last finished backup went, and when.
+fn last_backup(root: &Path) -> Option<(bool, u64)> {
+    let ended = |run: &backup::Backup| matches!(run.state, backup::State::Ready | backup::State::Failed);
+    let runs = Store::new(root).list().into_iter();
+    let last = runs.filter(|run| run.origin == Origin::History).find(ended)?;
+    Some((last.state == backup::State::Ready, last.changed))
 }
 
-fn decode(bytes: &[u8]) -> Option<Picture> {
-    let options = DecoderOptions::new_safe()
-        .set_max_width(2048)
-        .set_max_height(2048)
-        .set_strict_mode(false);
-    let (px, w, h, parts) = if bytes.starts_with(b"\x89PNG") {
-        let options = options.png_set_strip_to_8bit(true).png_set_add_alpha_channel(true);
-        let mut png = zune_png::PngDecoder::new_with_options(ZCursor::new(bytes), options);
-        let px = png.decode_raw().ok()?;
-        let (w, h) = png.dimensions()?;
-        (px, w, h, png.colorspace()?.num_components())
-    } else {
-        let options = options.jpeg_set_out_colorspace(ColorSpace::RGB);
-        let mut jpeg = zune_jpeg::JpegDecoder::new_with_options(ZCursor::new(bytes), options);
-        let px = jpeg.decode().ok()?;
-        let (w, h) = jpeg.dimensions()?;
-        (px, w, h, 3)
-    };
-    let side = w.min(h);
-    if side == 0 || px.len() < w * h * parts {
-        return None;
+/// Long names of drives do not fit on the card.
+fn short(name: &str) -> String {
+    match name.char_indices().nth(22) {
+        Some((end, _)) => format!("{}…", name[..end].trim_end()),
+        None => name.to_owned(),
     }
-    let (left, top) = ((w - side) / 2, (h - side) / 2);
-    let span = |i: usize| (i * side / SIDE, ((i + 1) * side / SIDE).max(i * side / SIDE + 1));
-    let mut small = Vec::with_capacity(SIDE * SIDE);
-    for (ya, yb) in (0..SIDE).map(span) {
-        for (xa, xb) in (0..SIDE).map(span) {
-            let (mut sum, mut solid) = ([0u32; 3], 0u32);
-            for y in ya..yb {
-                for x in xa..xb {
-                    let at = ((top + y) * w + left + x) * parts;
-                    let p = &px[at..at + parts];
-                    let (rgb, a) = match *p {
-                        [l] => ([l; 3], 255),
-                        [l, a] => ([l; 3], a),
-                        [r, g, b] => ([r, g, b], 255),
-                        [r, g, b, a, ..] => ([r, g, b], a),
-                        [] => return None,
-                    };
-                    solid += u32::from(a);
-                    for (sum, part) in sum.iter_mut().zip(rgb) {
-                        *sum += u32::from(part) * u32::from(a);
-                    }
-                }
-            }
-            let [r, g, b] = sum.map(|part| part / solid.max(1));
-            small.push((solid / ((yb - ya) * (xb - xa)) as u32) << 24 | r << 16 | g << 8 | b);
-        }
-    }
-    Some(Picture { side: SIDE, px: small })
 }
 
-fn learn(config: &Config, docker: &Docker, pictures: &Pictures) -> Server {
-    let mut server = Server {
-        switch: ssh::offered(),
-        ..tty::machine()
-    };
-    let Some(saved) = config.root.as_deref().and_then(preferences) else {
-        return server;
-    };
-    server.look = saved["preset"].as_str().map(str::to_owned);
-    let name = saved["serverName"].text().trim();
-    server.name = Some(if name.is_empty() || name == "Server" {
-        "Orbis".to_owned()
-    } else {
-        name.chars().filter(|letter| !letter.is_control()).take(60).collect()
-    });
-    if let Ok(containers) = docker.list() {
-        let mut found: BTreeMap<&str, bool> = BTreeMap::new();
-        for container in &containers {
-            if container.label("runtipi.managed") == Some("true")
-                && let Some(urn) = container.label("runtipi.appurn")
-            {
-                *found.entry(urn).or_default() |= container.state == "running";
+fn failed_drive() -> io::Result<Option<String>> {
+    let reply = http::call(
+        Path::new(HOST),
+        "GET",
+        "/v1/drives",
+        &[],
+        None,
+        2 << 20,
+        Duration::from_secs(5),
+    )?;
+    let drives = reply.json()?;
+    let failed = drives["drives"].each().find(|drive| drive["health"] == "failed");
+    Ok(failed.map(|drive| short(drive["model"].text())))
+}
+
+/// What is being updated right now.
+fn updating(state: &Path) -> Option<Status> {
+    let orbis = |k: Option<f32>| Some(Status::Updating("Orbis".into(), k));
+    if let Ok(Some(change)) = change::read(state)
+        && change.kind() == "update"
+        && !restore::is_restore(&change)
+        && !change.over()
+        && launch::at_work(&Systemd, &change).unwrap_or(false)
+    {
+        return orbis(change.percent.map(|percent| f32::from(percent) / 100.));
+    }
+    if let Some(job) = update::job(state).filter(|job| job.install && job.state == update::State::Downloading) {
+        return orbis(job.all.filter(|all| *all > 0).map(|all| job.done as f32 / all as f32));
+    }
+    let debian = Path::new(FIRST_UPDATE).exists() || power::packages_active(&Systemd, Path::new("/"));
+    debian.then(|| Status::Updating("Debian".into(), None))
+}
+
+/// Remembers what takes long to find out.
+struct Watch {
+    config: Config,
+    looks: u32,
+    backup: Option<(bool, u64)>,
+    backup_at: Option<Instant>,
+    drive: Option<String>,
+    drive_at: Option<Instant>,
+}
+
+fn due(at: &mut Option<Instant>, every: u64) -> bool {
+    let due = at.is_none_or(|at| at.elapsed() >= Duration::from_secs(every));
+    if due {
+        *at = Some(Instant::now());
+    }
+    due
+}
+
+impl Watch {
+    fn new(config: Config) -> Self {
+        Self {
+            config,
+            looks: 0,
+            backup: None,
+            backup_at: None,
+            drive: None,
+            drive_at: None,
+        }
+    }
+
+    fn health(&self, free: f32) -> Status {
+        let size = format!("{:.1}\u{a0}GB free", free);
+        match (&self.drive, self.backup) {
+            (Some(drive), _) => Status::Wrong("Drive failing".into(), drive.clone()),
+            _ if free < TIGHT => Status::Wrong("Almost full".into(), size),
+            (_, Some((false, at))) => Status::Wrong("Backup failed".into(), ago(at, backup::now())),
+            (_, Some((true, at))) => Status::Good(format!("Backed up {}", ago(at, backup::now()))),
+            _ => Status::Good(format!("{}\u{a0}GB free", free.round())),
+        }
+    }
+
+    fn learn(&mut self) -> Server {
+        let mut server = Server {
+            switch: ssh::offered(),
+            ..tty::machine()
+        };
+        self.looks += 1;
+        let busy = updating(&self.config.state);
+        let Some((root, saved)) = self
+            .config
+            .root
+            .as_deref()
+            .and_then(|root| Some((root, preferences(root)?)))
+        else {
+            server.status = busy.unwrap_or_default();
+            return server;
+        };
+        server.look = saved["preset"].as_str().map(str::to_owned);
+        let name = saved["serverName"].text().trim();
+        server.name = Some(if name.is_empty() || name == "Server" {
+            "Orbis".to_owned()
+        } else {
+            name.chars().filter(|letter| !letter.is_control()).take(60).collect()
+        });
+        if due(&mut self.backup_at, 60) {
+            self.backup = last_backup(root);
+        }
+        // The picture does not wait for the drives.
+        if self.looks > 1 && due(&mut self.drive_at, 600) {
+            match failed_drive() {
+                Ok(failed) => self.drive = failed,
+                Err(_) => self.drive_at = None,
             }
         }
-        server.apps = found
-            .into_iter()
-            .map(|(urn, running)| App {
-                name: urn.to_owned(),
-                running,
-                picture: pictures.of(config.root.as_deref(), urn),
-            })
-            .collect();
+        server.status = busy.unwrap_or_else(|| self.health(server.free));
+        server
     }
-    server
 }
 
 pub fn work(arguments: &[String]) -> io::Result<()> {
@@ -183,18 +181,12 @@ pub fn work(arguments: &[String]) -> io::Result<()> {
         println!("{}", tty::SIGN);
         return Ok(());
     }
-    let config = Config::load();
-    let docker = Docker::context(&config.context);
-    let pictures = Pictures::default();
-    tty::run(has("--still"), has("--alone"), move || {
-        learn(&config, &docker, &pictures)
-    })
+    let mut watch = Watch::new(Config::load());
+    tty::run(has("--still"), has("--alone"), move || watch.learn())
 }
 
 #[cfg(test)]
 mod tests {
-    use std::io::Write;
-
     use super::*;
 
     #[test]
@@ -209,12 +201,12 @@ mod tests {
             releases: None,
             denied: false,
         };
-        let docker = Docker::at(root.join("no.sock"));
-        assert_eq!(learn(&config, &docker, &Pictures::default()).name, None);
+        let mut watch = Watch::new(config);
+        assert_eq!(watch.learn().name, None);
         std::fs::write(folder.join("10.json"), r#"{"serverName":"Later"}"#).unwrap();
         std::fs::write(folder.join("2.json"), r#"{"serverName":"Attic","preset":"ocean"}"#).unwrap();
         std::fs::write(folder.join("shared.json"), "{}").unwrap();
-        let server = learn(&config, &docker, &Pictures::default());
+        let server = watch.learn();
         assert_eq!(
             (server.name.as_deref(), server.look.as_deref()),
             (Some("Attic"), Some("ocean"))
@@ -223,55 +215,33 @@ mod tests {
     }
 
     #[test]
-    fn pictures_of_apps_become_small_squares_and_damaged_ones_are_left_out() {
-        let png = |w: u32, h: u32, px: &[u8]| {
-            let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-            let mut part = |name: &[u8], data: &[u8]| {
-                let mut crc = flate2::Crc::new();
-                crc.update(name);
-                crc.update(data);
-                out.extend((data.len() as u32).to_be_bytes());
-                out.extend([name, data].concat());
-                out.extend(crc.sum().to_be_bytes());
-            };
-            part(
-                b"IHDR",
-                &[&w.to_be_bytes()[..], &h.to_be_bytes(), &[8, 6, 0, 0, 0]].concat(),
-            );
-            let rows: Vec<u8> = px.chunks(w as usize * 4).flat_map(|row| [&[0], row].concat()).collect();
-            let mut packed = flate2::write::ZlibEncoder::new(vec![], flate2::Compression::fast());
-            packed.write_all(&rows).unwrap();
-            part(b"IDAT", &packed.finish().unwrap());
-            part(b"IEND", &[]);
-            out
-        };
-        let (red, clear, blue) = ([255, 0, 0, 255], [0, 0, 0, 0], [0, 0, 255, 255]);
-        let picture = decode(&png(4, 2, &[blue, red, clear, blue, blue, red, clear, blue].concat())).unwrap();
-        assert_eq!((picture.side, picture.px.len()), (SIDE, SIDE * SIDE));
-        assert_eq!((picture.px[0], picture.px[SIDE - 1]), (0xffff_0000, 0));
-        let whole = png(1, 1, &red);
-        for damaged in [
-            &b""[..],
-            b"no picture",
-            b"\xff\xd8\xff",
-            &whole[..20],
-            &png(5000, 1, &red.repeat(5000)),
-        ] {
-            assert!(decode(damaged).is_none());
-        }
+    fn trouble_is_named_before_anything_good() {
+        let mut watch = Watch::new(Config::load());
+        let wrong = |what: &str, more: &str| Status::Wrong(what.into(), more.into());
+        assert_eq!(watch.health(248.4), Status::Good("248\u{a0}GB free".into()));
+        watch.backup = Some((true, backup::now() - 2 * 3_600_000));
+        assert_eq!(watch.health(248.4), Status::Good("Backed up 2 h ago".into()));
+        watch.backup = Some((false, backup::now() - 30 * 3_600_000));
+        assert_eq!(watch.health(248.4), wrong("Backup failed", "yesterday"));
+        assert_eq!(watch.health(3.21), wrong("Almost full", "3.2\u{a0}GB free"));
+        watch.drive = Some("WD Red".into());
+        assert_eq!(watch.health(3.21), wrong("Drive failing", "WD Red"));
     }
 
     #[test]
-    #[ignore = "needs a folder with pictures"]
-    fn real_pictures_can_be_read() {
-        let folder = std::env::var("PICTURES").unwrap();
-        let (mut good, mut bad) = (0, vec![]);
-        for item in files::items(folder) {
-            match read(&item.path()).ok().and_then(|bytes| decode(&bytes)) {
-                Some(_) => good += 1,
-                None => bad.push(item.file_name()),
-            }
+    fn times_are_told_like_people_do() {
+        let minute = 60_000;
+        for (minutes, said) in [
+            (0, "just now"),
+            (59, "59 min ago"),
+            (61, "1 h ago"),
+            (1500, "yesterday"),
+            (4400, "3 days ago"),
+        ] {
+            assert_eq!(ago(minute, (minutes + 1) * minute), said);
         }
-        println!("{good} read, not: {bad:?}");
+        assert_eq!(ago(9 * minute, 0), "just now");
+        assert_eq!(short("Samsung SSD 870 EVO 4TB Enterprise"), "Samsung SSD 870 EVO 4T…");
+        assert_eq!(short("WD Red"), "WD Red");
     }
 }

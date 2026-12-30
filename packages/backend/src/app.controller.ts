@@ -7,6 +7,7 @@ import { AppContextDto, NetworkChangeDto, UpdatedSettingsDto, UserSettingsBody, 
 import { AppService } from './app.service';
 import { AppsService } from './modules/apps/apps.service';
 import { AuthGuard } from './modules/auth/auth.guard';
+import { setupCodeNeeded } from './modules/auth/setup-code';
 import { MarketplaceService } from './modules/marketplace/marketplace.service';
 import { NetworkSettingsService } from './modules/network-settings/network-settings.service';
 import type { UserDto } from './modules/user/dto/user.dto';
@@ -42,6 +43,7 @@ export class AppController {
         version,
         localDomain,
         sslPort,
+        ...(!operator && (await setupCodeNeeded()) && { setupCode: true }),
       },
       { reportOnly: true },
     );

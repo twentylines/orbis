@@ -1,7 +1,7 @@
 //! The first text console of a PC, used as a picture.
 use crate::{
     canvas::{Canvas, Type},
-    server::{H, Server, Show, State, W},
+    server::{H, Server, Show, State, W, Wish},
 };
 use std::{
     fs::{self, File, OpenOptions},
@@ -14,34 +14,40 @@ use std::{
 };
 
 const STATE: &str = "/run/orbis-start/screen";
-const WISH: &str = "/run/orbis-start/windows";
+const WINDOWS: &str = "/run/orbis-start/windows";
+const POWER: &str = "/run/orbis-start/power";
 const FRONT: &str = "/sys/class/tty/tty0/active";
 const NEWEST: &str = "/usr/local/bin/orbis";
 /// What a program answers that can take over this screen.
 pub const SIGN: &str = "orbis-screen 1";
 const FBIOGET_VSCREENINFO: libc::c_ulong = 0x4600;
 const FBIOGET_FSCREENINFO: libc::c_ulong = 0x4602;
-const EVIOCGKEY_4: libc::c_ulong = 0x80044518;
-const KEY_W: u32 = 17;
-const WINDOWS_HOLD: f32 = 3.;
+const EVIOCGKEY_8: libc::c_ulong = 0x80084518;
+/// Escape, Ctrl, Shift, Alt and Caps Lock.
+const NO_LETTERS: u64 = 1 << 1 | 1 << 29 | 1 << 42 | 1 << 54 | 1 << 56 | 1 << 58;
+const HOLD: f32 = 3.;
 
 fn in_front() -> bool {
     fs::read_to_string(FRONT).map_or(true, |t| t.trim() == "tty1")
 }
 
-fn w_down(device: &File) -> bool {
-    let mut keys = 0u32;
-    let n = unsafe { libc::ioctl(device.as_raw_fd(), EVIOCGKEY_4 as _, &mut keys) };
-    n == 4 && keys & (1 << KEY_W) != 0
+fn down(device: &File) -> u64 {
+    let mut keys = 0u64;
+    let n = unsafe { libc::ioctl(device.as_raw_fd(), EVIOCGKEY_8 as _, &mut keys) };
+    if n == 8 { keys & !NO_LETTERS } else { 0 }
 }
 
-fn held_keyboard() -> Option<File> {
+/// The keyboard on which the letter that just arrived is down, and that key. Where a letter sits depends on the layout.
+fn held_key() -> Option<(File, u64)> {
     fs::read_dir("/dev/input")
         .ok()?
         .flatten()
         .filter(|e| e.file_name().as_encoded_bytes().starts_with(b"event"))
         .filter_map(|e| File::open(e.path()).ok())
-        .find(w_down)
+        .find_map(|device| {
+            let keys = down(&device);
+            (keys.count_ones() == 1).then_some((device, keys))
+        })
 }
 
 struct Display {
@@ -208,7 +214,7 @@ pub fn machine() -> Server {
 
 /// Draws until the PC goes off. `ask` learns more about the server and may take a while.
 /// A newer Orbis takes over by itself, unless `alone`.
-pub fn run(still: bool, alone: bool, ask: impl Fn() -> Server + Send + 'static) -> Result<()> {
+pub fn run(still: bool, alone: bool, mut ask: impl FnMut() -> Server + Send + 'static) -> Result<()> {
     let mut display = Display::open(None)?.unwrap();
     let mut keys = Keys::open()?;
     let mut ty = Type::new();
@@ -242,7 +248,7 @@ pub fn run(still: bool, alone: bool, ask: impl Fn() -> Server + Send + 'static) 
 
     let (mut px, mut seen, mut last) = (vec![], String::new(), Instant::now());
     let (mut looked, mut moving, mut quiet) = (None::<Instant>, true, Instant::now());
-    let mut held: Option<(File, Instant)> = None;
+    let mut held: Option<(Wish, (File, u64), Instant)> = None;
     let (mut front, mut shown) = (true, Instant::now());
     loop {
         let key = keys.key();
@@ -273,20 +279,33 @@ pub fn run(still: bool, alone: bool, ask: impl Fn() -> Server + Send + 'static) 
                 (seen, moving) = (text, true);
             }
             match key.filter(|_| front) {
-                Some(b'w') if show.state.keep && held.is_none() => {
-                    held = held_keyboard().map(|device| (device, Instant::now()))
+                Some(k @ (b'w' | b's' | b'r')) => {
+                    let wish = match k {
+                        b'w' => Wish::Windows,
+                        b's' => Wish::Off,
+                        _ => Wish::Restart,
+                    };
+                    if held.is_none() && (wish != Wish::Windows || show.state.keep) {
+                        held = held_key().map(|key| (wish, key, Instant::now()));
+                    }
                 }
                 Some(k) => moving |= show.key(k),
                 _ => {}
             }
         }
-        if held.is_some() {
-            held = held.filter(|(device, _)| front && show.state.keep && in_front() && w_down(device));
-            let k = held
-                .as_ref()
-                .map(|(_, since)| (since.elapsed().as_secs_f32() / WINDOWS_HOLD).min(1.));
-            if show.hold(k) {
-                fs::write(WISH, "")?;
+        if let Some((wish, (device, key), since)) = &held {
+            let wish = *wish;
+            let stays = front && in_front() && down(device) & key != 0 && (wish != Wish::Windows || show.state.keep);
+            let k = stays.then(|| (since.elapsed().as_secs_f32() / HOLD).min(1.));
+            if show.hold(wish, k) {
+                match wish {
+                    Wish::Windows => fs::write(WINDOWS, "")?,
+                    Wish::Off => fs::write(POWER, "poweroff")?,
+                    Wish::Restart => fs::write(POWER, "reboot")?,
+                }
+            }
+            if !stays {
+                held = None;
             }
             moving = true;
         }

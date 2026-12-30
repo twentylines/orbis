@@ -1,7 +1,7 @@
 #![allow(clippy::too_many_arguments)]
 
 pub mod canvas;
-pub mod field;
+pub mod dots;
 pub mod galaxy;
 pub mod look;
 pub mod motion;

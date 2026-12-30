@@ -17,6 +17,7 @@ import { AuthAttemptBudget } from './auth-attempt-budget';
 import { SessionManager } from './session.manager';
 import type { SignedInFrom } from './browser-session';
 import { TotpAuthenticator } from './utils/totp-authenticator';
+import { checkSetupCode } from './setup-code';
 import { normalizeNewUsername } from './username';
 import { PasskeyStore } from './passkey.store';
 import { sensitiveAccountBinding } from './sensitive-action-context';
@@ -193,6 +194,8 @@ export class AuthService {
     if (user) {
       throw new TranslatableError('AUTH_ERROR_USER_ALREADY_EXISTS', {}, HttpStatus.BAD_REQUEST);
     }
+
+    await checkSetupCode(input.setupCode);
 
     const hash = await this.passwordService.hash(password);
     const newUser = await this.userRepository.createFirstOperator({ username: identifier, password: hash });

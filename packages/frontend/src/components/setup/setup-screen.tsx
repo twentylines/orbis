@@ -34,7 +34,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 /** The first setup, from the account to Home. It stays while the pages behind it change. */
 export default function SetupScreen() {
   const { look, register, workspace, covers, step } = useSetup();
-  const { isLoggedIn, setUserContext, refreshUserContext } = useUserContext();
+  const { isLoggedIn, setupCode, setUserContext, refreshUserContext } = useUserContext();
   const client = useQueryClient();
   const navigate = useNavigate();
   const started = useRef(false);
@@ -44,7 +44,7 @@ export default function SetupScreen() {
   const cards = migrating || !operator ? all.slice(1, 3) : all;
 
   const [values, setValues] = useState<Omit<SetupValues, 'look'>>({
-    you: { user: '', password: '', again: '' },
+    you: { user: '', password: '', again: '', code: null },
     accepted: '',
     name: fallbackName,
     picture: { device: 'mini', colour: 'blue' },
@@ -69,6 +69,8 @@ export default function SetupScreen() {
   const account = useRef<Promise<boolean> | null>(null);
   const queued = useRef(new Set<string>());
   const locked = workspace?.username ?? created;
+  const coded = setupCode === true && !locked;
+  const you = { ...values.you, code: coded ? (values.you.code ?? '') : null };
   const offered = useFirstApps(Boolean(isLoggedIn && workspace && operator && !migrating));
   const mode = useResolvedColourMode(look.mode);
   const { theme, tint } = lookColours(look.preset);
@@ -139,7 +141,10 @@ export default function SetupScreen() {
 
   const createOnce = () => {
     if (locked) return Promise.resolve(true);
-    account.current ??= createAccount({ body: { username: values.you.user.trim(), password: values.you.password }, throwOnError: true }).then(
+    account.current ??= createAccount({
+      body: { username: you.user.trim(), password: you.password, ...(you.code && { setupCode: you.code }) },
+      throwOnError: true,
+    }).then(
       () => {
         setCreated(values.you.user.trim());
         setUserContext({ isLoggedIn: true, isConfigured: true });
@@ -151,7 +156,9 @@ export default function SetupScreen() {
         setProblem(said(error));
         setWay(null);
         setMenu(false);
-        cardsRef.current?.go('you', 'user');
+        const code = String((error as Partial<TranslatableError> | null)?.message).startsWith('AUTH_ERROR_SETUP_CODE');
+        if (code) void refreshUserContext();
+        cardsRef.current?.go('you', code ? 'code' : 'user');
         return false;
       },
     );
@@ -160,7 +167,7 @@ export default function SetupScreen() {
 
   const choose = async (next: Way | null) => {
     if (!next) return setWay(null);
-    const missing = locked ? undefined : firstProblem(values.you, values.accepted);
+    const missing = locked ? undefined : firstProblem(you, values.accepted);
     if (missing) {
       setMenu(false);
       cardsRef.current?.ask(missing);
@@ -218,7 +225,7 @@ export default function SetupScreen() {
   };
 
   const next = () => {
-    const missing = locked || !cards.includes('you') ? undefined : firstProblem(values.you, values.accepted);
+    const missing = locked || !cards.includes('you') ? undefined : firstProblem(you, values.accepted);
     const at = cards.indexOf(open);
     const following = cards[at + 1];
     if (missing && (open === 'you' || !following)) return cardsRef.current?.ask(missing);
@@ -254,7 +261,7 @@ export default function SetupScreen() {
               cards={cards}
               open={open}
               locked={locked}
-              values={{ ...values, look }}
+              values={{ ...values, you, look }}
               offered={{ apps: offered.data ?? [], waiting: !offered.isError }}
               problem={problem}
               pictures={operator}

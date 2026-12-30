@@ -7186,6 +7186,9 @@
           "localDomain": {
             "type": "string"
           },
+          "setupCode": {
+            "type": "boolean"
+          },
           "sslPort": {
             "type": "number"
           },
@@ -10684,6 +10687,9 @@
           "redirectUrl": {
             "type": "string",
             "format": "uri"
+          },
+          "setupCode": {
+            "type": "string"
           }
         },
         "required": [

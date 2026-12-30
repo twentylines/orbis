@@ -6,6 +6,7 @@ pub mod assistant;
 mod assistant_gate;
 mod assistant_sign_in;
 mod battery;
+mod claim;
 pub mod counters;
 mod dbus;
 pub mod disk_use;
@@ -59,6 +60,7 @@ use updates::Updates;
 const BODY: usize = 1 << 20;
 
 pub struct Host {
+    claim: claim::Claim,
     windows: Arc<crate::passage::windows::Windows>,
     assistant: Assistant,
     ai_usage: AiUsage,
@@ -114,6 +116,7 @@ impl Host {
             Desk::new(root, config.state.clone(), docker, Box::new(Systemd), program.clone())
         });
         Arc::new(Self {
+            claim: claim::Claim::default(),
             windows: crate::passage::windows::Windows::new(&config),
             assistant: Assistant::new(&config, &program),
             ai_usage: AiUsage::new(program.clone()),
@@ -218,6 +221,8 @@ impl Host {
                 answered(200, self.nearby.choose(body["enabled"] == true, &body["configuration"]))
             }
             ("POST", "/v1/discovery/suspend") => answer(self.nearby.stop()),
+            ("GET", "/v1/setup-code") => answered(200, self.claim.read()),
+            ("POST", "/v1/setup-code") => answered(200, self.claim.check(field("code"))),
             ("GET", "/v1/ssh") => answer(ssh::read()),
             ("POST", "/v1/ssh") => answered(200, ssh::choose(&body["enabled"])),
             ("GET", "/v1/tailscale/status") => answer(self.tailscale.status()),
@@ -499,6 +504,10 @@ mod tests {
             409
         );
         assert_eq!(ask("GET", "/v1/packages/job", None).json().unwrap()["job"], Value::Null);
+        assert_eq!(
+            ask("GET", "/v1/setup-code", None).json().unwrap(),
+            json!({ "needed": false })
+        );
         assert_eq!(ask("GET", "/v1/unknown", None).status, 404);
         assert_eq!(decoded("libstdc%2B%2B6%3Aamd64%"), "libstdc++6:amd64%");
     }

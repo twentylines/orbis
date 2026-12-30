@@ -20,7 +20,7 @@ import { lettersOf, morphSecret, settleSecret } from './secret-morph';
 import { Choices } from './setup-choices';
 import { lookName, type Picture, setupDevices, setupLooks, setupModes } from './setup-looks';
 import { shake } from './setup-motion';
-import { hintOf, problemOf, type Secret, secrets, type You } from './setup-rules';
+import { hintOf, problemOf, type Secret, secretsOf, type You } from './setup-rules';
 import type { SetupLook } from './setup-session';
 
 export type Card = 'you' | 'server' | 'look' | 'apps';
@@ -31,9 +31,9 @@ export type CardsHandle = {
   ask: (field: Secret) => void;
 };
 
-const roomBefore: Record<FieldName, string> = { user: 'I’m ', password: '', again: 'Again ', name: '' };
+const roomBefore: Record<FieldName, string> = { user: 'I’m ', password: '', again: 'Again ', code: 'The code is ', name: '' };
 /** What stands behind a field on its line: the full stop, the eye or the tick. */
-const roomBehind: Record<FieldName, number> = { user: 18, password: 58, again: 50, name: 18 };
+const roomBehind: Record<FieldName, number> = { user: 18, password: 58, again: 50, code: 18, name: 18 };
 export const fallbackName = 'Atlas';
 
 const countOf = (names: string[]) => (names.length === 0 ? 'no\u00a0apps.' : names.length === 1 ? `${names[0]}.` : `${names.length}\u00a0apps.`);
@@ -180,6 +180,7 @@ export function SetupCards({
     const target = event.target as HTMLElement;
     if (event.key !== 'Enter' || event.nativeEvent.isComposing || target.closest('.setup-lift, .setup-eye, .setup-anyway')) return;
     event.preventDefault();
+    const secrets = secretsOf(you);
     const field = secrets.find((entry) => fields.current.get(entry) === target);
     const index = field ? secrets.indexOf(field) : -1;
     if (event.shiftKey) {
@@ -215,8 +216,9 @@ export function SetupCards({
           aria-label={label}
           aria-invalid={wrong}
           aria-describedby={field === 'name' ? undefined : 'setup-hint'}
-          maxLength={field === 'name' ? 40 : 128}
-          autoComplete={field === 'user' ? 'username' : secret ? 'new-password' : 'off'}
+          maxLength={field === 'name' ? 40 : field === 'code' ? 4 : 128}
+          inputMode={field === 'code' ? 'numeric' : undefined}
+          autoComplete={field === 'user' ? 'username' : secret ? 'new-password' : field === 'code' ? 'one-time-code' : 'off'}
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
@@ -231,7 +233,7 @@ export function SetupCards({
   const bodies: Record<Card, ReactNode> = {
     you: (
       <>
-        <p className="setup-phrase" data-big="">
+        <p className="setup-phrase" data-big="" data-coded={you.code === null ? undefined : ''}>
           <span className="setup-line">
             <span data-trail={0}>I’m </span>
             {blank('user', 'Username', 'your name', you.user, (value) => type('user', value))}
@@ -263,6 +265,12 @@ export function SetupCards({
               <IconCheck size={21} stroke={3} aria-hidden="true" />
             </span>
           </span>
+          {you.code === null ? null : (
+            <span className="setup-line">
+              <span data-trail={4}>The code is </span>
+              {blank('code', 'Code on the screen of the server', '0000', you.code, (value) => type('code', value.replace(/\D/g, '')), 4)}
+            </span>
+          )}
         </p>
         <div className="setup-hint" data-wrong={problem !== '' || hint.wrong || undefined}>
           <span id="setup-hint" aria-live="polite">

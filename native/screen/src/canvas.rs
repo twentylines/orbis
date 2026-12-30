@@ -1,4 +1,3 @@
-use crate::field::Picture;
 use crate::motion::Pose;
 use std::{collections::HashMap, rc::Rc, thread};
 use swash::{
@@ -73,6 +72,12 @@ impl Rect {
             self.w * k,
             self.h * k,
         )
+    }
+
+    /// This one on its way to `o`.
+    pub fn toward(&self, o: Rect, k: f32) -> Rect {
+        let go = |a: f32, b: f32| a + (b - a) * k;
+        rect(go(self.x, o.x), go(self.y, o.y), go(self.w, o.w), go(self.h, o.h))
     }
 
     pub fn meet(&self, o: Rect) -> Rect {
@@ -532,41 +537,6 @@ impl<'a> Canvas<'a> {
                         [0, 1, 2].map(|i| (a[i] + (b[i] - a[i]) * fx) * (1. - fy) + (c[i] + (e[i] - c[i]) * fx) * fy);
                     over(&mut row[x], col, (0.5 - d).min(1.) * opacity);
                 }
-            }
-        });
-    }
-
-    /// A small picture in a rounded square. `grey` takes its colours away.
-    pub fn picture(&mut self, r: Rect, radius: f32, from: &Picture, a: f32, grey: f32) {
-        let a = a * self.opacity;
-        if a <= 0.003 || r.w <= 0. || from.side == 0 {
-            return;
-        }
-        let (d, (x0, y0), n) = (self.shape(r, radius), self.to_px(r.x, r.y), from.side);
-        let k = n as f32 / (r.w * self.s);
-        let span = |at: f32| {
-            let (from, to) = ((at - 0.5) * k, (at + 0.5) * k);
-            let from = (from.max(0.).round() as usize).min(n - 1);
-            (from, (to.max(0.).round() as usize).clamp(from + 1, n))
-        };
-        self.each(r, |px, x, y, clip| {
-            let q = (0.5 - d(x, y)).clamp(0., 1.) * clip * a;
-            if q <= 0. {
-                return;
-            }
-            let ((xa, xb), (ya, yb)) = (span(x - x0), span(y - y0));
-            let (mut sum, mut solid) = ([0f32; 3], 0.);
-            for v in (ya..yb).flat_map(|y| &from.px[y * n + xa..y * n + xb]) {
-                let (c, a) = (hex(*v & 0xffffff), (v >> 24) as f32 / 255.);
-                solid += a;
-                for (s, c) in sum.iter_mut().zip(c) {
-                    *s += c * a;
-                }
-            }
-            if solid > 0. {
-                let c = sum.map(|s| s / solid);
-                let plain = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11;
-                over(px, mix(c, [plain; 3], grey), q * solid / ((xb - xa) * (yb - ya)) as f32);
             }
         });
     }

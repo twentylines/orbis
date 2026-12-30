@@ -1,7 +1,7 @@
 //! The screen of a server that shows its own address. Where it draws and which keys it hears is decided in `tty`.
 use crate::{
     canvas::{Canvas, Face, Rect, Rgb, face, hex, over, rect},
-    field::{App, Field, SIDE},
+    dots::{Dots, GAIN, SIDE, Sign},
     galaxy::{Galaxy, Tones},
     look::{Look, PALE, Wall},
     motion::{Rng, Spring, ease, lerp, smooth, swoop, trail, unit},
@@ -39,7 +39,9 @@ const LANDED: f32 = 2.6;
 /// The whole picture goes dark this long after Windows was chosen.
 const DARK: f32 = 2.1;
 /// A PC that has not restarted by then shows its address again.
-const GIVE_UP: f32 = 20.;
+const GIVE_UP: f32 = 30.;
+/// Shutting down waits for every app to close.
+const LONG: f32 = 120.;
 
 /// What the start of the PC says. Every version of it writes the same `key=value` lines.
 #[derive(Clone, Default, Debug, PartialEq)]
@@ -52,6 +54,8 @@ pub struct State {
     pub ssh: bool,
     pub note: String,
     pub keep: bool,
+    /// What the first setup asks for.
+    pub code: String,
 }
 
 impl State {
@@ -71,8 +75,28 @@ impl State {
             ssh: get("ssh") == "on",
             note: get("note"),
             keep: get("windows") == "keep",
+            code: get("code"),
         }
     }
+}
+
+#[derive(Clone, Default, Debug, PartialEq)]
+pub enum Status {
+    #[default]
+    Unknown,
+    Good(String),
+    /// What is updated, and how far it is from 0 to 1.
+    Updating(String, Option<f32>),
+    /// What is wrong, and where.
+    Wrong(String, String),
+}
+
+/// What a held key asks for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Wish {
+    Windows,
+    Off,
+    Restart,
 }
 
 /// What Orbis itself knows about the server.
@@ -80,7 +104,7 @@ impl State {
 pub struct Server {
     /// The name it got when somebody set it up.
     pub name: Option<String>,
-    pub apps: Vec<App>,
+    pub status: Status,
     pub look: Option<String>,
     /// SSH can be turned on in its settings.
     pub switch: bool,
@@ -162,12 +186,15 @@ pub struct Show {
     address: Words,
     hold_says: Words,
     has: Words,
-    field: Field,
+    dots: Dots,
     /// How far each page is there.
     pages: [Spring; 4],
     code: Option<qrcodegen::QrCode>,
+    /// How much of the card of Windows, and of the one with the dots, has opened.
     pull: Spring,
-    /// How long W is down, from 0 to 1.
+    wide: Spring,
+    wish: Wish,
+    /// How long its key is down, from 0 to 1.
     pub held: Option<f32>,
     full: f32,
     pub gone: Option<f32>,
@@ -203,10 +230,12 @@ impl Show {
             address: Words::default(),
             hold_says: Words::now("Hold W\nto start\nWindows"),
             has: Words::default(),
-            field: Field::new(still),
+            dots: Dots::new(still),
             pages: [1., 0., 0., 0.].map(|x| Spring::new(x, 150., 22.)),
             code: None,
             pull: Spring::new(0., 120., 13.),
+            wide: Spring::new(0., 120., 13.),
+            wish: Wish::Windows,
             held: None,
             full: 0.,
             gone: None,
@@ -247,11 +276,12 @@ impl Show {
                 self.next = Some(at)
             }
         }
-        let used = 1. - server.free / server.space.max(1.);
         let still = self.scene == Scene::Rest && self.age == 0.;
-        self.field.learn(&server.apps, used, still);
         self.server = server;
         self.words();
+        if still {
+            self.dots.show(self.sign(), true);
+        }
     }
 
     fn go(&mut self, to: Scene) {
@@ -260,7 +290,7 @@ impl Show {
             self.cards = 1.;
         }
         if to == Scene::Land {
-            self.field.begin(1.25);
+            self.dots.begin(1.25);
         }
     }
 
@@ -280,10 +310,10 @@ impl Show {
         }
         self.page = match (key, self.page) {
             (27, _) => Page::Main,
-            (b'r', Page::Main) if self.fixable() => Page::Router,
+            (b'k', Page::Main) if self.fixable() => Page::Router,
             (b'h', Page::Main) => Page::Options,
             (b'p', Page::Main) if self.code.is_some() => Page::Phone,
-            (b'r', Page::Router) | (b'h', Page::Options) | (b'p', Page::Phone) => Page::Main,
+            (b'k', Page::Router) | (b'h', Page::Options) | (b'p', Page::Phone) => Page::Main,
             _ => return false,
         };
         self.words();
@@ -294,10 +324,18 @@ impl Show {
         self.state.address.parse::<std::net::Ipv4Addr>().is_ok()
     }
 
-    /// `Some` while W is down, with how much of the time has passed. Returns whether Windows shall start.
-    pub fn hold(&mut self, held: Option<f32>) -> bool {
-        if self.gone.is_some() || held.is_some() && self.solo() {
+    /// `held` is there while the key for `wish` is down, with how much of the time has passed. Returns whether it shall
+    /// happen.
+    pub fn hold(&mut self, wish: Wish, held: Option<f32>) -> bool {
+        let refused = match wish {
+            Wish::Windows => self.solo(),
+            _ => self.scene == Scene::Wake,
+        };
+        if self.gone.is_some() || held.is_some() && refused {
             return false;
+        }
+        if held.is_some() {
+            self.wish = wish;
         }
         if self.held.is_some() != held.is_some() {
             self.held = held;
@@ -321,9 +359,23 @@ impl Show {
         self.held.is_some() || self.gone.is_some()
     }
 
+    /// What the dots show now.
+    fn sign(&self) -> Sign {
+        match (self.wish, &self.server.status) {
+            (Wish::Off, _) if self.holding() => Sign::Off(self.full),
+            (Wish::Restart, _) if self.holding() => Sign::Restart(self.full),
+            _ if self.state.code.len() == 4 => Sign::Code(self.state.code.clone()),
+            (_, Status::Good(_)) => Sign::Good,
+            (_, Status::Wrong(..)) => Sign::Wrong,
+            (_, Status::Updating(_, k)) => Sign::Updating(*k),
+            _ => Sign::Space(1. - self.server.free / self.server.space.max(1.)),
+        }
+    }
+
     fn words(&mut self) {
         let s = &self.state;
-        let says = match (self.gone.is_some(), self.held.is_some()) {
+        let windows = self.wish == Wish::Windows;
+        let says = match (windows && self.gone.is_some(), windows && self.held.is_some()) {
             (true, _) => "Starting *Windows*",
             (_, true) => "Keep holding\nto start *Windows*",
             _ => "Hold W\nto start\nWindows",
@@ -354,16 +406,20 @@ impl Show {
             }
             Page::Options => {}
         }
-        let running = self.server.apps.iter().filter(|a| a.running).count();
-        let (off, noun) = (
-            self.server.apps.len() - running,
-            if running == 1 { "app" } else { "apps" },
-        );
-        self.has.say(match (self.page, running, off) {
-            (Page::Phone, ..) => "Scan with\nyour phone".into(),
-            (_, 0, 0) => format!("*{}\u{a0}GB*\nfree", self.server.free.round()),
-            (_, _, 0) => format!("*{running}\u{a0}{noun}*\nrunning"),
-            _ => format!("*{running}\u{a0}{noun}* running,\n{off} stopped"),
+        let does = if self.wish == Wish::Off {
+            ("shut\u{a0}down", "Shutting down")
+        } else {
+            ("restart", "Restarting")
+        };
+        self.has.say(match (&self.server.status, self.page) {
+            _ if !windows && self.gone.is_some() => format!("*{}*", does.1),
+            _ if !windows && self.held.is_some() => format!("Keep holding\nto *{}*", does.0),
+            (_, Page::Phone) => "Scan with\nyour phone".into(),
+            _ if s.code.len() == 4 => "Type this code\nin the browser".into(),
+            (Status::Good(more), _) => format!("*All good*\n{more}"),
+            (Status::Wrong(what, place), _) => format!("*{what}*\n{place}"),
+            (Status::Updating(what, _), _) => format!("*Updating*\n{what}"),
+            _ => format!("*{}\u{a0}GB*\nfree", self.server.free.round()),
         });
         if s.ready {
             self.address.set("address", format!("*{}*", s.address));
@@ -377,11 +433,7 @@ impl Show {
         [
             ("PC name", self.server.host.clone()),
             ("Linux user", self.state.user.clone()),
-            if self.server.apps.is_empty() {
-                ("Space", format!("{}\u{a0}GB", self.server.space.round()))
-            } else {
-                ("Free space", format!("{}\u{a0}GB", self.server.free.round()))
-            },
+            ("Space", format!("{}\u{a0}GB", self.server.space.round())),
         ]
     }
 
@@ -412,7 +464,9 @@ impl Show {
             busy |= words.moving();
         }
         if self.scene != Scene::Wake {
-            busy |= self.field.step(dt);
+            self.dots.show(self.sign(), false);
+            self.dots.over = self.gone.filter(|_| self.wish != Wish::Windows);
+            busy |= self.dots.step(dt);
         }
         let turn = TAU / 3.;
         match self.scene {
@@ -447,25 +501,31 @@ impl Show {
             }
             Scene::Rest => {}
         }
-        for s in self.pages.iter_mut().chain([&mut self.pull, &mut self.pressed]) {
+        for s in self
+            .pages
+            .iter_mut()
+            .chain([&mut self.pull, &mut self.wide, &mut self.pressed])
+        {
             for _ in 0..4 {
                 s.step(dt / 4.);
             }
             if s.resting() { s.snap() } else { busy = true }
         }
-        self.pressed.to = self.holding() as u8 as f32;
+        let windows = self.wish == Wish::Windows;
+        self.pressed.to = (self.holding() && windows) as u8 as f32;
         if self.held.is_none() && self.gone.is_none() {
             self.full = (self.full - dt * 3.).max(0.);
         }
-        self.pull.to = match (self.gone, self.held) {
+        let open = match (self.gone, self.held) {
             _ if self.scene == Scene::Wake => 0.,
             (Some(_), _) => 1.,
             (_, Some(k)) => 0.24 + 0.76 * k.powf(1.4),
             _ => 0.,
         };
+        (self.pull.to, self.wide.to) = if windows { (open, 0.) } else { (0., open) };
         if let Some(t) = &mut self.gone {
             *t += dt;
-            let over = *t > GIVE_UP;
+            let over = *t > if self.wish == Wish::Off { LONG } else { GIVE_UP };
             busy |= *t < DARK + 0.3 || over;
             if over {
                 self.stay();
@@ -478,6 +538,7 @@ impl Show {
         busy || self.held.is_some()
             || self.full > 0.
             || self.pull.x != self.pull.to
+            || self.wide.x != self.wide.to
             || self.pressed.x != self.pressed.to
     }
 
@@ -648,12 +709,18 @@ impl Show {
         c.faded(main, |c| {
             let mut x = LEFT;
             if self.fixable() {
-                x = self.hint(c, x, "R", "Keep this address") + 28.;
+                x = self.hint(c, x, "K", "Keep this address") + 28.;
             }
             if self.code.is_some() {
                 x = self.hint(c, x, "P", "Open on a phone") + 28.;
             }
             self.hint(c, x, "H", "Options");
+            let mut end = LEFT + WIDE;
+            for (key, text) in [("R", "Hold to restart"), ("S", "Hold to shut down")] {
+                let start = end - c.width(text, SMALL) - 10. - 32.;
+                self.hint(c, start, key, text);
+                end = start - 28.;
+            }
         });
         c.faded(1. - main, |c| _ = self.hint(c, LEFT, "Esc", "Back"));
     }
@@ -671,23 +738,29 @@ impl Show {
     }
 
     fn draw_cards(&mut self, c: &mut Canvas, away: f32) {
-        let e = self.pull.x;
+        let (e, g) = (self.pull.x, self.wide.x);
         let (keep, code) = if self.solo() {
-            (0., CODE)
+            (0., CODE + GAIN * g)
         } else {
-            (KEEP + 470. * e, CODE - 130. * e)
+            (KEEP + 470. * e, CODE - 130. * e + GAIN * g)
         };
         let gaps = if self.solo() { GAP } else { 2. * GAP };
         let main = WIDE - gaps - keep - code;
         let scale = if self.solo() { 1. } else { (main - 54.) / (602. - 54.) };
-        let calm = 1. - unit(e / 0.22);
+        let calm = 1. - unit(e.max(g) / 0.22);
         let rects = [
             rect(LEFT, TOP, main, TALL),
             rect(LEFT + main + GAP, TOP, code, TALL),
             rect(LEFT + WIDE - keep, TOP, keep, TALL),
         ];
         let mut sheet = std::mem::take(&mut self.sheet);
-        for (i, r) in rects.into_iter().enumerate() {
+        // The card that grows lies over the others.
+        for i in if self.wish == Wish::Windows {
+            [0, 1, 2]
+        } else {
+            [0, 2, 1]
+        } {
+            let r = rects[i];
             if r.w < 1. {
                 continue;
             }
@@ -705,17 +778,28 @@ impl Show {
                 (None, (0., 1.))
             };
             let fly = pose.map(|p| (p, EYE, &mut sheet));
-            if i == 2 {
-                self.draw_keep(c, r, fly, (dx, seen));
+            let k = 1300. / (1300. + 260. * away);
+            if i == 1 && self.wish != Wish::Windows {
+                self.draw_dots(c, r, fly, (dx, seen));
                 continue;
             }
-            let k = 1300. / (1300. + 260. * away);
+            if i == 2 {
+                if self.wish == Wish::Windows {
+                    self.draw_keep(c, r, fly, (dx, seen));
+                } else {
+                    c.zoomed(k, r.x + r.w / 2., r.y + r.h / 2., |c| {
+                        self.draw_keep(c, r, fly, (dx, seen));
+                        c.round(r, RADIUS, [0.; 3], 0.7 * away);
+                    });
+                }
+                continue;
+            }
             c.zoomed(k, r.x + r.w / 2., r.y + r.h / 2., |c| {
                 parts::card(c, &self.wall, &self.look, r, RADIUS, fly, |c| {
                     if i == 0 {
                         self.draw_main(c, r, scale, calm, (dx, seen))
                     } else {
-                        self.draw_field(c, r, (dx, seen))
+                        self.draw_display(c, r, (dx, seen), 1., 1.)
                     }
                     c.round(r, RADIUS, [0.; 3], 0.7 * away);
                 });
@@ -801,27 +885,54 @@ impl Show {
         draw_facts(c, &self.look, &[ssh, how], x, r.y + r.h - 21., r.w - 54.);
     }
 
-    fn draw_field(&self, c: &mut Canvas, r: Rect, (dx, seen): (f32, f32)) {
-        let (x, y, phone) = (r.x + 21., r.y + 21., self.pages[3].x);
+    /// The dots, or the code for a phone, and what they say.
+    fn draw_display(&self, c: &mut Canvas, r: Rect, (dx, seen): (f32, f32), shown: f32, text: f32) {
+        let phone = self.pages[3].x;
         let there = phone.clamp(0., 1.);
-        c.zoomed((r.w - 42.) / SIDE, x, y, |c| {
+        let k = ((r.w - 42.) / SIDE).min(1.);
+        let (x, y) = (r.x + (r.w - SIDE * k) / 2., r.y + 21.);
+        c.zoomed(k, x, y, |c| {
             let middle = (x + SIDE / 2., y + SIDE / 2.);
-            if there < 1. {
-                c.faded(1. - there, |c| {
-                    c.zoomed(1. - 0.12 * phone, middle.0, middle.1, |c| {
-                        self.field.draw(c, x, y, &self.look)
-                    })
-                });
-            }
+            c.faded((1. - there) * shown, |c| {
+                c.zoomed(1. - 0.12 * phone, middle.0, middle.1, |c| {
+                    self.dots.draw(c, x, y, &self.look, self.wide.x.clamp(0., 1.))
+                })
+            });
             if let Some(code) = self.code.as_ref().filter(|_| there > 0.) {
                 c.zoomed(0.88 + 0.12 * phone, middle.0, middle.1, |c| {
                     parts::code(c, rect(x, y, SIDE, SIDE), code, there)
                 });
             }
         });
-        c.faded(seen, |c| {
+        // It gets too narrow for words while the card of Windows opens.
+        c.faded(seen * text * (1. - unit(self.pull.x * 3.)), |c| {
             self.has
-                .draw(c, x + dx, r.y + r.h - 15., 9e3, CARD, 30., true, self.tint())
+                .draw(c, r.x + 21. + dx, r.y + r.h - 15., 9e3, CARD, 30., true, self.tint())
+        });
+    }
+
+    /// This card when it grows over everything, because the PC goes off.
+    fn draw_dots(
+        &self,
+        c: &mut Canvas,
+        r: Rect,
+        fly: Option<(crate::motion::Pose, (f32, f32), &mut Vec<u32>)>,
+        moves: (f32, f32),
+    ) {
+        let grown = self.gone.map_or(self.back, |t| self.grown(t));
+        let all = everything(c);
+        let r = r.toward(all, grown);
+        if let Some(t) = self.gone {
+            c.shadow(r, RADIUS, 110., 40., 0.6 * smooth(t / 0.3));
+        }
+        let text = self
+            .gone
+            .map_or(1. - unit(self.back * 3.), |t| 1. - smooth((t - 0.3) / 0.3));
+        let shown = self.gone.map_or(1. - self.back, |_| 1.);
+        parts::card(c, &self.wall, &self.look, r, RADIUS * (1. - grown), fly, |c| {
+            c.round(r, RADIUS * (1. - grown), [0.; 3], grown);
+            let low = rect(r.x, r.y + (r.h / 2. - 21. - SIDE / 2.) * grown, r.w, r.h);
+            self.draw_display(c, low, moves, shown, text);
         });
     }
 
@@ -832,27 +943,18 @@ impl Show {
         fly: Option<(crate::motion::Pose, (f32, f32), &mut Vec<u32>)>,
         (dx, seen): (f32, f32),
     ) {
-        let grown = self.gone.map_or(self.back, |t| self.grown(t));
-        let all = rect(-c.ox / c.s, -c.oy / c.s, c.w as f32 / c.s, c.h as f32 / c.s);
-        let r = rect(
-            lerp(r.x, all.x, grown),
-            lerp(r.y, all.y, grown),
-            lerp(r.w, all.w, grown),
-            lerp(r.h, all.h, grown),
-        );
-        if let Some(t) = self.gone {
+        let windows = self.wish == Wish::Windows;
+        let (gone, back) = if windows { (self.gone, self.back) } else { (None, 0.) };
+        let grown = gone.map_or(back, |t| self.grown(t));
+        let r = r.toward(everything(c), grown);
+        if let Some(t) = gone {
             c.shadow(r, RADIUS, 110., 40., 0.6 * smooth(t / 0.3));
         }
-        let text = self
-            .gone
-            .map_or(1. - unit(self.back * 3.), |t| 1. - smooth((t - 0.3) / 0.3));
+        let text = gone.map_or(1. - unit(back * 3.), |t| 1. - smooth((t - 0.3) / 0.3));
         parts::card(c, &self.wall, &self.look, r, RADIUS * (1. - grown), fly, |c| {
             c.round(r, RADIUS * (1. - grown), [0.; 3], grown);
             let e = self.pull.x;
-            let panes = self
-                .gone
-                .map_or(unit((e - 0.1) / 0.2), |t| 1. - smooth((t - 1.7) / 0.4))
-                * (1. - self.back);
+            let panes = gone.map_or(unit((e - 0.1) / 0.2), |t| 1. - smooth((t - 1.7) / 0.4)) * (1. - back);
             if panes > 0. {
                 let size = 200. * lerp(0.45, 1., unit(e));
                 let (x, y) = (r.x + r.w / 2., r.y + r.h / 2. - 12.);
@@ -876,8 +978,12 @@ impl Show {
     }
 }
 
+fn everything(c: &Canvas) -> Rect {
+    rect(-c.ox / c.s, -c.oy / c.s, c.w as f32 / c.s, c.h as f32 / c.s)
+}
+
 fn shade(c: &mut Canvas) {
-    let all = rect(-c.ox / c.s, -c.oy / c.s, c.w as f32 / c.s, c.h as f32 / c.s);
+    let all = everything(c);
     c.round(all, 0., [0.; 3], 1.);
 }
 
@@ -944,62 +1050,96 @@ mod tests {
     fn windows_starts_only_after_the_whole_hold() {
         let mut s = ready();
         for i in 0..170 {
-            assert!(!s.hold(Some(i as f32 / 180.)));
+            assert!(!s.hold(Wish::Windows, Some(i as f32 / 180.)));
             s.step(1. / 60.);
         }
-        assert!(!s.hold(None));
+        assert!(!s.hold(Wish::Windows, None));
         run(&mut s, 3.);
         assert_eq!((s.pull.x, s.full, s.gone.is_some()), (0., 0., false));
-        assert!(s.hold(Some(1.)));
-        assert!(!s.hold(Some(1.)), "it is asked for once");
+        assert!(s.hold(Wish::Windows, Some(1.)));
+        assert!(!s.hold(Wish::Windows, Some(1.)), "it is asked for once");
     }
 
     #[test]
     fn without_windows_w_does_nothing() {
         let mut s = ready();
         s.tell(State::read(&READY.replace("windows=keep", "windows=")));
-        assert!(!s.hold(Some(1.)));
+        assert!(!s.hold(Wish::Windows, Some(1.)));
         assert!(s.gone.is_none());
     }
 
     #[test]
     fn a_refused_restart_brings_the_address_back() {
         let mut s = ready();
-        s.hold(Some(1.));
+        s.hold(Wish::Windows, Some(1.));
         run(&mut s, 3.);
         s.tell(State::read(&format!(
             "{READY}note=Updates are running. Try again when they finish.\n"
         )));
         assert!(s.gone.is_none());
-        s.hold(None);
+        s.hold(Wish::Windows, None);
         assert!(!run(&mut s, 5.));
         assert_eq!((s.pull.x, s.back), (0., 0.));
-        s.hold(Some(1.));
+        s.hold(Wish::Windows, Some(1.));
         run(&mut s, GIVE_UP + 1.);
         assert!(s.gone.is_none(), "a PC that does not restart shows its address again");
+    }
+
+    #[test]
+    fn shutting_down_and_restarting_work_with_and_without_windows() {
+        for keep in ["windows=keep", "windows="] {
+            for wish in [Wish::Off, Wish::Restart] {
+                let mut s = ready();
+                s.tell(State::read(&READY.replace("windows=keep", keep)));
+                assert!(!s.hold(wish, Some(0.5)));
+                run(&mut s, 1.);
+                assert!(s.wide.x > 0.3 && s.pull.x == 0.);
+                s.hold(wish, None);
+                assert!(!run(&mut s, 5.));
+                assert_eq!((s.wide.x, s.sign()), (0., Sign::Space(1.)));
+                assert!(s.hold(wish, Some(1.)));
+                assert!(!s.hold(Wish::Windows, Some(1.)), "one thing at a time");
+            }
+        }
+        let mut waking = Show::new(false, 5);
+        assert!(!waking.hold(Wish::Off, Some(1.)), "nothing to press yet");
+    }
+
+    #[test]
+    fn the_code_goes_away_once_somebody_used_it() {
+        let mut s = ready();
+        s.tell(State::read(&format!("{READY}code=4827\n")));
+        assert_eq!(s.sign(), Sign::Code("4827".into()));
+        s.tell(State::read(&format!("{READY}code=\n")));
+        s.learn(Server {
+            name: Some("Attic".into()),
+            status: Status::Good("Backed up 2 h ago".into()),
+            ..Server::default()
+        });
+        assert_eq!(s.sign(), Sign::Good);
     }
 
     #[test]
     fn keys_open_and_close_the_pages() {
         let mut s = ready();
         for (key, page) in [
-            (b'r', Page::Router),
+            (b'k', Page::Router),
             (b'h', Page::Router),
             (27, Page::Main),
             (b'h', Page::Options),
             (b'h', Page::Main),
             (b'p', Page::Phone),
-            (b'r', Page::Phone),
+            (b'k', Page::Phone),
             (b'p', Page::Main),
-            (b'r', Page::Router),
+            (b'k', Page::Router),
         ] {
             s.key(key);
             assert_eq!(s.page, page);
         }
         s.tell(State::read(&READY.replace(".24", ".25")));
         assert_eq!(s.page, Page::Main, "the guide never shows an old address");
-        s.key(b'r');
-        s.hold(Some(0.1));
+        s.key(b'k');
+        s.hold(Wish::Windows, Some(0.1));
         assert_eq!(s.page, Page::Main);
     }
 
@@ -1011,18 +1151,7 @@ mod tests {
             let mut s = Show::new(false, 3);
             s.learn(Server {
                 name: Some("A server with a very long name".into()),
-                apps: (0..12)
-                    .map(|i| App {
-                        name: format!("app-{i}"),
-                        running: i > 0,
-                        picture: (i % 2 == 0).then(|| {
-                            std::sync::Arc::new(crate::field::Picture {
-                                side: 128,
-                                px: vec![0xff336699; 128 * 128],
-                            })
-                        }),
-                    })
-                    .collect(),
+                status: Status::Wrong("A drive is failing".into(), "A drive with a very long name 4000".into()),
                 look: Some("ocean".into()),
                 switch: true,
                 host: "a".repeat(63),
@@ -1036,7 +1165,7 @@ mod tests {
             ));
             for i in 0..14 {
                 if i == 11 {
-                    s.hold(Some(1.));
+                    s.hold(if w > 1100 { Wish::Off } else { Wish::Windows }, Some(1.));
                 }
                 run(&mut s, 0.7);
                 s.draw(&mut Canvas::fit(&mut px, w, h, W, H, &mut ty));

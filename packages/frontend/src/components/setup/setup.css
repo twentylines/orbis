@@ -430,6 +430,11 @@
   font-size: 46px;
   line-height: 72px;
 }
+.setup-phrase[data-coded] {
+  --setup-blank: 54px;
+  font-size: 42px;
+  line-height: 64px;
+}
 .setup-ruler {
   position: absolute;
   top: 0;
@@ -457,11 +462,11 @@
   cursor: text;
 }
 .setup-phrase[data-big] .setup-blank {
-  height: 60px;
+  height: var(--setup-blank, 60px);
   margin-top: 0;
   padding: 0 16px;
   border-radius: 18px;
-  line-height: 60px;
+  line-height: var(--setup-blank, 60px);
 }
 .setup-blank:is(:hover, :focus-within) {
   background: var(--setup-fill-strong);
@@ -1227,6 +1232,11 @@
     font-size: 38px;
     line-height: 66px;
   }
+  .setup-phrase[data-coded] {
+    --setup-blank: 48px;
+    font-size: 34px;
+    line-height: 58px;
+  }
   .setup-blank {
     height: 46px;
     margin-top: 6px;
@@ -1234,10 +1244,10 @@
     border-radius: 14px;
   }
   .setup-phrase[data-big] .setup-blank {
-    height: 54px;
+    height: var(--setup-blank, 54px);
     padding: 0 14px;
     border-radius: 16px;
-    line-height: 54px;
+    line-height: var(--setup-blank, 54px);
   }
   .setup :is(.setup-eye, .setup-line > .setup-yes) {
     translate: 0 -2px;
@@ -1323,6 +1333,9 @@
   }
   .setup-phrase[data-big] {
     line-height: 62px;
+  }
+  .setup-phrase[data-coded] {
+    line-height: 54px;
   }
 }
 
