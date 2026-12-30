@@ -1,4 +1,15 @@
 export type Box = { left: number; top: number; width: number; height: number };
+
+const widestCorner = 12;
+/** A round control gets the corners of a question while it grows, or it would end as an egg. */
+export function cornerWhile(own: string, start: Box, at: number) {
+  const half = Math.min(start.width, start.height) / 2;
+  const said = Number.parseFloat(own) || 0;
+  const from = Math.min(half, own.trim().split(' ')[0]?.endsWith('%') ? (said / 100) * Math.min(start.width, start.height) : said);
+  const to = Math.min(from, widestCorner);
+  return from + (to - from) * Math.min(1, Math.max(0, at));
+}
+
 export type Room = { left: number; top: number; right: number; bottom: number };
 export type Way = { apply: (at: number) => void; release: () => void };
 

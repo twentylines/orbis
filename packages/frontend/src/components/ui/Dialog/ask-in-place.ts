@@ -1,5 +1,5 @@
 import { roomBetweenBars } from '@/desktop/bar-room';
-import { type Box, giveWay, lineBesides, placeBesides, placeInMenu, type Room } from './in-place-layout';
+import { type Box, cornerWhile, giveWay, lineBesides, placeBesides, placeInMenu, type Room } from './in-place-layout';
 import { wasDeclined } from './pressed';
 
 const inset = 8;
@@ -134,7 +134,6 @@ export function askInPlace(panel: HTMLElement, control: HTMLElement, { width, st
   set('fill', menu ? 'transparent' : look.backgroundColor);
   set('on', !menu && opacityOf(look.backgroundColor) > 0.6 ? look.backgroundColor : 'rgb(from var(--desktop-surface) r g b / 1)');
   set('edge', menu ? 'transparent' : look.borderTopColor);
-  set('radius', look.borderTopLeftRadius);
   set('start', `${menu ? wordsStart : 15}px`);
   set('label', `${words?.box?.width ?? 0}px`);
   panel.toggleAttribute('data-in-menu', Boolean(menu));
@@ -232,6 +231,7 @@ export function askInPlace(panel: HTMLElement, control: HTMLElement, { width, st
       width: `${box.width}px`,
       height: `${box.height}px`,
     });
+    set('radius', `${cornerWhile(look.borderTopLeftRadius, start, size.value)}px`);
     const seen = shown && size.target === 1 ? 1 : Math.min(1, Math.max(0, size.value));
     set('at', String(seen));
     set('slide', `${slide * (1 - seen)}px`);

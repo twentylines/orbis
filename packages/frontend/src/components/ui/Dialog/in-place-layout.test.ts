@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { giveWay, lineBesides, placeBesides, placeInMenu, shareRow } from './in-place-layout';
+import { cornerWhile, giveWay, lineBesides, placeBesides, placeInMenu, shareRow } from './in-place-layout';
 
 const room = { left: 8, top: 60, right: 1272, bottom: 700 };
 const place = (node: Element, left: number, top: number, width: number, height: number) =>
@@ -88,4 +88,10 @@ it('opens a longer question over the entries above it, and leaves the others', (
 it('takes the place of a menu that is too small for its question', () => {
   const { all, item } = menu(['Download', 'Delete'], 'Delete', 90);
   expect(placeInMenu(all, item, room, undefined, () => 200)).toMatchObject({ isWhole: true, end: { top: 300, height: 200, left: 837, width: 274 } });
+});
+
+it('gives a round control the corners of a question while it grows', () => {
+  const round = { left: 0, top: 0, width: 44, height: 44 };
+  for (const own of ['50%', '999px']) expect([0, 0.5, 1, 1.1].map((at) => cornerWhile(own, round, at))).toEqual([22, 17, 12, 12]);
+  expect([0, 1].map((at) => cornerWhile('10px', round, at))).toEqual([10, 10]);
 });
