@@ -189,13 +189,13 @@ test('an expanded review grows upward from the button bottom as inspection detai
 
   expect(placeAnchoredConfirmation(button, checking, viewport).side).toBe('bottom');
   for (const content of [checking, ready]) {
-    const placed = placeAnchoredConfirmation(button, content, viewport, undefined, true);
+    const placed = placeAnchoredConfirmation(button, content, viewport, true);
     expect(placed.side).toBe('top');
     expect(placed.top + Math.min(content.height, placed.maxHeight)).toBe(button.bottom);
     expect(placed.left + placed.width / 2).toBe((button.left + button.right) / 2);
   }
   const nearTop = { left: 6, top: 70, right: 112, bottom: 114 };
-  const cramped = placeAnchoredConfirmation(nearTop, ready, viewport, undefined, true);
+  const cramped = placeAnchoredConfirmation(nearTop, ready, viewport, true);
   expect(cramped.top).toBe(viewport.top + 8);
   expect(cramped.side).toBe('bottom');
   expect(cramped.maxHeight).toBeGreaterThanOrEqual(ready.height);
@@ -209,13 +209,13 @@ test('download confirmations keep the choice row at the trigger when details fli
   const choices = { x: 236, y: 36 };
   for (const y of [85, 480, 755]) {
     const button = { left: 540, top: y - 22, right: 584, bottom: y + 22 };
-    const placed = placeAnchoredConfirmation(button, content, viewport, undefined, true, choices);
+    const placed = placeAnchoredConfirmation(button, content, viewport, true, choices);
     expect(placed.side).toBe(y === 755 ? 'top' : 'bottom');
     expect(placed.top + (placed.side === 'top' ? content.height - choices.y : choices.y)).toBe(y);
     expect(placed.left + choices.x).toBe(562);
   }
   const corner = { left: 675, top: 756, right: 719, bottom: 800 };
-  const clamped = placeAnchoredConfirmation(corner, content, viewport, undefined, true, choices);
+  const clamped = placeAnchoredConfirmation(corner, content, viewport, true, choices);
   expect(clamped.left + content.width).toBe(viewport.right - 8);
   expect(clamped.top + content.height).toBe(viewport.bottom - 8);
 });
@@ -224,10 +224,10 @@ test('Store confirmation keeps its opening edge as the form replaces the loading
   const button = { left: 350, right: 450, top: 480, bottom: 520 };
   const bounds = { left: 0, right: 800, top: 0, bottom: 800 };
   const choices = { x: 260, y: 40 };
-  const first = placeAnchoredConfirmation(button, { width: 320, height: 420 }, bounds, undefined, true, choices);
+  const first = placeAnchoredConfirmation(button, { width: 320, height: 420 }, bounds, true, choices);
   expect(first.side).toBe('top');
   for (const height of [140, 320, 220, 450]) {
-    const next = placeAnchoredConfirmation(button, { width: 320, height }, bounds, undefined, true, choices, first.side);
+    const next = placeAnchoredConfirmation(button, { width: 320, height }, bounds, true, choices, first.side);
     expect(next.side).toBe(first.side);
     expect(next.top + height).toBe(first.top + 420);
   }

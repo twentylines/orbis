@@ -3,7 +3,6 @@ import { IconFileText, IconRefresh } from '@tabler/icons-react';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
 import { useRef, type ComponentProps, type ReactNode } from 'react';
 import { Link } from 'react-router';
-import { confirmationPointer } from '@/components/ui/Dialog/anchor-position';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { containerHealthReason, healthMark } from '@/desktop/container-health';
@@ -129,12 +128,7 @@ const Entry: FullList['Entry'] = ({ item, label, health, needsAttention, address
                       </Link>
                     ) : null}
                     {restart ? (
-                      <button
-                        part="button"
-                        type="button"
-                        className="container-resource-action"
-                        onClick={(event) => restart(event.currentTarget, confirmationPointer(event, event.currentTarget))}
-                      >
+                      <button part="button" type="button" className="container-resource-action" onClick={(event) => restart(event.currentTarget)}>
                         <IconRefresh part="button.icon" size={17} aria-hidden="true" />
                         <span part="button.label" className="orbis-control-label">
                           Restart app

@@ -9,7 +9,6 @@ import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen'
 import { AppLogo } from '@/components/app-logo/app-logo';
 import type { ResourceMetric } from '@/components/container-resources/container-readings';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
-import { type ConfirmationPoint, confirmationPointer } from '@/components/ui/Dialog/anchor-position';
 import { useAppContext } from '@/context/app-context';
 import { useCluster } from '@/desktop/cluster';
 import { pairedIconUrl, useServerPath } from '@/desktop/cluster-data';
@@ -142,17 +141,7 @@ const both = (containers: ContainerReading[], one: 'receivedBytes' | 'blockReadB
   return `${total(one)} / ${total(two)}`;
 };
 
-function RowDetails({
-  row,
-  page,
-  logs,
-  restart,
-}: {
-  row: UsageRow;
-  page?: string;
-  logs?: string;
-  restart?: (anchor: HTMLButtonElement, point?: ConfirmationPoint) => void;
-}) {
+function RowDetails({ row, page, logs, restart }: { row: UsageRow; page?: string; logs?: string; restart?: (anchor: HTMLButtonElement) => void }) {
   const limits = row.containers.map(({ memoryLimitBytes }) => memoryLimitBytes).filter((value) => value !== null);
   const ill = row.containers
     .filter((item) => item.state !== 'running' || item.health === 'unhealthy' || item.health === 'starting')
@@ -186,11 +175,7 @@ function RowDetails({
       {page ? (
         <div className="monitor-actions">
           {restart ? (
-            <button
-              type="button"
-              className="monitor-act"
-              onClick={(event) => restart(event.currentTarget, confirmationPointer(event, event.currentTarget))}
-            >
+            <button type="button" className="monitor-act" onClick={(event) => restart(event.currentTarget)}>
               Restart
             </button>
           ) : (
@@ -230,7 +215,7 @@ function Containers({ sort, search, setMany }: { sort: ResourceMetric; search: s
   const [params, setParams] = useSearchParams();
   const care = params.get('health') === 'attention';
   const [open, setOpen] = useState<string | null>(null);
-  const [review, setReview] = useState<{ urn: string; name: string; point?: ConfirmationPoint; open: boolean } | null>(null);
+  const [review, setReview] = useState<{ urn: string; name: string; open: boolean } | null>(null);
   const anchor = useRef<HTMLButtonElement>(null);
   const { rows, stopped } = usageRows(telemetry.data?.containers ?? [], installed);
   const count = rows.length + stopped.length;
@@ -323,9 +308,9 @@ function Containers({ sort, search, setMany }: { sort: ResourceMetric; search: s
                 logs={known && urn && !away ? `${page(urn)}?tab=logs` : undefined}
                 restart={
                   known && urn && !away && !silent && user.operator && needsCare(row)
-                    ? (button, point) => {
+                    ? (button) => {
                         anchor.current = button;
-                        setReview({ urn, name, point, open: true });
+                        setReview({ urn, name, open: true });
                       }
                     : undefined
                 }
@@ -365,7 +350,6 @@ function Containers({ sort, search, setMany }: { sort: ResourceMetric; search: s
         <AppLifecycleDialog
           action="restart"
           anchor={anchor}
-          point={review.point}
           info={review}
           isOpen={review.open}
           onClose={() => setReview((now) => now && { ...now, open: false })}

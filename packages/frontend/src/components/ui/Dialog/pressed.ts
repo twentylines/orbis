@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import { surfaceStyle } from './confirmation-morph';
 
 /** An entry of a menu, measured from the button that opened the menu, because most menus are gone when a dialog opens. */
@@ -8,17 +8,19 @@ const recently = 1500;
 let press: { at: number; target: Element } | undefined;
 let entry: (PressedEntry & { at: number }) | undefined;
 let declined: Element | undefined;
+let byKeyboard = false;
 
 const openerOf = (menu: Element | null | undefined) =>
   menu?.id ? document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(menu.id)}"]`) : null;
 
 function remember({ type, target }: Event) {
   if (!(target instanceof Element)) return;
+  byKeyboard = false;
   if (type === 'pointerdown') press = { at: performance.now(), target };
   declined = target.closest('[data-cancel],[data-confirmation-cancel]') ?? undefined;
   const item = target.closest<HTMLElement>('[role^="menuitem"],[role="option"]');
   const menu = item?.closest<HTMLElement>('[role="menu"],[role="listbox"]');
-  const opener = openerOf(menu);
+  const opener = openerOf(menu) ?? item;
   const box = item?.getBoundingClientRect();
   if (!item || !menu || !opener || !box?.width || !box.height) {
     if (type === 'pointerdown') entry = undefined;
@@ -42,17 +44,41 @@ if (typeof document !== 'undefined') {
   document.addEventListener(
     'keydown',
     ({ key, target }) => {
+      byKeyboard = true;
       declined = key === 'Escape' && target instanceof Element ? target : undefined;
     },
     true,
   );
 }
 
+/** Focus moves without its ring for somebody who uses a mouse or a finger. */
+export const quietFocus = (): FocusOptions & { focusVisible?: boolean } => ({ preventScroll: true, ...(!byKeyboard && { focusVisible: false }) });
+
 /** Whether somebody took the question back, with Cancel or Escape. */
 export const wasDeclined = (question: Element) => declined !== undefined && question.contains(declined);
 
 /** A menu stays open under a question of one of its entries. It hears when that is asked, and when it is answered. */
 export const menuQuestion = { asked: 'orbis-question-asked', declined: 'orbis-question-declined', answered: 'orbis-question-answered' };
+
+export function useMenuQuestion(close: () => void) {
+  const [asking, setAsking] = useState(false);
+  /** The question takes the focus before this is drawn again. */
+  const holds = useRef(false);
+  const answered = useRef(close);
+  answered.current = close;
+  const listen = useCallback((menu: HTMLElement | null) => {
+    const ask = ({ type }: Event) => {
+      holds.current = type === menuQuestion.asked;
+      setAsking(holds.current);
+      if (type === menuQuestion.answered) answered.current();
+    };
+    for (const event of Object.values(menuQuestion)) menu?.addEventListener(event, ask);
+    return () => {
+      for (const event of Object.values(menuQuestion)) menu?.removeEventListener(event, ask);
+    };
+  }, []);
+  return { asking, holds, listen };
+}
 
 /** The entry that was just pressed in the menu of this button. */
 export const pressedEntry = (opener: Element | null): PressedEntry | undefined =>

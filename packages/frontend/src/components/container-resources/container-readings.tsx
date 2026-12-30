@@ -4,7 +4,6 @@ import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
 import { createSearchMatcher } from '@runtipi/common/search';
 import { orbisServiceLabel, type ContainerReading } from '@runtipi/common/schemas/container-telemetry';
 import { memo, useContext, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
-import type { ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import type { AppInfo } from '@/types/app.types';
 import { useSearchParams } from 'react-router';
 import { useQuery } from '@tanstack/react-query';
@@ -65,12 +64,11 @@ export type FullList = {
     needsAttention: boolean;
     address: string | undefined;
     expanded: boolean;
-    restart: ((anchor: HTMLButtonElement, point: ConfirmationPoint | undefined) => void) | undefined;
+    restart: ((anchor: HTMLButtonElement) => void) | undefined;
     children: ReactNode;
   }>;
   Restart: ComponentType<{
     anchor: RefObject<HTMLButtonElement | null>;
-    point?: ConfirmationPoint;
     info: AppInfo;
     isOpen: boolean;
     onClose: () => void;
@@ -103,7 +101,7 @@ export const ContainerReadings = memo(function ContainerReadings({
     setLimit(12);
     setSearchParams(withContainerHealthFilter(searchParams, value), { replace: true, preventScrollReset: true });
   };
-  const [restartReview, setRestartReview] = useState<{ urn: string; point?: ConfirmationPoint; open: boolean } | null>(null);
+  const [restartReview, setRestartReview] = useState<{ urn: string; open: boolean } | null>(null);
   const restartAnchor = useRef<HTMLButtonElement>(null);
   const [expanded, setExpanded] = useState<string[]>([]);
   const restartApp = apps.data?.installed.find(({ info }) => info.urn === restartReview?.urn);
@@ -332,9 +330,9 @@ export const ContainerReadings = memo(function ContainerReadings({
                   expanded={expanded.includes(item.id)}
                   restart={
                     canRestart
-                      ? (anchor, point) => {
+                      ? (anchor) => {
                           restartAnchor.current = anchor;
-                          setRestartReview({ urn, point, open: true });
+                          setRestartReview({ urn, open: true });
                         }
                       : undefined
                   }
@@ -354,7 +352,6 @@ export const ContainerReadings = memo(function ContainerReadings({
       {restartApp && full ? (
         <full.Restart
           anchor={restartAnchor}
-          point={restartReview?.point}
           info={restartApp.info}
           isOpen={Boolean(restartReview?.open)}
           onClose={() => setRestartReview((review) => (review?.open ? { ...review, open: false } : review))}

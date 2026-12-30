@@ -5,7 +5,7 @@ import { IconChevronDown } from '@tabler/icons-react';
 import clsx from 'clsx';
 import type * as React from 'react';
 import { Children, createContext, useCallback, useContext, useLayoutEffect, useRef, useState } from 'react';
-import { menuQuestion } from '../Dialog/pressed';
+import { useMenuQuestion } from '../Dialog/pressed';
 import { QuestionFormContext } from '../Dialog/question-form';
 import { nameChildren, nameInside } from '../parts';
 import { dropdownBoundaryOptions } from './dropdown-boundary';
@@ -59,32 +59,23 @@ const DropdownMenuContent = ({
 }: React.ComponentProps<typeof DropdownMenuPrimitive.Content>) => {
   const content = useRef<HTMLDivElement | null>(null);
   const { open, close } = useContext(MenuOpenContext);
-  const [asking, setAsking] = useState(false);
-  /** The question takes the focus before this is drawn again. */
-  const holds = useRef(false);
-  const answered = useRef(close);
-  answered.current = close;
+  const { asking, holds, listen } = useMenuQuestion(close);
   const boundary = dropdownBoundaryOptions(useContext(MenuBoundaryContext));
   const attach = useCallback(
     (node: HTMLDivElement | null) => {
       content.current = node;
       const cleanup = typeof ref === 'function' ? ref(node) : undefined;
       if (ref && typeof ref !== 'function') ref.current = node;
-      const ask = ({ type }: Event) => {
-        holds.current = type === menuQuestion.asked;
-        setAsking(holds.current);
-        if (type === menuQuestion.answered) answered.current();
-      };
-      for (const event of Object.values(menuQuestion)) node?.addEventListener(event, ask);
+      const forget = listen(node);
       return () => {
-        for (const event of Object.values(menuQuestion)) node?.removeEventListener(event, ask);
+        forget();
         content.current = null;
         if (typeof cleanup === 'function') cleanup();
         else if (typeof ref === 'function') ref(null);
         else if (ref) ref.current = null;
       };
     },
-    [ref],
+    [ref, listen],
   );
   useLayoutEffect(() => {
     const menu = content.current;

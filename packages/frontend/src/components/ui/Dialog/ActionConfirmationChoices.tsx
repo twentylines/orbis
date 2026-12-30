@@ -48,6 +48,7 @@ export function ActionConfirmationChoices({
         onClick={onCancel}
       >
         <IconX size={20} aria-hidden="true" />
+        <span className="orbis-action-label">{cancelLabel}</span>
       </Button>
       <Button
         type="button"
@@ -59,6 +60,7 @@ export function ActionConfirmationChoices({
         onClick={onConfirm}
       >
         {pending ? <IconLoader2 className="orbis-action-pending" size={20} aria-hidden="true" /> : <IconCheck size={20} aria-hidden="true" />}
+        <span className="orbis-action-label">{confirmLabel}</span>
       </Button>
     </DialogFooter>
   );

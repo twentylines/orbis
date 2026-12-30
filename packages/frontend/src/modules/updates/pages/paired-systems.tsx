@@ -244,7 +244,7 @@ export type PairedSystemWork = ReturnType<typeof usePairedSystemWork>;
 export function PairedPackageReview({ anchor, reviews, include, forget }: PairedSystemWork) {
   return (
     <Dialog open={reviews.length > 0} onOpenChange={(open) => !open && forget()}>
-      <AnchoredDialogContent action alignChoices size="md" anchor={anchor} className="app-form-confirm">
+      <AnchoredDialogContent action size="md" anchor={anchor} className="app-form-confirm">
         <DialogHeader>
           <DialogTitle>Include required packages?</DialogTitle>
         </DialogHeader>

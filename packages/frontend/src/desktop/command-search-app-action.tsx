@@ -4,8 +4,8 @@ import { useTranslation } from 'react-i18next';
 import { restartApp, startApp, stopApp } from '@/api-client';
 import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
-import { Button } from '@/components/ui/Button';
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import type { TranslatableError } from '@/types/error.types';
 import type { AppCommand } from './search-intent';
@@ -44,36 +44,25 @@ export default function SearchAppActionDialog({ request, onClose, run }: Props) 
         if (!open && !mutation.isPending) onClose();
       }}
     >
-      <PressedDialogContent kind="question" busy={mutation.isPending} size="sm">
+      <PressedDialogContent kind="question" busy={mutation.isPending} size="sm" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>
             {labels[request.action]} {request.name}?
           </DialogTitle>
         </DialogHeader>
-        <DialogDescription>
-          {request.action === 'start'
-            ? 'Start this app and its services.'
-            : request.action === 'restart'
-              ? 'All data will be retained. The app will be briefly unavailable while it restarts.'
-              : 'The app will be unavailable until it is started again. Its data will be retained.'}
-        </DialogDescription>
         {error ? <p role="alert">{t(error.message, error.intlParams)}</p> : null}
-        <DialogFooter>
-          <Button data-cancel intent="secondary" disabled={mutation.isPending} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button
-            intent={request.action === 'start' ? 'primary' : 'danger'}
-            loading={mutation.isPending}
-            onClick={() => {
-              if (!run) return mutation.mutate();
-              onClose();
-              run();
-            }}
-          >
-            {labels[request.action]}
-          </Button>
-        </DialogFooter>
+        <ActionConfirmationChoices
+          cancelLabel="Cancel"
+          confirmLabel={labels[request.action]}
+          pending={mutation.isPending}
+          cancelDisabled={mutation.isPending}
+          onCancel={onClose}
+          onConfirm={() => {
+            if (!run) return mutation.mutate();
+            onClose();
+            run();
+          }}
+        />
       </PressedDialogContent>
     </Dialog>
   );

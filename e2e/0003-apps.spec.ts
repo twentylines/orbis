@@ -39,7 +39,7 @@ test('user can install and uninstall app', async ({ page, context }) => {
 
   // Stop app
   await page.getByRole('button', { name: 'Stop' }).click();
-  await expect(page.getByText('Stop Nginx')).toBeVisible();
+  await expect(page.getByText('Stop Nginx?')).toBeVisible();
 
   await page.getByRole('button', { name: 'Stop' }).click();
 
@@ -49,9 +49,9 @@ test('user can install and uninstall app', async ({ page, context }) => {
   await page.locator('button[name="more"]').press('ArrowDown');
   await page.getByRole('menuitem', { name: 'Remove' }).click();
 
-  await expect(page.getByText('Uninstall Nginx ?')).toBeVisible();
+  await expect(page.getByText('Remove Nginx?')).toBeVisible();
 
-  await page.getByRole('button', { name: 'Uninstall' }).click();
+  await page.getByRole('button', { name: 'Remove' }).click();
 
   await expect(page.getByText('Uninstalling')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Install' })).toBeVisible();

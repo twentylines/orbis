@@ -301,7 +301,7 @@ body[data-has-orbis-theme] .orbis-dialog-content .btn:not(.btn-primary, .btn-suc
   backdrop-filter: var(--orbis-glass-filter, blur(12px));
 }
 body[data-has-orbis-theme]
-  .modal-content.orbis-dialog-content:not([data-confirmation-morph]):is([data-action-tint], :has(> .modal-status:not(.d-none))) {
+  .modal-content.orbis-dialog-content:not([data-confirmation-morph], [data-in-place]):is([data-action-tint], :has(> .modal-status:not(.d-none))) {
   --orbis-dialog-action-color: var(--desktop-accent);
   background: color-mix(in srgb, var(--orbis-dialog-action-color) 12%, var(--desktop-pane-surface));
 }

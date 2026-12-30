@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { IconAdjustmentsHorizontal, IconPlayerPause, IconPlayerPlay, IconRotateClockwise } from '@tabler/icons-react';
 import { useMutation } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
@@ -74,11 +74,16 @@ function BatchActionButton({ action, open, setReview }: { action: Action; open: 
   return (
     <>
       <Dialog open={open} onOpenChange={close}>
-        <AnchoredDialogContent action anchor={anchor} size="sm" data-action-tint={action === 'START' ? 'success' : 'warning'}>
+        <AnchoredDialogContent
+          action
+          anchor={anchor}
+          size="sm"
+          data-action-tint={action === 'START' ? 'success' : 'warning'}
+          aria-describedby={undefined}
+        >
           <DialogHeader>
             <DialogTitle>{t(`MY_APPS_${action}_ALL_FORM_TITLE`)}</DialogTitle>
           </DialogHeader>
-          <DialogDescription>{t(`MY_APPS_${action}_ALL_FORM_SUBTITLE`)}</DialogDescription>
           <ActionConfirmationChoices
             cancelLabel="Cancel"
             confirmLabel={label}

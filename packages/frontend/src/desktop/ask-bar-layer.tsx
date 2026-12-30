@@ -664,9 +664,7 @@ export function AskBarLayer({
     if (ask.view !== 'chat') document.getElementById(`${id}-rows-${ask.selected}`)?.scrollIntoView({ block: 'nearest' });
   }, [ask.selected, ask.view, id]);
 
-  const removal = ask.removing ? (
-    <UninstallDialog anchor={trigger} menuItem={trigger} info={ask.removing} isOpen={!shown} onClose={ask.removed} />
-  ) : null;
+  const removal = ask.removing ? <UninstallDialog anchor={trigger} info={ask.removing} isOpen={!shown} onClose={ask.removed} /> : null;
   if (!shown || !place)
     return (
       <>

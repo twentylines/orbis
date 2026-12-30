@@ -1,34 +1,34 @@
 import { roomBetweenBars } from '@/desktop/bar-room';
 import { useContext, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { DialogContent } from './Dialog';
-import { placeAnchoredConfirmation, type ConfirmationPoint } from './anchor-position';
+import { placeAnchoredConfirmation } from './anchor-position';
+import { askInPlace } from './ask-in-place';
 import { animateConfirmationSurface } from './confirmation-morph';
-import { menuQuestion, type PressedEntry, pressedEntry, wasDeclined } from './pressed';
+import { menuQuestion, type PressedEntry, pressedEntry, quietFocus, wasDeclined } from './pressed';
 import { QuestionFormContext } from './question-form';
 
 const widths = { sm: 22, md: 32, lg: 40, xl: 56 } as const;
 
 export function AnchoredDialogContent({
   anchor,
-  point,
   action = false,
   alignChoices = false,
   expand: expands = true,
   morph: morphs = expands,
   topLayer = true,
   closeDisabled = false,
-  menuItem,
+  inPlace = true,
   ...props
 }: Omit<ComponentProps<typeof DialogContent>, 'ref' | 'presentation'> & {
   anchor: RefObject<HTMLElement | null>;
-  point?: ConfirmationPoint;
   action?: boolean;
   alignChoices?: boolean;
   expand?: boolean;
   morph?: boolean;
   /** Keep forms with portaled dropdowns in the same stacking layer as their menus. */
   topLayer?: boolean;
-  menuItem?: RefObject<HTMLElement | null>;
+  /** What somebody has to fill in needs its own panel. */
+  inPlace?: boolean;
 }) {
   const form = useContext(QuestionFormContext);
   const kind = props.kind ?? (action ? 'question' : 'dialog');
@@ -36,7 +36,8 @@ export function AnchoredDialogContent({
   /** A theme may ask somewhere else, and shows every form as one. */
   const beside = !form || (kind === 'question' && (form.shape === 'balloon' || form.shape === 'inline'));
   const expand = expands && !form;
-  const morph = morphs && !form;
+  const asksInPlace = question && inPlace && expand;
+  const morph = morphs && !form && !asksInPlace;
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const outside = useRef<HTMLElement | null>(null);
   const size = useRef(props.size ?? 'sm');
@@ -44,19 +45,16 @@ export function AnchoredDialogContent({
   const opened = useRef<{ panel: HTMLElement; entry?: PressedEntry; held?: HTMLElement }>(undefined);
   const reposition = useRef<() => void>(undefined);
 
-  const pointX = point?.x;
-  const pointY = point?.y;
   useLayoutEffect(() => {
     if (!beside || !panel || panel.dataset.state === 'closed') return;
 
-    const item = menuItem?.current;
     if (opened.current?.panel !== panel) {
-      const pressed = expand && !item ? pressedEntry(anchor.current) : undefined;
+      const pressed = expand ? pressedEntry(anchor.current) : undefined;
       const held = pressed?.item.isConnected && 'asks' in pressed.item.dataset;
       opened.current = { panel, entry: held ? undefined : pressed, held: held ? pressed.item : undefined };
     }
     const { entry, held } = opened.current;
-    const opener = held?.isConnected ? held : expand && item?.isConnected && item.getClientRects().length ? item : anchor.current;
+    const opener = held?.isConnected ? held : anchor.current;
     // Radix coordinates dismissal and focus with the existing dialog stack.
     // Manual Popover enhances stacking without introducing a second dismissal path.
     if (topLayer && typeof panel.showPopover === 'function' && !panel.matches(':popover-open')) {
@@ -66,6 +64,18 @@ export function AnchoredDialogContent({
       } catch {
         panel.removeAttribute('popover');
       }
+    }
+
+    if (asksInPlace) {
+      if (!opener?.getClientRects().length) return;
+      const asking = askInPlace(panel, opener, {
+        width: Number.parseFloat(getComputedStyle(panel).fontSize) * widths[size.current],
+        still: () =>
+          panel.matches('[data-reduced="true"]') ||
+          document.documentElement.dataset.orbisEffects === 'low' ||
+          window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+      });
+      return () => asking.dispose();
     }
 
     let frame: number | undefined;
@@ -123,7 +133,6 @@ export function AnchoredDialogContent({
         rect,
         { width, height },
         bounds,
-        pointX === undefined || pointY === undefined ? undefined : { x: pointX, y: pointY },
         expand,
         choices
           ? {
@@ -202,7 +211,7 @@ export function AnchoredDialogContent({
       window.visualViewport?.removeEventListener('resize', schedulePosition);
       window.visualViewport?.removeEventListener('scroll', schedulePosition);
     };
-  }, [alignChoices, anchor, beside, expand, menuItem, morph, panel, pointX, pointY, question, topLayer]);
+  }, [alignChoices, anchor, asksInPlace, beside, expand, morph, panel, question, topLayer]);
 
   useLayoutEffect(() => {
     // The entry may be gone by the time its question is answered. The menu is not.
@@ -236,7 +245,8 @@ export function AnchoredDialogContent({
       presentation={beside ? 'anchored' : 'dialog'}
       size={props.size ?? (beside ? undefined : 'sm')}
       kind={kind}
-      data-action-pill={(action && !form) || undefined}
+      data-in-place={asksInPlace ? 'tall' : undefined}
+      data-action-pill={(action && !form && !asksInPlace) || undefined}
       data-confirmation-morph={morph || undefined}
       data-painted-confirmation={morph || undefined}
       hideClose={(action && !(form && kind === 'dialog')) || props.hideClose}
@@ -246,10 +256,10 @@ export function AnchoredDialogContent({
         outside.current = null;
         props.onOpenAutoFocus?.(event);
         if (event.defaultPrevented || !(event.target instanceof HTMLElement)) return;
-        const cancel = event.target.querySelector<HTMLElement>('[data-confirmation-cancel]');
-        if (!cancel || event.target.scrollHeight > event.target.clientHeight) return;
+        const cancel = event.target.querySelector<HTMLElement>('[data-confirmation-cancel], [data-cancel]');
+        if (!cancel || (!asksInPlace && event.target.scrollHeight > event.target.clientHeight)) return;
         event.preventDefault();
-        cancel.focus({ preventScroll: true });
+        cancel.focus(quietFocus());
       }}
       onCloseAutoFocus={(event) => {
         props.onCloseAutoFocus?.(event);
@@ -258,7 +268,7 @@ export function AnchoredDialogContent({
           event.preventDefault();
           return;
         }
-        const item = menuItem?.current ?? opened.current?.held;
+        const item = opened.current?.held;
         if (item?.isConnected && item.getClientRects().length && !item.matches('[aria-disabled="true"]')) {
           event.preventDefault();
           item.focus({ preventScroll: true });

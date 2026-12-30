@@ -13,14 +13,13 @@ import { useTranslation } from 'react-i18next';
 
 interface IProps {
   anchor: RefObject<HTMLElement | null>;
-  menuItem: RefObject<HTMLElement | null>;
   info: Pick<AppInfo, 'urn' | 'name'>;
   run?: (removeBackups: boolean) => void;
   isOpen: boolean;
   onClose: () => void;
 }
 
-export const UninstallDialog = ({ anchor, menuItem, info, run, isOpen, onClose }: IProps) => {
+export const UninstallDialog = ({ anchor, info, run, isOpen, onClose }: IProps) => {
   const { t } = useTranslation();
   const showError = useErrorToast();
   const { setOptimisticStatus } = useAppStatus();
@@ -49,22 +48,18 @@ export const UninstallDialog = ({ anchor, menuItem, info, run, isOpen, onClose }
         if (!open) closeDialog();
       }}
     >
-      <AnchoredDialogContent data-dialog="uninstall" kind="question" anchor={anchor} menuItem={menuItem} hideClose type="danger" size="sm">
+      <AnchoredDialogContent data-dialog="uninstall" kind="question" anchor={anchor} hideClose type="danger" size="sm">
         <DialogHeader>
           <DialogTitle>{t('APP_UNINSTALL_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>
         <DialogDescription>
-          <p className="mb-3">
-            {t('APP_UNINSTALL_FORM_SUBTITLE')} {t('APP_UNINSTALL_FORM_WARNING')}
-          </p>
-          <div>
-            <Switch
-              className="text-start"
-              checked={shouldRemoveBackups}
-              onCheckedChange={setShouldRemoveBackups}
-              label={t('APP_UNINSTALL_FORM_REMOVE_BACKUPS')}
-            />
-          </div>
+          <p>{t('APP_UNINSTALL_FORM_SUBTITLE')}</p>
+          <Switch
+            className="orbis-ask-switch"
+            checked={shouldRemoveBackups}
+            onCheckedChange={setShouldRemoveBackups}
+            label={t('APP_UNINSTALL_FORM_REMOVE_BACKUPS')}
+          />
         </DialogDescription>
         <DialogFooter>
           <Button type="button" data-confirmation-cancel variant="outline" onClick={closeDialog}>

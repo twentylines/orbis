@@ -67,7 +67,10 @@ const ask = (shape: QuestionForm | null, element = <Uninstall />) => {
   fireEvent.click(screen.getByRole('button', { name: 'Uninstall' }));
   return view;
 };
-beforeEach(() => vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList));
+beforeEach(() => {
+  document.documentElement.dataset.orbisEffects = 'low';
+  vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+});
 afterEach(() => {
   cleanup();
   document.body.replaceChildren();
@@ -78,7 +81,7 @@ afterEach(() => {
 
 test('without a theme a question keeps its button, its shape and its pictures', () => {
   ask(null);
-  expect(question().dataset).toMatchObject({ presentation: 'anchored', actionPill: 'true', confirmationMorph: 'true' });
+  expect(question().dataset).toMatchObject({ presentation: 'anchored', inPlace: 'tall' });
   expect(question().hasAttribute('data-question-form')).toBe(false);
   expect(screen.getByRole('button', { name: 'Uninstall it' }).querySelector('svg')).toBeTruthy();
   expect(document.querySelector('[part="dialog.backdrop"]')).toBeNull();
@@ -151,7 +154,7 @@ test.each(['balloon', 'inline'] as const)('a question as %s stays beside its but
   const asked = form(shape);
   ask(asked);
   expect(question().dataset).toMatchObject({ questionForm: shape, presentation: 'anchored' });
-  expect(question().hasAttribute('data-action-pill')).toBe(false);
+  expect(question().hasAttribute('data-in-place')).toBe(false);
   expect(screen.getByText('Uninstall it').textContent).toBe('Uninstall it');
   cleanup();
   render(

@@ -23,7 +23,6 @@ const requests = {
 export function TaskTryAgain({ task, onAccepted }: { task: TaskRecord; onAccepted: () => void }) {
   const { appUrn: urn, action } = task;
   const button = useRef<HTMLButtonElement>(null);
-  const noMenuItem = useRef<HTMLElement>(null);
   const showError = useErrorToast();
   const [dialog, setDialog] = useState<{ info: AppInfo; repository?: string; form?: Record<string, unknown> }>();
   const app = useQuery({ ...getAppOptions({ path: { urn } }), retry: false, staleTime: 0 });
@@ -63,9 +62,7 @@ export function TaskTryAgain({ task, onAccepted }: { task: TaskRecord; onAccepte
           onClose={close}
         />
       ) : null}
-      {action === 'uninstall' ? (
-        <UninstallDialog anchor={button} menuItem={noMenuItem} info={app.data.info} isOpen={!!dialog} onClose={close} />
-      ) : null}
+      {action === 'uninstall' ? <UninstallDialog anchor={button} info={app.data.info} isOpen={!!dialog} onClose={close} /> : null}
     </>
   );
 }

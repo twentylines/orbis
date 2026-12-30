@@ -233,7 +233,7 @@ function SearchWindow() {
       >
         {doing?.detail}
       </ConfirmDialog>
-      {ask.removing ? <UninstallDialog anchor={nowhere} menuItem={nowhere} info={ask.removing} isOpen onClose={ask.removed} /> : null}
+      {ask.removing ? <UninstallDialog anchor={nowhere} info={ask.removing} isOpen onClose={ask.removed} /> : null}
     </>
   );
   if (arrangement)

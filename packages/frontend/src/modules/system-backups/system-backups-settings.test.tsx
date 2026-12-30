@@ -8,7 +8,7 @@ import { AppContextProvider } from '@/context/app-context';
 import { BackupEncryptionFields, backupEncryptionPassphrase } from './backup-encryption-fields';
 import { Dialog, retainDialogChildren } from '@/components/ui/Dialog/Dialog';
 import { backupRemovalContents, BackupRemoveTrigger } from './backup-removal-confirmation';
-import { placeBackupRemoval, restoreBackupRemovalFocus } from './backup-removal-position';
+import { restoreBackupRemovalFocus } from './backup-removal-position';
 import type { BackupSnapshot, ExportJob, ImportJob, RestoreJob } from './contracts';
 import { BackupDownloadReady, BackupFormError, prepareBackupSubmission, SystemBackupsSettings } from './system-backups-settings';
 
@@ -391,7 +391,7 @@ test('backup removal stays out of the job list until its anchored confirmation o
   expect(markup.match(/data-backup-removal-trigger="true"/g)).toHaveLength(2);
   expect(markup.match(/backup-removal-trash/g)).toHaveLength(2);
   expect(markup).not.toContain('Remove uploaded backup?');
-  expect(markup).not.toContain('permanently deletes');
+  expect(markup).not.toContain('It is deleted from this server');
   const trigger = renderToStaticMarkup(<BackupRemoveTrigger disabled onClick={() => {}} />);
   expect(trigger).toContain('disabled=""');
   expect(trigger).toContain('aria-hidden="true"');
@@ -416,8 +416,7 @@ test('backup confirmation preserves the selected archive and nearby error throug
   const markup = renderToStaticMarkup(<Dialog open>{closed}</Dialog>);
   expect(markup.replace(/<[^>]+>/g, '')).toContain('Remove uploaded backup?');
   expect(markup).not.toContain('Remove server backup copy?');
-  expect(markup).toContain('Files already saved on your device are unaffected.');
-  expect(markup).toContain('backup-removal-error');
+  expect(markup).toContain('Files saved on your device stay.');
   expect(markup).toContain('Deletion failed. Try again.');
   expect(markup).toContain('>Cancel</button>');
   expect(markup).toContain('tabler-icon-trash');
@@ -439,38 +438,6 @@ test('backup confirmation locks both matching actions while deletion is pending'
     </Dialog>,
   );
   expect(blocked.match(/disabled=""/g)).toHaveLength(1);
-});
-
-test('backup popout follows the clicked row and flips above a bottom row', () => {
-  const bounds = { left: 0, top: 40, right: 1000, bottom: 700 };
-  expect(placeBackupRemoval({ left: 700, top: 200, right: 780, bottom: 244 }, { width: 320, height: 230 }, bounds)).toEqual({
-    left: 460,
-    top: 252,
-    width: 320,
-    maxHeight: 440,
-    side: 'bottom',
-  });
-  expect(placeBackupRemoval({ left: 700, top: 620, right: 780, bottom: 664 }, { width: 320, height: 230 }, bounds)).toEqual({
-    left: 460,
-    top: 382,
-    width: 320,
-    maxHeight: 564,
-    side: 'top',
-  });
-});
-
-test('backup popout clamps narrow and enlarged layouts to the visible scrolling boundary', () => {
-  for (const bounds of [
-    { left: 0, top: 44, right: 320, bottom: 580 },
-    { left: 24, top: 100, right: 414, bottom: 420 },
-  ]) {
-    const position = placeBackupRemoval({ left: 240, top: 330, right: 320, bottom: 374 }, { width: 320, height: 720 }, bounds);
-    expect(position.left).toBeGreaterThanOrEqual(bounds.left + 8);
-    expect(position.left + position.width).toBeLessThanOrEqual(bounds.right - 8);
-    expect(position.top).toBeGreaterThanOrEqual(bounds.top + 8);
-    expect(position.top + Math.min(720, position.maxHeight)).toBeLessThanOrEqual(bounds.bottom - 8);
-    expect(position.maxHeight).toBeGreaterThan(140);
-  }
 });
 
 test('backup dismissal preserves scroll and skips a removed or disabled opener', () => {

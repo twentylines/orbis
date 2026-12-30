@@ -15,8 +15,8 @@ import {
   IconSettings,
   IconTrash,
 } from '@tabler/icons-react';
-import type { ComponentProps, JSX, MouseEvent, ReactNode } from 'react';
-import { Fragment, useEffect, useRef, useState } from 'react';
+import type { ComponentProps, JSX, ReactNode } from 'react';
+import { Fragment, useEffect, useRef } from 'react';
 import { Button, type ButtonProps } from '@/components/ui/Button';
 import {
   DropdownMenu,
@@ -54,8 +54,6 @@ import { useStorePreview } from '../../pages/store-preview-context';
 import { catalogueInstallAllowed } from '../../helpers/catalogue-compatibility';
 import { LateAppSettingsEditor, preloadAppSettingsEditor } from '../../components/dialogs/update-settings-dialog/late-app-settings-editor';
 import { AppUpdateReview } from '../../components/app-update-review/app-update-review';
-import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
-import { captureConfirmationOpener } from '@/components/ui/Dialog/confirmation-morph';
 
 interface IProps {
   app?: AppDetails | null;
@@ -100,10 +98,6 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const syncTemplateDisclosure = useDisclosure();
   const stopAnchor = useRef<HTMLButtonElement>(null);
   const moreAnchor = useRef<HTMLButtonElement>(null);
-  const updateAnchor = useRef<HTMLElement | null>(null);
-  const [confirmationPoint, setConfirmationPoint] = useState<ConfirmationPoint>();
-  const confirmationMenuItem = useRef<HTMLElement | null>(null);
-  const confirmingMenuAction = updateReview.isOpen || restartDisclosure.isOpen || uninstallDisclosure.isOpen || resetAppDisclosure.isOpen;
 
   const { t } = useTranslation();
   const showError = useErrorToast();
@@ -155,16 +149,6 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   });
   const ignoreVersionMutation = useMutation({ ...ignoreAppVersionMutation(), ...versionMutation('APP_ACTION_IGNORE_VERSION_SUCCESS') });
   const unignoreVersionMutation = useMutation({ ...unignoreAppVersionMutation(), ...versionMutation('APP_ACTION_UNIGNORE_VERSION_SUCCESS') });
-  const confirming = (open: () => void, capture?: (event: MouseEvent<HTMLElement>) => void): ComponentProps<typeof DropdownMenuItem> => ({
-    onClick: (event) => {
-      confirmationMenuItem.current = event.currentTarget;
-      capture?.(event);
-    },
-    onSelect: (event) => {
-      event.preventDefault();
-      open();
-    },
-  });
 
   const StartButton = (
     <ActionButton
@@ -178,7 +162,8 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const LoadingButton = <ActionButton key="loading" loading intent="success" title={t('APP_ACTION_LOADING')} />;
 
   const RemoveListItem = menuItem('remove', IconTrash, t('APP_ACTION_REMOVE'), {
-    ...confirming(uninstallDisclosure.open),
+    asks: true,
+    onSelect: uninstallDisclosure.open,
     className: 'app-uninstall-item',
     'data-destructive': true,
   });
@@ -187,7 +172,8 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
     IconRotateClockwise,
     t('APP_ACTION_RESTART'),
     {
-      ...confirming(restartDisclosure.open, (event) => setConfirmationPoint(confirmationPointer(event, moreAnchor.current))),
+      asks: true,
+      onSelect: restartDisclosure.open,
       className: 'configChanged',
     },
     app?.pendingRestart && (
@@ -205,21 +191,16 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       <span className="ms-2 badge bg-red" />
     </div>,
     {
-      onClick: (event) => {
-        updateAnchor.current = event.currentTarget;
-        captureConfirmationOpener(event.currentTarget);
-      },
-      onSelect: (event) => {
-        event.preventDefault();
-        updateReview.open();
-      },
+      asks: true,
+      onSelect: updateReview.open,
       'aria-haspopup': 'dialog',
       'aria-expanded': updateReview.isOpen,
       className: 'updateAvailable',
     },
   );
   const ResetListItem = menuItem('reset', IconEraser, t('APP_INSTALL_FORM_RESET'), {
-    ...confirming(resetAppDisclosure.open, (event) => captureConfirmationOpener(event.currentTarget)),
+    asks: true,
+    onSelect: resetAppDisclosure.open,
     className: 'text-danger',
     'data-destructive': true,
   });
@@ -234,11 +215,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       IconComponent={IconPlayerPause}
       aria-haspopup="dialog"
       aria-expanded={stopDisclosure.isOpen}
-      onClick={(event) => {
-        confirmationMenuItem.current = null;
-        setConfirmationPoint(confirmationPointer(event, stopAnchor.current));
-        stopDisclosure.open();
-      }}
+      onClick={stopDisclosure.open}
       title={t('APP_ACTION_STOP')}
       intent="default"
     />
@@ -368,27 +345,11 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
         requireNew={app?.status !== 'missing'}
         repository={metadata.repository}
       />
-      <AppLifecycleDialog
-        action="stop"
-        anchor={stopAnchor}
-        point={confirmationPoint}
-        menuItem={confirmationMenuItem}
-        isOpen={stopDisclosure.isOpen}
-        onClose={stopDisclosure.close}
-        info={info}
-      />
-      <AppLifecycleDialog
-        action="restart"
-        anchor={moreAnchor}
-        point={confirmationPoint}
-        menuItem={confirmationMenuItem}
-        isOpen={restartDisclosure.isOpen}
-        onClose={restartDisclosure.close}
-        info={info}
-      />
+      <AppLifecycleDialog action="stop" anchor={stopAnchor} isOpen={stopDisclosure.isOpen} onClose={stopDisclosure.close} info={info} />
+      <AppLifecycleDialog action="restart" anchor={moreAnchor} isOpen={restartDisclosure.isOpen} onClose={restartDisclosure.close} info={info} />
       <AppUpdateReview
         key={info.urn}
-        anchor={updateAnchor}
+        anchor={moreAnchor}
         open={updateReview.isOpen}
         onClose={updateReview.close}
         urn={info.urn}
@@ -399,20 +360,8 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
         returnPath={location.pathname + location.search}
         busy={app?.status !== 'running' && app?.status !== 'stopped'}
       />
-      <UninstallDialog
-        anchor={moreAnchor}
-        menuItem={confirmationMenuItem}
-        isOpen={uninstallDisclosure.isOpen}
-        onClose={uninstallDisclosure.close}
-        info={info}
-      />
-      <ResetDialog
-        anchor={moreAnchor}
-        menuItem={confirmationMenuItem}
-        isOpen={resetAppDisclosure.isOpen}
-        onClose={resetAppDisclosure.close}
-        info={info}
-      />
+      <UninstallDialog anchor={moreAnchor} isOpen={uninstallDisclosure.isOpen} onClose={uninstallDisclosure.close} info={info} />
+      <ResetDialog anchor={moreAnchor} isOpen={resetAppDisclosure.isOpen} onClose={resetAppDisclosure.close} info={info} />
       <UpdateSettingsDialog
         isOpen={updateSettingsDisclosure.isOpen}
         onClose={updateSettingsDisclosure.close}
@@ -439,10 +388,6 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
             </DropdownMenuTrigger>
             <DropdownMenuContent
               align="end"
-              inert={confirmingMenuAction}
-              onInteractOutside={(event) => {
-                if (confirmingMenuAction) event.preventDefault();
-              }}
               onCloseAutoFocus={(event) => {
                 if (!openingInlineSettings.current) return;
                 openingInlineSettings.current = false;

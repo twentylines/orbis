@@ -42,8 +42,6 @@ export const DeleteLinkDialog: React.FC<DeleteLinkDialogProps> = ({ isOpen, onCl
       isOpen={isOpen}
       onClose={onClose}
       onConfirm={() => deleteLink.mutate({ path: { id: linkId } })}
-    >
-      <div className="text-muted">{t('LINKS_DELETE_SUBTITLE')}</div>
-    </ConfirmDialog>
+    />
   );
 };

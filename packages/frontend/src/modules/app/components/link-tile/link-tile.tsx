@@ -70,7 +70,7 @@ export const LinkTile: React.FC<LinkTileProps> = ({ link }) => {
             <IconEdit size={15} className="me-1" />
             <span className="orbis-control-label">{t('LINKS_EDIT_CONTEXT_MENU')}</span>
           </ContextMenuItem>
-          <ContextMenuItem data-destructive onPointerEnter={deleteLinkDialog.preload} onFocus={deleteLinkDialog.preload} onClick={handleDelete}>
+          <ContextMenuItem asks data-destructive onPointerEnter={deleteLinkDialog.preload} onFocus={deleteLinkDialog.preload} onSelect={handleDelete}>
             <IconTrash size={15} className="me-1" />
             <span className="orbis-control-label">{t('LINKS_DELETE_CONTEXT_MENU')}</span>
           </ContextMenuItem>

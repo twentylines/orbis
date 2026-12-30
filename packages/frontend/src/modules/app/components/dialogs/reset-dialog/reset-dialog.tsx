@@ -12,12 +12,11 @@ import { useTranslation } from 'react-i18next';
 
 interface IProps {
   anchor: React.RefObject<HTMLElement | null>;
-  menuItem: React.RefObject<HTMLElement | null>;
   info: AppInfo;
   isOpen: boolean;
   onClose: () => void;
 }
-export const ResetDialog: React.FC<IProps> = ({ anchor, menuItem, info, isOpen, onClose }) => {
+export const ResetDialog: React.FC<IProps> = ({ anchor, info, isOpen, onClose }) => {
   const { t } = useTranslation();
   const showError = useErrorToast();
   const { setOptimisticStatus } = useAppStatus();
@@ -34,13 +33,11 @@ export const ResetDialog: React.FC<IProps> = ({ anchor, menuItem, info, isOpen, 
 
   return (
     <Dialog modal={false} open={isOpen} onOpenChange={onClose}>
-      <AnchoredDialogContent kind="question" expand anchor={anchor} menuItem={menuItem} hideClose type="danger" size="sm">
+      <AnchoredDialogContent kind="question" expand anchor={anchor} hideClose type="danger" size="sm">
         <DialogHeader>
           <DialogTitle>{t('APP_RESET_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>
-        <DialogDescription>
-          {t('APP_RESET_FORM_SUBTITLE')} {t('APP_RESET_FORM_WARNING')}
-        </DialogDescription>
+        <DialogDescription>{t('APP_RESET_FORM_SUBTITLE')}</DialogDescription>
         <DialogFooter>
           <Button type="button" data-confirmation-cancel variant="outline" onClick={onClose}>
             {t('CANCEL')}

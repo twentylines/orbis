@@ -34,7 +34,7 @@ export default function AppQuestions({ question, close }: { question: AppQuestio
   const { info, app, metadata } = question.app;
   switch (question.kind) {
     case 'uninstall':
-      return <UninstallDialog anchor={none} menuItem={none} isOpen onClose={close} info={info} />;
+      return <UninstallDialog anchor={none} isOpen onClose={close} info={info} />;
     case 'settings':
       return (
         <UpdateSettingsDialog
@@ -75,7 +75,6 @@ function PairedQuestion({ action, app, close }: { action: PairedAppCommand['acti
     return (
       <UninstallDialog
         anchor={none}
-        menuItem={none}
         isOpen
         onClose={close}
         info={named}

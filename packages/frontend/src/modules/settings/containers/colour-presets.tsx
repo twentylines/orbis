@@ -118,7 +118,7 @@ function Ask({
     ],
   }[question.kind];
   return (
-    <AnchoredDialogContent action anchor={anchor} size="sm" data-action-tint={question.kind === 'delete' ? 'warning' : undefined}>
+    <AnchoredDialogContent action inPlace={!named} anchor={anchor} size="sm" data-action-tint={question.kind === 'delete' ? 'warning' : undefined}>
       <DialogHeader>
         <DialogTitle>{text[0]}</DialogTitle>
       </DialogHeader>

@@ -3,7 +3,6 @@ import { stopApp, restartApp } from '@/api-client';
 import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
-import type { ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { useAppStatus } from '@/modules/app/helpers/use-app-status';
 import type { AppInfo } from '@/types/app.types';
 import type { TranslatableError } from '@/types/error.types';
@@ -14,8 +13,6 @@ import { useTranslation } from 'react-i18next';
 
 type Props = ({ action: 'stop' | 'restart'; run?: never } | { action: 'stop' | 'restart' | 'update'; run: () => void }) & {
   anchor: React.RefObject<HTMLElement | null>;
-  point?: ConfirmationPoint;
-  menuItem?: React.RefObject<HTMLElement | null>;
   info: Pick<AppInfo, 'urn' | 'name'>;
   isOpen: boolean;
   onClose: () => void;
@@ -27,7 +24,7 @@ const labels = {
   update: ['APP_UPDATE_FORM_TITLE', 'APP_UPDATE_FORM_SUBMIT'],
 } as const;
 
-export const AppLifecycleDialog = ({ action, run, anchor, point, menuItem, info, isOpen, onClose }: Props) => {
+export const AppLifecycleDialog = ({ action, run, anchor, info, isOpen, onClose }: Props) => {
   const { t } = useTranslation();
   const { setOptimisticStatus } = useAppStatus();
 
@@ -48,15 +45,7 @@ export const AppLifecycleDialog = ({ action, run, anchor, point, menuItem, info,
 
   return (
     <Dialog modal={false} open={isOpen} onOpenChange={onClose}>
-      <AnchoredDialogContent
-        action
-        anchor={anchor}
-        point={point}
-        menuItem={menuItem}
-        size="sm"
-        data-action-tint="warning"
-        aria-describedby={undefined}
-      >
+      <AnchoredDialogContent action anchor={anchor} size="sm" data-action-tint="warning" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t(labels[action][0], { name: info.name })}</DialogTitle>
         </DialogHeader>

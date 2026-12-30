@@ -1,10 +1,9 @@
-import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { IconDots, IconDownload, IconExternalLink, IconPlayerPause, IconPlayerPlay, IconRotateClockwise, IconTrash } from '@tabler/icons-react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
-import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { clusterRequest, type ClusterServer } from '@/desktop/cluster';
 import type { ClusterManagedApp } from '@/desktop/paired-apps';
@@ -71,24 +70,13 @@ export function PairedAppActions({
   const { app, info, metadata } = entry;
   const stopAnchor = useRef<HTMLButtonElement>(null);
   const moreAnchor = useRef<HTMLButtonElement>(null);
-  const confirmedItem = useRef<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
-  const [point, setPoint] = useState<ConfirmationPoint>();
   const command = usePairedAppCommand(server, info);
   const installation = { id: app.id, createdAt: app.createdAt };
   // The question is about the app as it was when it was asked, even when the list changes underneath.
   const ask = (action: Confirming['action']) => setConfirming({ action, installation });
   const can = (action: PairedAppAction) => offered.includes(action);
-  const confirm = (action: 'restart' | 'update' | 'uninstall') => ({
-    onClick: (event: MouseEvent<HTMLElement>) => {
-      confirmedItem.current = event.currentTarget;
-      setPoint(confirmationPointer(event, moreAnchor.current));
-    },
-    onSelect: (event: Event) => {
-      event.preventDefault();
-      ask(action);
-    },
-  });
+  const confirm = (action: 'restart' | 'update' | 'uninstall') => ({ asks: true, onSelect: () => ask(action) });
   const working = busy || command.isPending || !['running', 'stopped', 'missing'].includes(app.status);
   const running = app.status === 'running';
   const updateAvailable =
@@ -128,8 +116,6 @@ export function PairedAppActions({
           action={action}
           run={() => confirming && command.mutate({ action, installation: confirming.installation })}
           anchor={action === 'stop' ? stopAnchor : moreAnchor}
-          point={point}
-          menuItem={action === 'stop' ? undefined : confirmedItem}
           info={named}
           isOpen={confirming?.action === action}
           onClose={() => setConfirming(null)}
@@ -137,7 +123,6 @@ export function PairedAppActions({
       ))}
       <UninstallDialog
         anchor={moreAnchor}
-        menuItem={confirmedItem}
         info={named}
         run={(removeBackups) => confirming && command.mutate({ action: 'uninstall', removeBackups, installation: confirming.installation })}
         isOpen={confirming?.action === 'uninstall'}
@@ -154,10 +139,7 @@ export function PairedAppActions({
               IconComponent={IconPlayerPause}
               aria-haspopup="dialog"
               aria-expanded={confirming?.action === 'stop'}
-              onClick={(event) => {
-                setPoint(confirmationPointer(event, stopAnchor.current));
-                ask('stop');
-              }}
+              onClick={() => ask('stop')}
               title={t('APP_ACTION_STOP')}
               intent="default"
             />
@@ -178,13 +160,7 @@ export function PairedAppActions({
                 {updateAvailable && can('update') ? <span className="app-action-notice" aria-hidden="true" /> : null}
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent
-              align="end"
-              inert={confirming !== null}
-              onInteractOutside={(event) => {
-                if (confirming) event.preventDefault();
-              }}
-            >
+            <DropdownMenuContent align="end">
               <DropdownMenuGroup>{items}</DropdownMenuGroup>
             </DropdownMenuContent>
           </DropdownMenu>

@@ -13,7 +13,7 @@ type Props = Pick<ComponentProps<typeof DialogContent>, 'type' | 'size' | 'class
   isOpen: boolean;
   onClose: () => void;
   onConfirm: () => void;
-  children: ReactNode;
+  children?: ReactNode;
 };
 
 /** Grows out of what was pressed. When nothing was, it asks in the middle. */
@@ -25,7 +25,7 @@ export function ConfirmDialog({ title, submitLabel, cancelLabel = 'Cancel', inte
       <DialogHeader>
         <DialogTitle>{title}</DialogTitle>
       </DialogHeader>
-      <DialogDescription>{children}</DialogDescription>
+      {children ? <DialogDescription>{children}</DialogDescription> : null}
     </>
   );
   return (
@@ -36,6 +36,7 @@ export function ConfirmDialog({ title, submitLabel, cancelLabel = 'Cancel', inte
           anchor={opener}
           data-destructive={destructive || undefined}
           data-action-tint={destructive ? 'warning' : intent === 'success' ? 'success' : undefined}
+          {...(!children && { 'aria-describedby': undefined })}
           {...content}
           busy={busy}
         >

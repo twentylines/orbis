@@ -53,7 +53,6 @@ import { acceptRestoreAttempt, beginRestoreAttempt, restoreCanResume, restoreFor
 import { accountSecurityKey, readAccountSecurity } from '@/desktop/account-security-api';
 import { cancelImportBeforeRestore } from './cancel-backup-preparation';
 import { BackupRemoveTrigger, BackupRemovalConfirmation, type BackupRemovalTarget } from './backup-removal-confirmation';
-import type { BackupRemovalRect } from './backup-removal-position';
 import './system-backups-settings.css';
 
 type Action =
@@ -279,7 +278,6 @@ export function SystemBackupsSettings({
   const [guidedImportCleared, setGuidedImportCleared] = useState(false);
   const [removal, setRemoval] = useState<BackupRemovalTarget | null>(null);
   const [removalError, setRemovalError] = useState<string | null>(null);
-  const [removalAnchorRect, setRemovalAnchorRect] = useState<BackupRemovalRect | null>(null);
   const removalAnchor = useRef<HTMLElement | null>(null);
   const removalFallback = useRef<HTMLElement | null>(null);
   const removalDeleted = useRef(false);
@@ -457,7 +455,6 @@ export function SystemBackupsSettings({
     removalFallback.current = triggers[index + 1] ?? triggers[index - 1] ?? section.current;
     removalDeleted.current = false;
     removalActive.current = true;
-    setRemovalAnchorRect(opener.getBoundingClientRect());
     setRemovalError(null);
     setAction(null);
     setRemoval(target);
@@ -1266,7 +1263,6 @@ export function SystemBackupsSettings({
       <BackupRemovalConfirmation
         target={removal}
         anchor={removalAnchor}
-        anchorRect={removalAnchorRect}
         fallback={removalFallback}
         deleted={removalDeleted}
         busy={busy}
