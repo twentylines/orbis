@@ -1,4 +1,4 @@
-import { siteOf } from './assistant-file-tools';
+import { isFileTool, siteOf } from './assistant-file-tools';
 import { publishedPorts } from '../docker/published-ports';
 import { actionFor } from '../agent-access/orbis-actions';
 import { firstSetup } from './assistant-setup';
@@ -327,7 +327,7 @@ export async function approval(
     type: 'action',
     id,
     title,
-    ...(isAppTool(tool) ? { code: commandCode(input) } : {}),
+    ...(isAppTool(tool) && !isFileTool(tool) ? { code: commandCode(input) } : {}),
     subject: subject ? { ...subject, name: words(subject.name) } : undefined,
     details,
     ...(rootCommand && { rootCommand }),

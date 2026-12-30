@@ -362,6 +362,7 @@ beforeEach(async () => {
     } else {
       const expected = said?.body && Object.keys(said.body);
       if (route === '/v1/assistant/answer') {
+        if (requestBody.files) expected?.splice(-1, 0, 'files');
         if (requestBody.standby) expected?.push('standby');
         if (requestBody.keep) expected?.push('keep');
         if (requestBody.next) expected?.push('next');
@@ -3760,6 +3761,8 @@ it.each([true, false])('asks once for app reads and keeps a separate live downlo
     );
   const readCard = await waiting();
   expect(readCard.similar).toContain('app');
+  expect(readCard).toMatchObject({ title: 'Read files of Photos of mine', details: [{ label: 'From', value: 'Photos of mine · file.txt' }] });
+  expect(readCard.code).toBeUndefined();
   await send('POST', `/conversations/${id}/actions/${readCard.id}`, { confirm: true, always });
   const request = await waiting();
   expect(request.approval?.tool).toBe('offer_download');

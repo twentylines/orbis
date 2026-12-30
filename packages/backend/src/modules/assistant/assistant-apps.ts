@@ -92,11 +92,11 @@ export const isRead = (tool: string, input: Input) =>
 export const appTitles: Record<string, string> = {
   app_places: 'App addresses',
   app_request: 'Request to app',
-  read_app_file: 'Read files of',
+  read_app_file: 'Read files of an app',
   read_file: 'Read files on this server',
   list_server_files: 'Read files on this server',
   offer_download: 'Prepare a download',
-  save_file: 'Save file in',
+  save_file: 'Save a file in an app',
   list_app_files: 'List files',
   write_app_file: 'Write app file',
   run_in_app: 'Run in app',

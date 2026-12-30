@@ -1,5 +1,5 @@
 import { resultText } from '../agent-access/result-text';
-import { isFileTool, filePlan, scopeOf, siteKey, sitesOf, namedSites } from './assistant-file-tools';
+import { isFileTool, filePlan, scopeOf, siteKey, sitesOf, namedSites, readingOf, uploadsIn } from './assistant-file-tools';
 import { FileChannel } from './assistant-file-channel';
 import { inputFiles } from './assistant-input-files';
 import { attachments } from './assistant-attachments';
@@ -1503,7 +1503,7 @@ export class AssistantService implements OnModuleDestroy {
     const secrets = conversation.secrets;
     const raw = JSON.stringify(input);
     if (secrets.mask(raw) !== raw || raw.includes('{{secret:')) throw new ToolError('Keep private values out of file arguments.');
-    const plan = await filePlan(tool, input, api, peer?.name);
+    const plan = await filePlan(tool, input, api, peer?.name, uploadsIn(conversation.messages));
     const requested = sitesOf(tool, input);
     const named = requested.length
       ? namedSites(conversation.messages.flatMap((m) => (m.role === 'person' ? m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])) : [])))
@@ -1625,7 +1625,9 @@ export class AssistantService implements OnModuleDestroy {
         const known = agentTools[tool];
         const reads = known ? known.access === 'view' : tool === 'disk_overview' || (isAppTool(tool) && isRead(tool, input));
         if (!reads || input.server !== undefined) return;
-        const { title, subject } = lookOf(tool, input, undefined);
+        const { title: usual, subject } = lookOf(tool, input, undefined);
+        const title = isFileTool(tool) ? readingOf(tool, input) : usual;
+        if (!title) return;
         const now = { tool, title, subject };
         began.set(placeOf(tool, input), Date.now());
         message.now = now;
@@ -2478,7 +2480,7 @@ ${JSON.stringify({ requested, outcomes })}`;
       const current =
         publication?.plan ??
         (isFileTool(tool)
-          ? await filePlan(tool, input, api, suggestion.filePeer?.name)
+          ? await filePlan(tool, input, api, suggestion.filePeer?.name, uploadsIn(conversation.messages))
           : isAppTool(tool)
             ? await this.apps().plan(tool, input, api, signal)
             : isPower(tool) && tool !== 'restart_server'

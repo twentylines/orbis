@@ -1,3 +1,4 @@
+import type { AssistantMessage } from '@runtipi/common/schemas/assistant';
 import type { InsideTool } from './assistant-dialog';
 import { ToolError } from '../agent-access/agent-input';
 import type { Input } from './assistant-network';
@@ -81,6 +82,13 @@ export function namedSites(messages: string[]) {
   }
   return sites;
 }
+/** What is read at this moment, or nothing for a tool that shows its own card. */
+export function readingOf(tool: string, input: Input) {
+  if (tool === 'offer_download' || tool === 'save_file') return undefined;
+  if (input.url) return siteOf(input.url);
+  if (input.upload) return 'Your file';
+  return input.app ? 'Files' : 'Files on this server';
+}
 export const listed = (tool: string, input: Input) => tool === 'list_app_files' && !input.mount && !input.container && !input.service;
 export function scopeOf(tool: string, input: Input) {
   const items = sources(tool, input);
@@ -88,22 +96,27 @@ export function scopeOf(tool: string, input: Input) {
   if (listed(tool, input) || input.upload || input.url) return 'free';
   return input.app ? 'app' : 'server';
 }
-export async function filePlan(tool: string, input: Input, api: AgentApi, peer?: string): Promise<Plan> {
+export const uploadsIn = (messages: readonly AssistantMessage[]) =>
+  new Map(messages.flatMap((m) => m.parts.flatMap((p) => (p.type === 'upload' ? [[p.id, p.name] as const] : []))));
+export async function filePlan(tool: string, input: Input, api: AgentApi, peer?: string, uploads?: ReadonlyMap<string, string>): Promise<Plan> {
   const items = sources(tool, input);
   const apps = new Set([input.app, ...items.filter((i) => !i.moment).map((i) => i.app)].filter((a): a is string => typeof a === 'string'));
   if (apps.size > 16) throw new ToolError('Choose up to 16 apps.');
   const targets: Plan['targets'] = [];
+  const names = new Map<string, string>();
+  const nameOf = (app: unknown) => names.get(String(app)) ?? String(app).split(':')[0];
   if (!peer)
     for (const app of apps) {
       const found = (await api.get('/apps/:urn', { urn: app })) as InstalledApp;
       if (!found.app || found.app.status === 'missing' || found.info.urn !== app) throw new ToolError('Choose an installed app.');
+      names.set(app, String(found.info.name ?? nameOf(app)).replace(/\s+/g, ' '));
       targets.push({ app, id: Number(found.app.id), createdAt: Number(found.app.createdAt) });
     }
   const effects: Plan['effects'] = [];
   if (peer) effects.push({ label: 'Server', value: peer });
   if (tool === 'save_file') {
     segments(String(input.path));
-    effects.push({ label: 'Save in', value: `${input.app}/${input.path}` });
+    effects.push({ label: 'Save in', value: `${nameOf(input.app)} · ${input.path}` });
   }
   if (tool === 'offer_download') effects.push({ label: 'Download', value: String(input.name) });
   for (const row of items) {
@@ -118,13 +131,27 @@ export async function filePlan(tool: string, input: Input, api: AgentApi, peer?:
     if (!row.app && row.path !== undefined && !String(row.path).startsWith('/')) throw new ToolError('Use an absolute path on the server.');
     if (row.member) segments(String(row.member));
     if (row.path) segments(String(row.path).replace(/^\//, ''));
+    const only = [...(Array.isArray(row.include) ? row.include : []), ...(Array.isArray(row.exclude) ? row.exclude.map((p) => `not ${p}`) : [])].join(
+      ', ',
+    );
     const from = row.url
       ? String(row.url)
       : row.upload
-        ? `Upload ${row.upload}`
+        ? (uploads?.get(String(row.upload)) ?? 'An upload')
         : row.text !== undefined
           ? 'Written text'
-          : [row.moment, row.app, row.service, row.container && 'Container', row.mount, row.path, row.member].filter(Boolean).join(' ');
+          : [
+              row.app && nameOf(row.app),
+              row.moment && 'Memory Lane',
+              row.service,
+              row.container && 'Container',
+              row.mount,
+              row.path,
+              row.member,
+              only,
+            ]
+              .filter(Boolean)
+              .join(' · ');
     effects.push({ label: 'From', value: from });
   }
   return { targets, effects };

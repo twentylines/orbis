@@ -55,12 +55,12 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
     const scope = scopeOf(tool, input);
     const site = suggestion.sites?.find((s) => !always.includes(siteKey(s, suggestion.filePeer?.pairing)));
     if (site !== undefined && mode !== 'full' && mode !== 'unattended') {
-      if (tool === 'read_file') action.similar = `Open ${site}`;
+      if (tool === 'read_file') action.similar = `opening ${site}`;
       return false;
     }
     if (scope === 'free' && !suggestion.filePeer) return true;
     if (tool !== 'offer_download' && tool !== 'save_file') {
-      action.similar = scope === 'app' ? 'Read files of this app' : 'Read files on this server';
+      action.similar = scope === 'app' ? 'reading files of this app' : 'reading files on this server';
       if (always.includes(similarity(suggestion))) return true;
     }
     if (suggestion.filePeer?.ask) return listed(tool, input);

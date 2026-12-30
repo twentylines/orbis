@@ -430,7 +430,7 @@ const Answer = memo(function Answer({
       (part) =>
         ((part.type === 'compaction' || part.type === 'action') && part.state === 'running') || (part.type === 'download' && part.state === 'making'),
     );
-  const step = currentStep(message, nameOf);
+  const step = waitingIn(message).length ? undefined : currentStep(message, nameOf);
   // An installation can go on after the answer that started it.
   const steps = running
     ? step || !isElsewhere
