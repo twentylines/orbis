@@ -71,7 +71,7 @@ export function keyTarget(key: string, current: number, count: number): number |
 export function wheelTravel(delta: { y: number; x: number; mode: number }, target: number, count: number, gliding = false) {
   const main = Math.abs(delta.x) > Math.abs(delta.y) ? delta.x : delta.y;
   if (delta.mode !== 0 || (!gliding && Math.abs(main) >= 50)) return { target: clampStop(target - Math.sign(main), count), notch: true };
-  return { target: Math.max(-0.15, Math.min(count - 1 + 0.15, target - main / 110)), notch: false };
+  return { target: Math.max(0, Math.min(count - 1, target - main / 110)), notch: false };
 }
 
 /** A longer way than this is not flown moment by moment. */
@@ -113,15 +113,16 @@ export function leapTo(at: number, to: number, count: number, before: Leap | nul
 }
 
 const NEAR = 0.02;
-const PASS = 0.14;
+/** The window in front goes while the next one comes, or the lane would blink with every moment that passes. */
+const PASS = 0.94;
 const PASS_SECONDS = 0.09;
 /**
  * How far a moment is past the camera, 0 to 1. It flies past over a few frames and never just disappears. On a very long travel it
- * keeps up with the `speed`, or everything in front would be see-through and the lane dark.
+ * keeps up with the `speed`, or everything in front would be see-through and the lane dark. The one the travel `lands` on stays solid.
  */
-export function passing(depth: number, was: number | undefined, seconds: number, speed = 0) {
-  const place = Math.max(0, Math.min(1, (-depth - NEAR) / PASS));
-  const most = seconds * Math.max(1 / PASS_SECONDS, Math.abs(speed) * 0.6);
+export function passing(depth: number, was: number | undefined, seconds: number, speed = 0, lands = false) {
+  const place = lands ? 0 : Math.max(0, Math.min(1, (-depth - NEAR) / PASS));
+  const most = seconds * Math.max(1 / PASS_SECONDS, Math.abs(speed) / PASS);
   const past = was === undefined || Math.abs(place - was) <= most ? place : was + Math.sign(place - was) * most;
   return { past, depth: Math.max(depth, -NEAR - PASS), late: (past - place) * PASS };
 }

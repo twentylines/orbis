@@ -277,9 +277,13 @@ export function HomeStage({ source, stops, index, shots, travel, flying, only }:
     if (!next) return;
     for (const { stop } of later.slice(0, 2)) void read(stop);
     let current = true;
-    // Another time on a clock can wait until the lane rests.
+    // Drawing one takes several frames, so all but the first wait until the lane rests.
     const rest = async () => {
-      while (current && (flying?.() || (lent && (Math.abs(travel.velocity) > 0.05 || Math.abs(travel.target - travel.value) > 0.01)))) await frame();
+      while (
+        current &&
+        (flying?.() || ((lent || shots.started) && (Math.abs(travel.velocity) > 0.05 || Math.abs(travel.target - travel.value) > 0.01)))
+      )
+        await frame();
     };
     const known = async () => {
       const [desk] = await Promise.all([read(next), rest()]);

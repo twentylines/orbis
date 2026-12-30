@@ -32,6 +32,9 @@ export class HomeShots {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   };
+  get started() {
+    return this.drawn.size > 0;
+  }
   /** The Home of a moment, or until that is drawn one with the same arrangement. */
   find(id: string) {
     return this.exact(id) ?? this.near.get(id);

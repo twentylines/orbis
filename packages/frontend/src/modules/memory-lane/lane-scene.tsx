@@ -4,8 +4,10 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo,
 import { ErrorBoundary } from 'react-error-boundary';
 import { DropdownMenuBoundary } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { useReducedMotion } from '@/desktop/motion-preferences';
+import { carryHome } from '@/components/startup/carried-home';
+import { currentOwnTheme } from '@/modules/themes/active-look';
 import { leaveForGood } from '@/lib/departure';
-import { Spring, frameSeconds, smooth } from '@/desktop/spring';
+import { clamp, Spring, frameSeconds, smooth } from '@/desktop/spring';
 import { flickTarget, keyTarget, type Leap, leapTo, passing, wheelTravel, type Stop } from './lane-model';
 import { MEMORY_LANE } from './memory-lane-name';
 import { MemoryLaneTile } from './memory-lane-icon';
@@ -258,7 +260,6 @@ export function LaneScene({ lane }: LaneSceneProps) {
     /** Moments came or went, so the cards have other places without having moved. */
     recount: false,
     dragging: false,
-    dragAt: 0,
     near: -1,
     snapTimer: 0,
     glidedAt: Number.NEGATIVE_INFINITY,
@@ -370,6 +371,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       const { leap, mark } = motion.current;
       if (!leap) mark.snap(c);
       const left = leap && new Set(leap.cards);
+      const landing = motion.current.dragging ? null : travel.target;
       for (const [at, card] of cards.current) {
         const behind = left?.has(at) === true;
         if (leap && !behind && (leap.back ? at < leap.edge : at > leap.edge)) {
@@ -381,6 +383,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
           reducedRef.current ? undefined : past.current.get(card),
           seconds,
           travel.velocity,
+          at === landing,
         );
         past.current.set(card, pass.past);
         if (pass.late) passes = true;
@@ -395,10 +398,11 @@ export function LaneScene({ lane }: LaneSceneProps) {
           continue;
         }
         let opacity = 1;
-        if (pass.past > 0) opacity = (1 - pass.past) ** 2;
+        if (pass.past > 0) opacity = 1 - pass.past;
         else if (depth > FADES) opacity = Math.max(0, 1 - (depth - FADES) / (GONE - FADES));
-        const z = (pass.late * geo.P * 2.2 - depth * (depth < 0 ? geo.P * 2.2 : geo.G)) * e;
-        card.style.transform = Math.abs(z) < 0.01 ? '' : `translate3d(0, 0, ${z.toFixed(2)}px)`;
+        const z = (pass.late - depth) * geo.G * e;
+        // The browser squares the round corners of what has a real perspective, so its scale is worked out here.
+        card.style.transform = Math.abs(z) < 0.01 ? '' : `scale(${(geo.P / (geo.P - z)).toFixed(5)})`;
         card.style.opacity = opacity >= 0.999 ? '' : opacity.toFixed(3);
         const far = Math.max(0, depth) * e;
         const dim = card.children[1] as HTMLElement | undefined;
@@ -450,6 +454,12 @@ export function LaneScene({ lane }: LaneSceneProps) {
       const { travel } = laneRef.current;
       let travelling = false;
       if (!motion.current.dragging && travel.step(dt, still)) travelling = true;
+      // Nothing lies beyond now and the oldest moment.
+      const inside = clamp(travel.value, 0, laneRef.current.count - 1);
+      if (inside !== travel.value) {
+        travel.value = inside;
+        travel.velocity = 0;
+      }
       const { leap, mark } = motion.current;
       if (leap) {
         [mark.target, mark.stiffness, mark.damping] = [travel.target, travel.stiffness, travel.damping];
@@ -516,6 +526,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
   }, []);
   const goTo = useCallback(
     (to: number, stiffness = TRAVEL) => {
+      if (!motion.current.leaving) motion.current.onSettle = null;
       const { goTo: move, travel, view, back } = laneRef.current;
       if (view !== 'lane') back();
       const was = Math.round(travel.value);
@@ -742,7 +753,16 @@ export function LaneScene({ lane }: LaneSceneProps) {
   useEffect(() => {
     if (!farAway) return setSpare(0);
     if (spare === HOME_CARDS) return;
-    const timer = window.setTimeout(() => setSpare(spare + 1), spare ? 90 : 350);
+    // A new window makes the browser work out the styles of every other one again, so it waits until the lane rests.
+    let timer = 0;
+    const add = (wait: number) => {
+      timer = window.setTimeout(() => {
+        const { travel } = laneRef.current;
+        if (motion.current.dragging || travel.value !== travel.target) add(350);
+        else setSpare(spare + 1);
+      }, wait);
+    };
+    add(spare ? 90 : 350);
     return () => window.clearTimeout(timer);
   }, [farAway, spare]);
 
@@ -777,6 +797,8 @@ export function LaneScene({ lane }: LaneSceneProps) {
     if (reducedRef.current || !frame || laneRef.current.journey?.phase !== 'arrived') return open();
     const { left, top, k } = geometryRef.current;
     const [easing, duration] = springEasing(...OPEN, 1, 0.0003);
+    const home = [...frame.querySelectorAll('.ml-j-window')].at(-1)?.querySelector('.ml-now-copy');
+    const carried = home && !currentOwnTheme() ? carryHome(home) : undefined;
     element.dataset.leaving = '';
     for (const part of element.querySelectorAll('.ml-head, .ml-rail, .ml-j-strip'))
       part.animate([{ opacity: getComputedStyle(part).opacity }, { opacity: 0 }], { duration: 160, fill: 'both' });
@@ -787,7 +809,8 @@ export function LaneScene({ lane }: LaneSceneProps) {
         easing,
         fill: 'both',
       })
-      .finished.then(open, open);
+      .finished.then(() => carried)
+      .then(open, open);
   }, []);
   const whole = lane.server !== null;
   const over = lane.server?.over === true;
@@ -911,6 +934,16 @@ export function LaneScene({ lane }: LaneSceneProps) {
     return () => document.removeEventListener('keydown', onKey);
   }, [goTo, leave, leaveFlight]);
 
+  /** One press shows what a moment holds, also when it lies further back. */
+  const look = (at: number) => {
+    if (at !== lane.travel.target || at !== lane.travel.value) goTo(at);
+    if (at === 0) return;
+    if (reducedRef.current || at === lane.travel.value) return laneRef.current.openInside();
+    motion.current.onSettle = () => {
+      if (laneRef.current.travel.target === at) laneRef.current.openInside();
+    };
+  };
+
   const drag = useRef<{ x: number; y: number; c: number; id: number; samples: [number, number][] } | null>(null);
   const pxPer = g.phone ? 64 : 88;
   const onStageDown = (event: React.PointerEvent) => {
@@ -934,9 +967,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
     }
     if (!motion.current.dragging) return;
     const max = count - 1;
-    let c = down.c + dy / pxPer;
-    if (c < 0) c *= 0.3;
-    if (c > max) c = max + (c - max) * 0.3;
+    const c = clamp(down.c + dy / pxPer, 0, max);
     const now = performance.now();
     down.samples.push([now, c]);
     if (down.samples.length > 6) down.samples.shift();
@@ -954,13 +985,12 @@ export function LaneScene({ lane }: LaneSceneProps) {
     if (root.current) root.current.dataset.mlDragging = '';
     drag.current = null;
     if (was) {
-      motion.current.dragAt = performance.now();
       goTo(flickTarget(lane.travel.value, lane.travel.velocity, count));
       return;
     }
     if (event?.type === 'pointerup') {
       const hit = (event.target as HTMLElement).closest?.('.ml-card');
-      if (hit && !hit.hasAttribute('data-front')) goTo(Number((hit as HTMLElement).dataset.i));
+      if (hit) look(Number((hit as HTMLElement).dataset.i));
     }
   };
 
@@ -979,7 +1009,9 @@ export function LaneScene({ lane }: LaneSceneProps) {
   const shown = new Map<number, number>([[0, 0]]);
   const show = (at: number, bank: number) => at > 0 && shown.set(1 + bank * slots + (at % slots), at);
   for (const at of left) show(at, 1 - way.bank);
-  for (let at = way.leap?.first ?? index - BEHIND; at <= Math.min(count - 1, way.leap?.last ?? index + AHEAD); at++)
+  // As many windows at the ends of the lane as in between, because making a new one takes longer than changing one.
+  const newest = clamp(index - BEHIND, 1, Math.max(1, count - slots));
+  for (let at = way.leap?.first ?? newest; at <= Math.min(count - 1, way.leap?.last ?? newest + slots - 1); at++)
     if (!left.includes(at)) show(at, way.bank);
   for (let at = HOME_CARDS; at > HOME_CARDS - spare; at--) if (!way.leap && index - BEHIND > at) show(at, 1 - way.bank);
   const labels = useMemo(() => {
@@ -1022,7 +1054,6 @@ export function LaneScene({ lane }: LaneSceneProps) {
     '--ml-strip-top': `${g.stripTop}px`,
     '--ml-vpx': `${g.vpx}px`,
     '--ml-vpy': `${g.vpy}px`,
-    '--ml-p': `${g.P}px`,
     '--ml-rail': `${g.rail}px`,
     '--ml-spring': PANEL_EASING,
     '--ml-spring-ms': `${PANEL_MS}ms`,
@@ -1108,14 +1139,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
               );
             })}
         </div>
-        <button
-          type="button"
-          className="ml-hit"
-          aria-label="Open this moment"
-          onClick={() => {
-            if (performance.now() - motion.current.dragAt > 250 && current.kind === 'moment') lane.openInside();
-          }}
-        />
+        <button type="button" className="ml-hit" aria-label="Open this moment" onClick={() => lane.openInside()} />
         <div className="ml-inside" ref={inside} aria-hidden="true">
           <div className="ml-inside-cam" ref={insideCam}>
             {insideStop ? shots ? <HomeShot {...insideShot(insideStop)} shots={shots} /> : <LaneShot {...insideShot(insideStop)} /> : null}

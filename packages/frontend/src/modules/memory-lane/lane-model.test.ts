@@ -134,7 +134,8 @@ describe('travel', () => {
     const glide = wheelTravel({ y: -22, x: 0, mode: 0 }, 3, 10);
     expect(glide.notch).toBe(false);
     expect(glide.target).toBeCloseTo(3.2);
-    expect(wheelTravel({ y: 20, x: 0, mode: 0 }, 0, 10).target).toBe(-0.15);
+    expect(wheelTravel({ y: 20, x: 0, mode: 0 }, 0, 10).target).toBe(0);
+    expect(wheelTravel({ y: -40, x: 0, mode: 0 }, 9, 10).target).toBe(9);
     const fast = wheelTravel({ y: -165, x: 0, mode: 0 }, 3, 10, true);
     expect(fast).toEqual({ target: 4.5, notch: false });
     expect(flickTarget(2.2, 12, 10)).toBe(4);

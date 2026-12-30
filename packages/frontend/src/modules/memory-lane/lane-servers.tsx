@@ -81,7 +81,7 @@ export function LaneServers() {
             </span>
             <span className="update-server-sum" aria-hidden="true">
               <b>{words}</b>
-              <small>{more}</small>
+              <small data-empty={more ? undefined : ''}>{more}</small>
             </span>
           </ServerCard>
         );

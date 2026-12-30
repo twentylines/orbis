@@ -57,7 +57,7 @@ it('puts a moment that just arrived in its place behind the present before anyth
   root.render(<Lane given={source([moment('new', 4000), moment('a', 3000)])} />);
   await vi.waitFor(() => expect(arrived.length).toBeGreaterThan(0));
   watch.disconnect();
-  expect(arrived).toEqual([expect.stringMatching(/^translate3d\(0px, 0px, -\d/)]);
+  expect(arrived).toEqual([expect.stringMatching(/^scale\(0\.\d/)]);
   root.unmount();
 });
 

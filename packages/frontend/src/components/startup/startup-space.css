@@ -509,3 +509,8 @@ html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned[data-centered-l
     opacity: 0;
   }
 }
+
+/* The Home of the page before stands in front until this one has its own. */
+:root[data-orbis-carried-home] .orbis-startup {
+  visibility: hidden;
+}

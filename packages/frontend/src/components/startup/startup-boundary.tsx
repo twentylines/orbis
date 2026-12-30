@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
+import { dropCarriedHome, homeIsCarried } from './carried-home';
 import { useOperationStartup } from './operation-startup';
 import { StartupSurface } from './startup-surface';
 import { waitForStartupWallpaper, waitForStartupWallpapers } from './wallpaper-ready';
@@ -127,6 +128,9 @@ export function StartupBoundary({
   }, [returning, phase, sessionTransition]);
 
   const starts = phase !== 'complete' && !workspaceSlow;
+  useEffect(() => {
+    if (phase !== 'loading' || workspaceSlow) dropCarriedHome();
+  }, [phase, workspaceSlow]);
   useLayoutEffect(() => (starts ? holdFirstScreen() : undefined), [starts]);
 
   useLayoutEffect(() => {
@@ -188,7 +192,7 @@ export function StartupBoundary({
       else timer = window.setTimeout(() => setPhase(directPage ? 'revealing' : 'finishing'), 0);
     };
     const finishLoading = () => {
-      if (readinessResuming.current) {
+      if (readinessResuming.current || homeIsCarried()) {
         setWorkspaceSlow(false);
         setPhase('complete');
       } else if (!tileEntrance && !directPage && !morph && !reduced) stopFormation = waitForStartupFormation(surface.current, reveal);

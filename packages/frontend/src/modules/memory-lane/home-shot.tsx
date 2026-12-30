@@ -2,6 +2,7 @@ import './past-copy.css';
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 import { useDesktopDisplay } from '@/desktop/preferences';
 import { liveDesktop, stripCopy, surroundLike } from './desktop-copy';
+import { goOnTo } from './go-on-to';
 import { dressHome } from './home-dress';
 import type { DrawnHome, HomeShots } from './home-shots';
 import { LaneShot, type ShotApp, type ShotProps } from './lane-shot';
@@ -21,16 +22,6 @@ function markApps(desktop: HTMLElement, apps: readonly ShotApp[], scope: string 
     if (state) entry.dataset.mlState = state;
     else delete entry.dataset.mlState;
   }
-}
-
-const changing = '.workspace-widget-placed, .workspace-operations';
-/** Two Homes with the same layout differ only by what they showed at the time. */
-function swapChanging(copy: HTMLElement, desktop: HTMLElement) {
-  const next = desktop.querySelectorAll(changing);
-  copy.querySelectorAll(changing).forEach((part, at) => {
-    const other = next[at];
-    if (other && !part.isEqualNode(other)) part.replaceWith(other.cloneNode(true));
-  });
 }
 
 type Copy = { home: DrawnHome; desktop: HTMLElement };
@@ -55,6 +46,9 @@ export function HomeShot({ shots, ...shot }: Props) {
     if (!element || !live) return;
     const waited = shown.current === id;
     shown.current = id;
+    const was = copied.current;
+    // While the lane moves, a card keeps the Home it showed before, with the time of its own moment.
+    if (!home && was) return dressHome(was.desktop, at, was.home.clock);
     // Until it is drawn only the wallpaper is certain.
     element.toggleAttribute('data-waiting', !home);
     if (!home) {
@@ -67,15 +61,15 @@ export function HomeShot({ shots, ...shot }: Props) {
       element.append(wall);
       return;
     }
-    const was = copied.current;
     let desktop = was?.desktop;
-    if (was && desktop && was.home.layout === home.layout) {
-      if (was.home !== home) swapChanging(desktop, home.desktop);
+    const mode = home.desktop.dataset.desktopMode;
+    if (was && desktop) {
+      if (was.home.desktop.dataset.desktopMode !== mode) surroundLike(live, element, mode);
+      goOnTo(desktop, was.home.desktop, home.desktop);
     } else {
       desktop = home.desktop.cloneNode(true) as HTMLElement;
-      surroundLike(live, element, desktop.dataset.desktopMode);
+      surroundLike(live, element, mode);
       const before = element.lastElementChild;
-      for (const old of [...element.children]) if (old !== before) old.remove();
       element.append(desktop);
       const fade = waited && before ? desktop.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' }) : undefined;
       const clear = () => before?.remove();

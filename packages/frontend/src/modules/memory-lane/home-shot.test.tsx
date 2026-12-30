@@ -36,6 +36,16 @@ describe('the Home of a moment', () => {
     expect(container.querySelector('.workspace-widget-placed')?.textContent).toBe('9:00');
   });
 
+  test('keeps the Home before it, at its own time, for a moment that is not drawn yet', () => {
+    const shots = new HomeShots();
+    shots.keep(job('one', 'k1'), desktop('9:00', ['a:store']));
+    const { container, rerender } = render(<HomeShot {...shared} apps={[]} stop={stop('one', 9)} shots={shots} />);
+    rerender(<HomeShot {...shared} apps={[]} stop={stop('two', 20)} shots={shots} />);
+    expect(container.querySelector('[data-waiting]')).toBeNull();
+    expect(container.querySelector('.workspace-app-entry')).toBeTruthy();
+    expect(container.querySelector('h1')?.textContent).toBe('Good evening');
+  });
+
   test('changes only what differs when the card goes on to a moment with the same arrangement', () => {
     const shots = new HomeShots();
     shots.keep(job('one', 'k1'), desktop('9:00', ['a:store', 'b:store']));

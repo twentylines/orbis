@@ -135,8 +135,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 .ml-stage {
   position: absolute;
   inset: 0;
-  perspective: var(--ml-p);
-  perspective-origin: var(--ml-vpx) var(--ml-vpy);
+  isolation: isolate;
   touch-action: none;
   cursor: grab;
 }
@@ -152,7 +151,11 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   overflow: hidden;
   border-radius: var(--ml-radius);
   contain: layout paint;
+  transform-origin: calc(var(--ml-vpx) - var(--ml-left)) calc(var(--ml-vpy) - var(--ml-top));
   will-change: transform, opacity;
+}
+.ml-card[data-front]:not([data-now]) {
+  cursor: pointer;
 }
 .ml-card::after {
   content: "";
@@ -214,11 +217,6 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   border: 0;
   border-radius: var(--ml-radius);
   background: none;
-  cursor: pointer;
-}
-.ml[data-now="1"] .ml-hit,
-.ml[data-ml-moving="1"] .ml-hit,
-.ml:not([data-view="lane"]) .ml-hit {
   pointer-events: none;
 }
 .ml-hit:focus-visible {

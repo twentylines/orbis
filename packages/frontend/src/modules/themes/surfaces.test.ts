@@ -51,6 +51,7 @@ const surfaces: Record<string, Surface> = {
   },
   'components/recovery-progress/wake-space.ts': { inside: 'components/recovery-progress/wake-button.tsx' },
   'components/routes/authenticated-route.tsx': { inside: 'components/error/error-page.tsx' },
+  'components/startup/carried-home.ts': { unseen: 'The Home of the page before, after a restore. It is left out while a theme is on.' },
   'components/startup/reset-sky.tsx': { unseen: 'The sky of Orbis while it is reset. The start screen of a theme stands there.' },
   'components/startup/session-wallpaper-ink.ts': reads,
   'components/startup/startup-boundary.tsx': { inside: 'components/startup/startup-surface.tsx' },

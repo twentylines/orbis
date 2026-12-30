@@ -21,6 +21,7 @@ import { networkIsChanging } from './modules/settings/helpers/network-change';
 import { claimPreloadRetry } from './components/startup/preload-retry';
 import { interruptedOpening, reloadDestination } from './components/startup/reload-destination';
 import { recoverNavigation } from './components/startup/navigation-recovery';
+import { carriedHomeBootstrap } from './components/startup/carried-home';
 import { startupViewportBootstrap } from './components/startup/startup-surface';
 import { OperationBoundary } from './components/recovery-progress/operation-boundary';
 import { useShutdown } from './lib/shutdown';
@@ -187,6 +188,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <script data-orbis-session dangerouslySetInnerHTML={{ __html: sessionExitBootstrap }} />
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code draws only markup without scripts and addresses, which it checks before. */}
         <script data-orbis-first-paint suppressHydrationWarning dangerouslySetInnerHTML={{ __html: firstScreenBootstrap }} />
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code draws only markup without scripts, which it checks before. */}
+        <script data-orbis-carried suppressHydrationWarning dangerouslySetInnerHTML={{ __html: carriedHomeBootstrap }} />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <Meta />
         <Links />
