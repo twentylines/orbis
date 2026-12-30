@@ -47,12 +47,12 @@ export function PasswordQuestions() {
   });
   const problem = accountProblem(change.error);
   return (
-    <SettingCard id="setting-password-questions" title="Ask for the password">
+    <SettingCard id="setting-password-questions" title="Ask for the password" tab="Protection">
       {(Object.keys(questions) as Question[]).map((question) => {
         const [label, detail] = questions[question];
         const on = change.isPending && change.variables.question === question ? change.variables.on : data?.[question] === true;
         return (
-          <SettingRow key={question} label={label} detail={detail} labelId={`setting-${question}-label`} htmlFor={`setting-${question}`}>
+          <SettingRow key={question} label={label} detail={detail} labelId={`setting-${question}-label`} htmlFor={`setting-${question}`} check>
             <Switch
               id={`setting-${question}`}
               aria-labelledby={`setting-${question}-label`}

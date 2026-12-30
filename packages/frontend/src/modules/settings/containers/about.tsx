@@ -12,6 +12,8 @@ import { installedOrbisBuildOptions } from '@/desktop/orbis-release';
 import { loadTelemetry, telemetryQueryKey } from '@/desktop/telemetry';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { memorySpeed, memoryTitle } from '@/modules/dashboard/components/hardware-facts';
+import { useThemed } from '@/modules/themes/theme-box';
+import { SheetCard, SheetFacts } from '../components/setting-rows/sheet-rows';
 import { SystemResetPanel } from '@/modules/system-reset/system-reset';
 import { sentinelStatusOptions } from '@/modules/updates/sentinel-status';
 import './about.css';
@@ -21,6 +23,21 @@ type HostSoftware = { osName: string | null; osVersion: string | null; dockerVer
 
 function RecoveryAccess() {
   const heading = useId();
+  if (useThemed())
+    return (
+      <SheetCard
+        id="setting-sentinel-recovery"
+        heading={heading}
+        title="Recovery"
+        tab="Advanced"
+        about="Open Sentinel to repair or restore Orbis."
+        action={
+          <Button asChild>
+            <a href="/recovery/">Open Sentinel</a>
+          </Button>
+        }
+      />
+    );
   return (
     <section id="setting-sentinel-recovery" className="settings-group settings-recovery-access" aria-labelledby={heading}>
       <div className="settings-about-summary">
@@ -59,6 +76,7 @@ function capacity(bytes: number | null | undefined) {
 
 export function About() {
   const visible = useWindowVisible();
+  const themed = useThemed();
   const { version, user } = useAppContext();
   const [showLicences, setShowLicences] = useState(false);
   const licences = useId();
@@ -122,17 +140,61 @@ export function About() {
     ['System storage', host.isPending ? loading : capacity(devices?.filesystems?.find((disk) => disk.mount === '/')?.sizeBytes)],
   ];
 
+  const versions = (
+    <InstalledVersions
+      internalBuild={build.data?.internalBuild}
+      orbis={build.isPending ? loading : build.data?.version}
+      runtipi={build.data?.runtipiCompatibility || version.current}
+      host={hostSoftware}
+    />
+  );
+  if (themed)
+    return (
+      <div className="setting-cards">
+        <SheetCard heading="about-software-title" title="System" tab="General">
+          {versions}
+        </SheetCard>
+        <SheetCard heading="about-hardware-title" title="Server" tab="Server">
+          <SheetFacts
+            facts={facts.map(([label, value]) => [label, [value].flat().map((line, index) => <div key={`${index}-${line}`}>{line}</div>)] as const)}
+          />
+        </SheetCard>
+        <SheetCard
+          heading="about-licence-title"
+          title="Licence"
+          tab="Licence"
+          about="You may modify and redistribute Orbis under the GNU GPL v3. Orbis comes without warranty."
+          action={
+            <>
+              <Button asChild>
+                <a href="https://github.com/twentylines/orbis" target="_blank" rel="noreferrer">
+                  Orbis on GitHub
+                </a>
+              </Button>
+              <Button asChild>
+                <a href="https://github.com/twentylines/orbis/blob/main/LICENSE" target="_blank" rel="noreferrer">
+                  Read licence
+                </a>
+              </Button>
+            </>
+          }
+        >
+          <p className="sheet-about">© Orbis and Runtipi contributors</p>
+        </SheetCard>
+        {user?.operator === true ? (
+          <>
+            <RecoveryAccess />
+            <SystemResetPanel />
+          </>
+        ) : null}
+      </div>
+    );
   return (
     <div className="settings-about">
       <div className="settings-about-sections">
         <section className="settings-group" aria-labelledby="about-software-title">
           <h3 id="about-software-title">Installed software</h3>
-          <InstalledVersions
-            internalBuild={build.data?.internalBuild}
-            orbis={build.isPending ? loading : build.data?.version}
-            runtipi={build.data?.runtipiCompatibility || version.current}
-            host={hostSoftware}
-          />
+          {versions}
         </section>
         <section className="settings-group" aria-labelledby="about-hardware-title">
           <h3 id="about-hardware-title">Server</h3>

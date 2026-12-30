@@ -19,7 +19,7 @@ import {
   groupOf,
   peerSchema,
 } from './cluster-state.service';
-import { accessSchema, groupSchema, newer, replicaSchema, type Replica } from './cluster-group.schema';
+import { accessSchema, groupSchema, newer, replicaSchema, separateSchema, type Replica } from './cluster-group.schema';
 import { parseSync, syncId } from './cluster-sync.schema';
 import { ClusterSyncService } from './cluster-sync.service';
 
@@ -91,6 +91,19 @@ export class ClusterGroupService implements OnModuleDestroy {
       state.access = [...(state.access ?? []).filter((item) => item.id !== id), { id, assistantFrom: value }];
     });
     return { assistantFrom: value };
+  }
+
+  /** Chooses what this server keeps for itself. What it shares again, it takes over from the others. */
+  async separate(userId: number, raw: unknown) {
+    await this.owner(userId);
+    const separate = [...new Set(parseSync(separateSchema, raw))];
+    await this.state.transaction((state) => {
+      if (groupOf(state).arrangement !== 'equal') throw new ConflictException('Only equal servers share their settings.');
+      state.separate = separate;
+    });
+    this.retry.clear();
+    void this.tick();
+    return { separate };
   }
 
   async address(userId: number, body: Record<string, unknown>) {

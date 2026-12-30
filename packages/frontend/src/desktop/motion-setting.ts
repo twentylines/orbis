@@ -1,3 +1,5 @@
+export const themeMoves = () => typeof document !== 'undefined' && document.documentElement.dataset.orbisMotion === 'theme';
+
 /** With "theme" the active theme moves things itself, so Orbis does not. */
 export function prefersReducedMotion() {
   const motion = typeof document === 'undefined' ? undefined : document.documentElement.dataset.orbisMotion;

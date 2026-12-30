@@ -96,7 +96,7 @@ export function ThemeColourSetting({ theme, scheme }: { theme: InstalledTheme; s
   if (!decided.has('palette')) return null;
   const isCopy = isThemeCopy(theme);
   return (
-    <SettingCard title="Theme colours">
+    <SettingCard title="Theme colours" tab="Themes">
       {isCopy ? (
         <>
           <CopyColours key={theme.id} theme={theme} />

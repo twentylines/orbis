@@ -9,6 +9,7 @@ import { AppLogo } from '@/components/app-logo/app-logo';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { useCluster } from '@/desktop/cluster';
 import { usePageFrame } from '@/desktop/page-frame';
+import { SheetPages, useSheetPages } from '@/desktop/sheet-pages';
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import type { MenuLine } from '../shell/menu-lines';
 import { drawBarPart, MenuRow } from '../shell/bar-parts';
@@ -151,17 +152,25 @@ function TableView({ node, controls, host }: { node: Table; controls: PageContro
 
 function TabsView({ node, controls, host }: { node: TabRow; controls: PageControls; host: TemplateHost }) {
   const { id, tabs, open, side } = node;
+  const panel = useRef<HTMLDivElement>(null);
+  // One tab that only holds a whole page of Orbis: the parts of that page are the tabs.
+  const sheet = useSheetPages(panel, tabs.length === 1 && node.children.length === 1 && node.children[0]?.type === 'module');
   return (
     <Tabs.Root
       className="page-tabs"
-      value={String(open)}
+      value={sheet.open ?? String(open)}
       orientation={side ? 'vertical' : 'horizontal'}
       data-side={side}
       {...own(node.classes)}
-      onValueChange={(value) => controls.openTab(id, Number(value))}
+      onValueChange={(value) => (sheet.pages ? sheet.choose(value) : controls.openTab(id, Number(value)))}
     >
       <Tabs.List part="tab.list" data-side={side}>
-        {tabs.map(({ label, icon, absent }, at) => {
+        {sheet.pages?.map((name) => (
+          <Tabs.Trigger key={name} part="tab" value={name} className="shell-control">
+            <span part="tab.label">{name}</span>
+          </Tabs.Trigger>
+        ))}
+        {(sheet.pages ? [] : tabs).map(({ label, icon, absent }, at) => {
           if (absent) return null;
           const address = icon && host.asset(icon);
           return (
@@ -177,8 +186,10 @@ function TabsView({ node, controls, host }: { node: TabRow; controls: PageContro
           );
         })}
       </Tabs.List>
-      <Tabs.Content part="tab.panel" value={String(open)}>
-        <TemplateView nodes={node.children} host={host} />
+      <Tabs.Content ref={panel} part="tab.panel" value={sheet.open ?? String(open)}>
+        <SheetPages value={sheet.context}>
+          <TemplateView nodes={node.children} host={host} />
+        </SheetPages>
       </Tabs.Content>
     </Tabs.Root>
   );

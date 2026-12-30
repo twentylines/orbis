@@ -52,6 +52,7 @@ export function ThemeSetting() {
     <>
       <SettingCard
         title="Theme"
+        tab="Themes"
         action={
           <Button asChild variant="outline">
             <Link to="/app-store?view=themes">Browse themes</Link>

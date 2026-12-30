@@ -82,6 +82,8 @@ type Props = {
   title: string;
   text: string;
   more?: string | undefined;
+  /** Nothing is saved yet, so the line says what Memory Lane does. */
+  first?: boolean | undefined;
   /** The main button and the way into the lane. */
   actions: ReactNode;
   facts: ReactNode;
@@ -89,7 +91,7 @@ type Props = {
 };
 
 /** How the backups are doing: the last Home as a picture, and beside it the time or how far the present one is. */
-export function MemoryLaneCard({ source, history, moment, visible, tone, title, text, more, actions, facts, notice }: Props) {
+export function MemoryLaneCard({ source, history, moment, visible, tone, title, text, more, first, actions, facts, notice }: Props) {
   const running = history ? workOf(history, source) : null;
   const work = useFinish(running, history?.run?.status === 'succeeded' || history?.restore?.status === 'succeeded');
   const percent = work?.percent ?? null;
@@ -102,6 +104,7 @@ export function MemoryLaneCard({ source, history, moment, visible, tone, title, 
         id="setting-memory-lane"
         className="mlc"
         data-tone={tone}
+        data-first={(first && !work) || undefined}
         data-working={work ? (percent === null ? 'soon' : '') : undefined}
         aria-label={`${MEMORY_LANE} status`}
       >

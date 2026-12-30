@@ -77,7 +77,14 @@ export function LaneJourney({ lane, journey, slot, reduced, shots: homes, fading
   );
   const added = useRef(0);
   added.current = Math.max(0, stops.findIndex((stop) => stop.kind === 'moment' && stop.moment.id === moment.id) - times.length + 1);
-  const pass = useCallback((at: number | null) => onPass(at === null ? null : at + added.current * Math.min(1, at)), [onPass]);
+  const room = useRef(added.current);
+  const pass = useCallback(
+    (at: number | null) => {
+      room.current += (added.current - room.current) * 0.12;
+      onPass(at === null ? null : at + room.current * Math.min(1, at));
+    },
+    [onPass],
+  );
 
   const name = target.app ? source.appName(target.app) : 'this server';
   const item = target.path ? baseName(target.path) : null;

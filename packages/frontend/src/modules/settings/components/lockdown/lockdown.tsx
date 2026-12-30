@@ -35,7 +35,7 @@ export function LockdownCard() {
   const end = useLockdownChange<void>(() => ask({ method: 'DELETE' }));
   if (!data?.since) return null;
   return (
-    <SettingCard id="setting-lockdown-now" title="Lockdown">
+    <SettingCard id="setting-lockdown-now" title="Lockdown" tab="Users">
       <SettingRow
         className="security-locked"
         icon={<IconLock size={22} aria-hidden="true" />}
@@ -59,7 +59,7 @@ export function LockdownSettings() {
   const { enabled, devices, keepSignedIn } = change.isPending ? change.variables : data;
   const set = (part: Partial<LockdownChoice>) => change.mutate({ enabled, devices, keepSignedIn, ...part });
   return (
-    <SettingCard id="setting-lockdown" title="Lockdown mode">
+    <SettingCard id="setting-lockdown" title="Lockdown mode" tab="Protection">
       <SettingSwitchRow
         label="Lock down after failed sign-ins"
         detail="Nobody can sign in until you end it"

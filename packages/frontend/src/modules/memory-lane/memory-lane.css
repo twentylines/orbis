@@ -140,7 +140,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   touch-action: none;
   cursor: grab;
 }
-.ml[data-dragging="1"] .ml-stage {
+.ml[data-ml-dragging="1"] .ml-stage {
   cursor: grabbing;
 }
 .ml-card {
@@ -217,7 +217,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   cursor: pointer;
 }
 .ml[data-now="1"] .ml-hit,
-.ml[data-moving="1"] .ml-hit,
+.ml[data-ml-moving="1"] .ml-hit,
 .ml:not([data-view="lane"]) .ml-hit {
   pointer-events: none;
 }
@@ -702,7 +702,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   border-radius: calc(var(--ml-radius) / var(--ml-k) * (1 - var(--ml-dive, 0)));
   transform-origin: 0 0;
 }
-.ml[data-moving="1"] .ml-inside-cam {
+.ml[data-ml-moving="1"] .ml-inside-cam {
   will-change: transform;
 }
 .ml-inside-cam::after {
@@ -896,6 +896,9 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   background: rgb(238 243 241 / 34%);
   transform: translateY(-50%);
   transform-origin: 100% 50%;
+}
+.ml[data-journey] :is(.ml-tick, .ml-lab) {
+  transition: top 0.5s ease-out;
 }
 .ml-tick[data-small] {
   width: 8px;

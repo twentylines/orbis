@@ -51,23 +51,23 @@
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-.ml-now-copy .desktop :is(.desktop-system-bar, .desktop-system-material, .desktop-dock, .desktop-dock-glass) {
+.ml-past-copy .desktop :is(.desktop-system-bar, .desktop-system-material, .desktop-dock, .desktop-dock-glass) {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-.ml-now-copy .desktop :is(.desktop-system-material, .desktop-dock-glass) {
+.ml-past-copy .desktop :is(.desktop-system-material, .desktop-dock-glass) {
   overflow: visible;
   background: var(--desktop-wallpaper-base);
   mask-image: linear-gradient(black, black);
 }
-.ml-now-copy .desktop :is(.desktop-system-material, .desktop-dock-glass)::before {
+.ml-past-copy .desktop :is(.desktop-system-material, .desktop-dock-glass)::before {
   content: "";
   position: fixed;
   inset: 0;
   background: var(--orbis-wallpaper-image, none) var(--orbis-wallpaper-position, 50% 0%) / var(--orbis-wallpaper-fit, cover) no-repeat;
   filter: blur(24px) brightness(var(--orbis-bar-brightness, 0.46));
 }
-.ml-now-copy .desktop-dock-glass::after {
+.ml-past-copy .desktop-dock-glass::after {
   content: "";
   position: absolute;
   inset: 0;

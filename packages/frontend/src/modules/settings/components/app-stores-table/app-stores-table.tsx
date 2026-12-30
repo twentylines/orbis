@@ -4,6 +4,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { DeleteAppStoreDialog } from '../delete-app-store-dialog/delete-app-store-dialog';
 import { RenameAppStoreDialog } from '../rename-app-store-dialog/rename-app-store-dialog';
 import { SettingToggleRow } from '../setting-rows/setting-rows';
+import { useThemed } from '@/modules/themes/theme-box';
 import { useAppStoreToggle } from './use-app-store-toggle';
 import './app-stores.css';
 
@@ -41,6 +42,7 @@ function StoreRow({ appStore }: { appStore: AppStore }) {
 
 export const AppStoresTable = ({ appStores }: { appStores: AppStore[] }) => {
   const list = useRef<HTMLDivElement>(null);
+  const themed = useThemed();
   // biome-ignore lint/correctness/useExhaustiveDependencies: List changes can move a focused control after dialog restoration.
   useLayoutEffect(() => {
     const active = document.activeElement;
@@ -48,7 +50,7 @@ export const AppStoresTable = ({ appStores }: { appStores: AppStore[] }) => {
       active.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   }, [appStores]);
   return (
-    <div ref={list} className="setting-rows app-stores" data-dialog-focus-fallback="" tabIndex={-1}>
+    <div ref={list} className={themed ? 'sheet-list' : 'setting-rows app-stores'} data-dialog-focus-fallback="" tabIndex={-1}>
       {appStores.map((appStore) => (
         <StoreRow key={appStore.slug} appStore={appStore} />
       ))}

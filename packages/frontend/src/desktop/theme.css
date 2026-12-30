@@ -280,8 +280,8 @@ html[data-desktop-preset="blush"] {
 }
 
 html[data-desktop-mode="dark"] {
-  --desktop-dock-tone: color-mix(in oklab, var(--desktop-accent) 92%, rgb(from var(--desktop-surface) r g b / max(alpha, 0.9)));
-  --desktop-dock-tone-ink: rgb(from var(--desktop-surface) r g b / max(alpha, 0.9));
+  --desktop-dock-tone: oklch(from var(--desktop-accent) 0.46 calc(c * 1.4) h / 0.92);
+  --desktop-dock-tone-ink: var(--desktop-chrome-ink);
   --desktop-search-menu-filter: var(--desktop-glass-chrome-filter);
   --desktop-default-chrome-filter: blur(14px) saturate(1.2);
   --desktop-menu-muted: var(--orbis-menu-muted, var(--desktop-chrome-ink));

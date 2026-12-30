@@ -9,6 +9,7 @@ import { getInstalledAppsQueryKey, getLinksQueryKey } from '@/api-client/@tansta
 import type { MyAppsDto } from '@/api-client/types.gen';
 import { readSystemColourMode } from '@/desktop/colour-mode';
 import { containerTelemetryKey } from '@/desktop/containers';
+import { clockRoom } from '@/desktop/bar-still';
 import { createDockCorner } from '@/desktop/dock-corner-motion';
 import { createDockMotion } from '@/desktop/dock-motion';
 import { dockAtRest } from '@/desktop/dock-stage';
@@ -96,6 +97,8 @@ function emptyDesktop(live: HTMLElement) {
     '.orbis-app-tray > *, .desktop > :not(.desktop-wallpaper-layer, .desktop-system-bar, .desktop-main, .desktop-dock, .theme-bar-place)',
   ))
     node.remove();
+  // The page in front may have put its own controls there.
+  desktop.querySelector('.desktop-dock-tools')?.replaceChildren();
   const name = desktop.querySelector('.desktop-dock-item[href="/dashboard"]')?.getAttribute('aria-label') ?? 'Workspace';
   const label = document.createElement('b');
   label.textContent = name;
@@ -189,7 +192,8 @@ function Past({ job, shots, source, onDone }: { job: HomeJob; shots: HomeShots; 
           const urn = /\/api\/marketplace\/apps\/([^/]+)\/image/.exec(image.src)?.[1];
           if (urn) pictureApp(image, begun.appIcon(decodeURIComponent(urn)));
         }
-      shots.keep(job, desktop);
+      const bar = made.desktop.querySelector<HTMLElement>('.desktop-system-bar');
+      shots.keep(job, desktop, bar ? clockRoom(bar) : undefined);
       begun.done();
     };
     draw().catch(() => {
@@ -227,15 +231,20 @@ function Past({ job, shots, source, onDone }: { job: HomeJob; shots: HomeShots; 
 }
 
 /** Draws the Home of every moment around the one in front, one after the other and out of sight. */
+/** How many moments around the one in front are drawn exactly as they were. */
+const NEAR = 8;
 type StageProps = {
   source: LaneSource;
   stops: readonly Stop[];
   index: number;
   shots: HomeShots;
-  travel: Spring /** A restore runs, so only its moment is drawn. */;
+  travel: Spring;
+  /** The lane flies over many moments at once. */
+  flying?: () => boolean;
+  /** A restore runs, so only its moment is drawn. */
   only?: string;
 };
-export function HomeStage({ source, stops, index, shots, travel, only }: StageProps) {
+export function HomeStage({ source, stops, index, shots, travel, flying, only }: StageProps) {
   const client = useQueryClient();
   const { preferences } = useDesktopPreferences();
   const [job, setJob] = useState<HomeJob | null>(null);
@@ -249,24 +258,28 @@ export function HomeStage({ source, stops, index, shots, travel, only }: StagePr
     const { source: from, preferences: today } = latest.current;
     const moments = from.history?.moments ?? [];
     const wanted = stops
-      .map((stop, at) => ({ stop, away: at < index ? (index - at) * 2 : at - index }))
+      // One key leads to the oldest moments, so they come right after those in sight. The others follow while the lane rests.
+      .map((stop, at) => ({ stop, at, away: at < index ? (index - at) * 2 : at - index }))
+      .map(({ stop, at, away }) => ({ stop, near: away <= NEAR, away: away > NEAR && at >= stops.length - 6 ? NEAR + 1 : away }))
       .filter(
-        (entry): entry is { stop: MomentStop; away: number } =>
-          entry.stop.kind === 'moment' && (only ? entry.stop.moment.id === only : entry.away <= 8) && !shots.exact(entry.stop.moment.id),
+        (entry): entry is { stop: MomentStop; near: boolean; away: number } =>
+          entry.stop.kind === 'moment' &&
+          (!only || entry.stop.moment.id === only) &&
+          !(entry.near || only ? shots.exact(entry.stop.moment.id) : shots.find(entry.stop.moment.id)),
       )
-      .map((entry) => ({ ...entry, lent: Number(shots.find(entry.stop.moment.id) !== undefined) }))
+      .map((entry) => ({ ...entry, lent: Number(shots.find(entry.stop.moment.id) !== undefined) + (entry.near || only ? 0 : 1) }))
       .sort((a, b) => a.lent - b.lent || a.away - b.away);
     const read = (stop: MomentStop) => {
       const near = wholeNear(stop.moment, moments);
       return near && from.readDesk ? from.readDesk(near.id).catch(() => null) : Promise.resolve(null);
     };
-    const [{ stop: next, lent } = {}, ...later] = wanted;
+    const [{ stop: next, lent, near } = {}, ...later] = wanted;
     if (!next) return;
     for (const { stop } of later.slice(0, 2)) void read(stop);
     let current = true;
     // Another time on a clock can wait until the lane rests.
     const rest = async () => {
-      while (current && lent && (Math.abs(travel.velocity) > 0.05 || Math.abs(travel.target - travel.value) > 0.01)) await frame();
+      while (current && (flying?.() || (lent && (Math.abs(travel.velocity) > 0.05 || Math.abs(travel.target - travel.value) > 0.01)))) await frame();
     };
     const known = async () => {
       const [desk] = await Promise.all([read(next), rest()]);
@@ -302,7 +315,7 @@ export function HomeStage({ source, stops, index, shots, travel, only }: StagePr
               ?.tasks.slice(0, 6)
               .map((task) => task.id) ?? []);
       const key = [layout, ...operations, ...(clock ? [at] : [])].join(' ');
-      if (shots.share(id, key) || (!lent && shots.lend(id, layout))) setRound((count) => count + 1);
+      if (shots.share(id, key) || ((!lent || !near) && shots.lend(id, layout))) setRound((count) => count + 1);
       else setJob({ id, desk: wholeNear(next.moment, moments)?.id ?? id, key, layout, at, apps, preferences: then, widgets });
     });
     return () => {

@@ -1,4 +1,4 @@
-import { RootCommands } from './root-commands';
+import { AssistantPermission, RootCommands } from './root-commands';
 import type { AssistantProgram, AssistantStatus } from '@runtipi/common/schemas/assistant';
 import { IconCheck, IconDots } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -13,7 +13,8 @@ import { requestJson } from '@/lib/dashboard-json';
 import { useRefusal } from '@/lib/use-refusal';
 import { useAppContext } from '@/context/app-context';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
-import { IntegrationHead } from '@/modules/settings/containers/integration-head';
+import { useThemed } from '@/modules/themes/theme-box';
+import { Integration } from '@/modules/settings/containers/integration-head';
 import { providerOf } from '@/modules/ask/ask-models';
 import { ProviderMark } from '@/modules/widgets/provider-mark';
 import { type CSSProperties, type ReactNode, useEffect, useId, useRef, useState } from 'react';
@@ -95,6 +96,7 @@ export function AssistantSettings() {
   const [retrying, setRetrying] = useState('');
   const turn = useRef(0);
   const refused = useRefusal();
+  const themed = useThemed();
   const status = useQuery({ ...assistantStatus, enabled: useWindowVisible() });
   const refresh = () => client.invalidateQueries({ queryKey: assistantStatus.queryKey });
   const change = useMutation({
@@ -202,7 +204,7 @@ export function AssistantSettings() {
         button('Sign in', () => signIn(own))
       ) : offered ? (
         button('Install', setUp, active)
-      ) : state === 'ready' ? (
+      ) : state === 'ready' && !themed ? (
         <span className="assistant-ready">
           <IconCheck size={16} aria-hidden="true" /> {states.ready}
         </span>
@@ -264,24 +266,30 @@ export function AssistantSettings() {
   };
 
   return (
-    <section part="section" id="setting-assistant" className="integration assistant-settings" aria-labelledby="assistant-heading">
-      <IntegrationHead
-        id="assistant-heading"
-        icon={<OrbisLogo size={24} plain />}
-        title="Orbis Agent"
-        about="Manages your server for you: installs, updates and repairs apps, changes settings and answers questions."
-      >
-        <div className="assistant-switch">
-          {status.isPending && !enabled ? <span className="assistant-checking">Checking…</span> : null}{' '}
-          <Switch
-            aria-labelledby="assistant-heading"
-            aria-describedby="assistant-heading-about"
-            checked={enabled}
-            disabled={!data || change.isPending}
-            onCheckedChange={(on) => change.mutate(on)}
-          />
-        </div>{' '}
-      </IntegrationHead>
+    <Integration
+      id="setting-assistant"
+      heading="assistant-heading"
+      className="assistant-settings"
+      icon={<OrbisLogo size={24} plain />}
+      title="Orbis Agent"
+      about="Manages your server for you: installs, updates and repairs apps, changes settings and answers questions."
+      tab="Agent"
+      check
+      control={
+        <>
+          <div className="assistant-switch">
+            {status.isPending && !enabled ? <span className="assistant-checking">Checking…</span> : null}{' '}
+            <Switch
+              aria-labelledby="assistant-heading"
+              aria-describedby="assistant-heading-about"
+              checked={enabled}
+              disabled={!data || change.isPending}
+              onCheckedChange={(on) => change.mutate(on)}
+            />
+          </div>{' '}
+        </>
+      }
+    >
       {change.error ? <InlineFeedback>{change.error.message}</InlineFeedback> : null}
       <Grow open={enabled || problem !== undefined || retrying === 'all'} step="tools" className="assistant-tools">
         <div className="assistant-body" data-arriving={change.isSuccess || undefined}>
@@ -289,24 +297,19 @@ export function AssistantSettings() {
             <Problem text={problem ?? 'No AI tool was found on this server.'}>{tryAgain('all')}</Problem>
           ) : (
             <>
-              <ul className="integration-list" aria-label="AI tools" aria-busy={programs === expected || undefined}>
+              <ul className={themed ? 'sheet-lines' : 'integration-list'} aria-label="AI tools" aria-busy={programs === expected || undefined}>
                 {programs.map(row)}
               </ul>
               {permissions.map(({ kind, name, about }) => (
                 <Grow key={kind} open={(kind === 'full' ? data?.allowsFull : data?.allowsUnattended) === true}>
-                  <div className="assistant-permission">
-                    <div>
-                      <strong id={`${id}-${kind}`}>{name}</strong>
-                      <small id={`${id}-${kind}-about`}>{about}</small>
-                    </div>
-                    <Switch
-                      aria-labelledby={`${id}-${kind}`}
-                      aria-describedby={`${id}-${kind}-about`}
-                      checked
-                      disabled={forbid.isPending}
-                      onCheckedChange={() => forbid.mutate(kind)}
-                    />
-                  </div>
+                  <AssistantPermission
+                    id={`${id}-${kind}`}
+                    name={name}
+                    about={about}
+                    checked
+                    disabled={forbid.isPending}
+                    onChange={() => forbid.mutate(kind)}
+                  />
                 </Grow>
               ))}
               <RootCommands />
@@ -341,6 +344,6 @@ export function AssistantSettings() {
       >
         {removing && manage.error ? manage.error.message : 'Its sign-in on this server is removed too.'}
       </ConfirmDialog>
-    </section>
+    </Integration>
   );
 }

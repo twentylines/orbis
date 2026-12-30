@@ -16,7 +16,7 @@ import { useGeneralSettingToggle } from '../hooks/use-general-setting-toggles';
 function Visitors() {
   const guests = useGeneralSettingToggle('guest-dashboard', true);
   return (
-    <SettingCard title="Visitors">
+    <SettingCard title="Visitors" tab="Advanced">
       <SettingToggleRow id="setting-guestDashboard" toggle={guests} label="Guest dashboard" detail="Shows chosen apps without signing in">
         {guests.checked ? (
           <Button asChild variant="outline">
@@ -33,7 +33,7 @@ export function SecurityContainer({ totpEnabled, username }: { totpEnabled: bool
   return (
     <div className="setting-cards">
       {user.operator ? <LockdownCard /> : null}
-      <SettingCard title="Sign-in">
+      <SettingCard title="Sign-in" tab="Users">
         <UsernameRow username={username} />
         <PasswordRow />
         <TwoFactorRow totpEnabled={totpEnabled} />

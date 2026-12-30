@@ -9,6 +9,8 @@ const patience = 1500;
 const slowest = 10_000;
 
 const idOf = ({ dataset }: HTMLElement) => dataset.window ?? (dataset.appWindow && `app:${dataset.appWindow}`);
+/** A pointer that pulls a window out of its place carries the window itself. */
+const carried = ({ dataset }: HTMLElement) => dataset.dragging !== undefined || dataset.gesturing !== undefined;
 const allWindows = () =>
   [...document.querySelectorAll<HTMLElement>('[part~="window"]')].flatMap((element) => {
     const id = idOf(element);
@@ -82,7 +84,7 @@ export function followWindows({ window: shape, ms }: Motion): () => void {
         changed.push(() => (after.shown ? fly(id, element, button(id), after.box, 'opening') : fly(id, element, before.box, button(id), 'closing')));
       } else if (after.shown && before.maximised !== after.maximised) {
         seen.set(id, after);
-        changed.push(() => fly(id, element, before.box, after.box, after.maximised ? 'opening' : 'closing'));
+        if (!carried(element)) changed.push(() => fly(id, element, before.box, after.box, after.maximised ? 'opening' : 'closing'));
       }
     }
     for (const id of seen.keys())

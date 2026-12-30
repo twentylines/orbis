@@ -149,6 +149,11 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
       const value = values[category];
       const hash = syncHash(value);
       const prior = replica[category];
+      if (state.separate?.includes(category)) {
+        // The lowest one, so what the others have counts more once this server shares it again.
+        replica[category] = { counter: 0, author: state.id, hash, value };
+        continue;
+      }
       const local = prior?.hash === hash ? prior : { counter: (prior?.counter ?? 0) + 1, author: state.id, hash, value };
       replica[category] = local;
       const next = incoming[category];
@@ -182,7 +187,7 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
         if (changes[key] && next) replica[key] = { ...next, hash: syncHash(saved[key]) };
       }
     }
-    return structuredClone(replica);
+    return structuredClone(Object.fromEntries(Object.entries(replica).filter(([key]) => !state.separate?.some((own) => own === key)))) as Replica;
   }
 
   private token(cluster: ClusterState, stored: SyncStoreState, category: SyncCategory, value: unknown) {

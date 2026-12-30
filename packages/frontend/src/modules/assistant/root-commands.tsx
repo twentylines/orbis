@@ -1,3 +1,5 @@
+import { SheetRow } from '@/modules/settings/components/setting-rows/sheet-rows';
+import { useThemed } from '@/modules/themes/theme-box';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useId, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
@@ -40,19 +42,14 @@ export function RootCommands({ children }: { children?: ReactNode }) {
   return (
     <>
       {children ? null : (
-        <div className="assistant-permission">
-          <div>
-            <strong id={id}>Commands as root</strong>
-            <small id={`${id}-about`}>In Full access, you approve each command. It can break the server.</small>
-          </div>
-          <Switch
-            aria-labelledby={id}
-            aria-describedby={`${id}-about`}
-            checked={data.allowsRoot}
-            disabled={busy}
-            onCheckedChange={(on) => (on ? setEditing(true) : void change())}
-          />
-        </div>
+        <AssistantPermission
+          id={id}
+          name="Commands as root"
+          about="In Full access, you approve each command. It can break the server."
+          checked={data.allowsRoot}
+          disabled={busy}
+          onChange={(on) => (on ? setEditing(true) : void change())}
+        />
       )}
       {children || editing ? (
         <form
@@ -85,5 +82,48 @@ export function RootCommands({ children }: { children?: ReactNode }) {
       ) : null}
       {problem ? <InlineFeedback>{problem}</InlineFeedback> : null}
     </>
+  );
+}
+
+export function AssistantPermission({
+  id,
+  name,
+  about,
+  checked,
+  disabled,
+  onChange,
+}: {
+  id: string;
+  name: string;
+  about: string;
+  checked: boolean;
+  disabled: boolean;
+  onChange: (on: boolean) => void;
+}) {
+  const themed = useThemed();
+  const control = (
+    <Switch
+      id={`${id}-switch`}
+      aria-labelledby={id}
+      aria-describedby={themed ? `${id}-detail` : `${id}-about`}
+      checked={checked}
+      disabled={disabled}
+      onCheckedChange={onChange}
+    />
+  );
+  if (themed)
+    return (
+      <SheetRow check label={name} labelId={id} htmlFor={`${id}-switch`} detail={about}>
+        {control}
+      </SheetRow>
+    );
+  return (
+    <div className="assistant-permission">
+      <div>
+        <strong id={id}>{name}</strong>
+        <small id={`${id}-about`}>{about}</small>
+      </div>
+      {control}
+    </div>
   );
 }

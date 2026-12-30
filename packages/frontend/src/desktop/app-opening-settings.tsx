@@ -54,7 +54,7 @@ export function AppOpeningSettings() {
   const apps = useQuery(getInstalledAppsOptions());
   const shown = apps.data?.installed.filter(({ info }) => !info.no_gui) ?? [];
   return (
-    <SettingCard id="app-opening-heading" title="Opening apps">
+    <SettingCard id="app-opening-heading" title="Opening apps" tab="Apps">
       <SettingChoiceRow
         label="Open apps"
         detail="Some apps always need a tab, and so do phones"

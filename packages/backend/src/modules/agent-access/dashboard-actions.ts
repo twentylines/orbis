@@ -1,3 +1,4 @@
+import { sharedSettings } from '@runtipi/common/schemas/cluster';
 import type { ToolInput } from './agent-input';
 
 export type Action = {
@@ -130,6 +131,17 @@ export const dashboardActions: Record<string, Action> = {
     '/cluster/arrangement',
     { arrangement: choice('main', 'equal'), mainId: text, replaceLostMain: text },
     { ...dashboard, required: ['arrangement'] },
+  ),
+  cluster_separate_settings: put(
+    '/cluster/separate',
+    {
+      separate: {
+        type: 'array',
+        items: choice(...sharedSettings),
+        description: 'What this server keeps for itself among equal servers. The rest is shared.',
+      },
+    },
+    { ...dashboard, required: ['separate'] },
   ),
   cluster_address: put('/cluster/address', { url: text }, dashboard),
   cluster_assistant_access: put('/cluster/servers/:id/assistant', { assistantFrom: choice('nobody', 'ask', 'all') }, human),

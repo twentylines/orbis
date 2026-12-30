@@ -14,7 +14,9 @@ import { TimeField, useTimeField } from '@/components/ui/TimeField/TimeField';
 import { ChosenServer, useCluster, type ClusterServer } from '@/desktop/cluster';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { copyText } from '@/lib/clipboard';
-import { useOwnTheme } from '@/modules/themes/active-look';
+import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
+import { useThemed } from '@/modules/themes/theme-box';
+import { SheetCard, SheetRow } from '@/modules/settings/components/setting-rows/sheet-rows';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import { accountProblem, BackupAccountFields, type AccountProblem } from '../system-backups/backup-account-fields';
 import { readRecoveryKey, type HistorySchedule, type HistorySnapshot } from '../history/history-api';
@@ -23,7 +25,6 @@ import { useMemoryLaneOpener } from './enter-memory-lane';
 import { acceptsSameDisk, sameDisk, shapeOf, type SameDisk, type SameDiskEvent } from './lane-model';
 import { ago, dayLabel, nextLabel, recoveryKeyText, restoreSubject, scheduleLabel, serverClock, size, time, whyLabel } from './lane-words';
 import { MemoryLaneCard, type Tone } from './memory-lane-card';
-import { MemoryLaneTile } from './memory-lane-icon';
 import { MEMORY_LANE } from './memory-lane-name';
 import { LaneServers } from './lane-servers';
 import { useOrbisLaneSource, usePairedLaneSource } from './orbis-lane-source';
@@ -119,9 +120,10 @@ export function MemoryLaneSettings({ bring }: { bring: ReactNode }) {
 
 function LaneOfServer({ bring }: { bring: ReactNode }) {
   const server = useCluster().selectedServer;
+  const themed = useThemed();
   if (useAppContext().user?.operator !== true) return null;
   return (
-    <div className="mls">
+    <div className={themed ? 'setting-cards' : 'mls'}>
       <LaneServers />
       {server && !server.local ? <PairedLane key={server.id} server={server} /> : <OwnLane bring={bring} />}
     </div>
@@ -140,7 +142,7 @@ function Lane({ source, bring }: { source: LaneSource; bring?: ReactNode }) {
   const { operator, server } = source;
   const query = useHistory(visible && operator, server?.id);
   const actions = useHistoryActions(server?.id);
-  const themed = Boolean(useOwnTheme());
+  const themed = useThemed();
   const { open, lane } = useMemoryLaneOpener(source);
   const [fold, setFold] = useState<Fold | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -242,15 +244,16 @@ function Lane({ source, bring }: { source: LaneSource; bring?: ReactNode }) {
     const last = moments[0];
     const when = last ? ago(last.at) : 'no backup yet';
     const title = when.charAt(0).toUpperCase() + when.slice(1);
-    if (history.keySaved === false) return { tone: undefined, title, text: 'The recovery key is not saved yet.' };
-    const next = history.next ? nextLabel(history.next) : undefined;
     if (!last)
       return {
         tone: undefined,
         title,
-        line: next ? `First one ${next}` : place.folder ? undefined : 'Saves your apps, their data and your Home',
-        text: place.folder ? 'Nothing saved on this disk yet' : 'Nothing saved yet',
+        line: 'Go back to any day, with your apps, their data and your Home',
+        text: 'Saves your apps, their data and your Home, so you can go back to any day.',
+        first: true,
       };
+    if (history.keySaved === false) return { tone: undefined, title, text: 'The recovery key is not saved yet.' };
+    const next = history.next ? nextLabel(history.next) : undefined;
     return {
       tone: undefined,
       title,
@@ -282,7 +285,7 @@ function Lane({ source, bring }: { source: LaneSource; bring?: ReactNode }) {
   const progress =
     history?.run?.status === 'running' ? history.run.percent : history?.restore?.status === 'running' ? history.restore.percent : undefined;
 
-  const chip = (id: Fold, label: string, Icon: typeof IconClock, amber = false) => (
+  const _chip = (id: Fold, label: string, Icon: typeof IconClock, amber = false) => (
     <Button
       size="sm"
       variant="outline"
@@ -340,55 +343,61 @@ function Lane({ source, bring }: { source: LaneSource; bring?: ReactNode }) {
   return (
     <>
       {themed ? (
-        <section id="setting-memory-lane" className="mls-pin" data-tone={status.tone} aria-label={`${MEMORY_LANE} status`}>
-          <div className="mls-row">
-            <MemoryLaneTile size={32} />
-            <h2 className="mls-title">{MEMORY_LANE}</h2>
-            <p className="mls-sentence" aria-live="polite">
-              {status.tone ? <IconAlertTriangle size={16} className="mls-glyph" aria-hidden="true" /> : null}
-              <span className="mls-text">
-                <span className="mls-main">{status.text}</span>
-                {status.tail ? <span className="mls-tail">{status.tail}</span> : null}
-              </span>
-              {status.value ? <span className="mls-value">{status.value}</span> : null}
-            </p>
-            {primary}
-          </div>
+        <SheetCard
+          id="setting-memory-lane"
+          heading={`${foldId}-status`}
+          title="Backup status"
+          tab="Backup"
+          action={
+            <>
+              <Button data-ml-enter="" disabled={!history || moments.length === 0} onClick={(event) => open(null, event.currentTarget)}>
+                Restore…
+              </Button>
+              {primary}
+            </>
+          }
+        >
+          <p className="sheet-about" aria-live="polite">
+            {status.text}
+            {status.tail}
+            {status.value ? ` ${status.value}` : null}
+          </p>
+          {progress === undefined ? null : <RecoveryProgressBar label="Backup progress" percentage={progress ?? undefined} />}
           {result}
-          <div className="mls-row mls-status">
-            <Button
-              size="sm"
-              variant="outline"
-              className="ml-enter"
-              data-ml-enter=""
-              disabled={!history || moments.length === 0}
-              onClick={(event) => open(null, event.currentTarget)}
-            >
-              <MemoryLaneTile size={18} />
-              <span>Enter {MEMORY_LANE}</span>
-            </Button>
-            {history ? (
-              <>
-                {chip('place', placeLabel(history), placeIcon, amberPlace)}
-                {chip('schedule', `${scheduleLabel(history.schedule)}${zone && history.schedule.every !== 'never' ? ` ${zone}` : ''}`, IconClock)}
-                {history.locked
-                  ? chip('key', 'Locked · needs key', IconLock, true)
-                  : history.keySaved === null
-                    ? null
-                    : chip('key', history.keySaved ? 'Recovery key' : 'Key not saved', IconKey, !history.keySaved)}
-              </>
-            ) : null}
-          </div>
-          {progress === undefined ? null : (
-            <div className="mls-track" aria-hidden="true">
-              <div
-                className="mls-bar"
-                data-unknown={progress === null ? '' : undefined}
-                style={progress === null ? undefined : { width: `${progress}%` }}
-              />
-            </div>
-          )}
-        </section>
+          {history ? (
+            <>
+              <SheetRow label="Saved on" labelId={`${foldId}-place`} detail={placeLabel(history)}>
+                {server ? null : (
+                  <Button aria-haspopup="dialog" aria-describedby={`${foldId}-place-detail`} onClick={() => setFold('place')}>
+                    Change…
+                  </Button>
+                )}
+              </SheetRow>
+              <SheetRow
+                label="Schedule"
+                labelId={`${foldId}-schedule`}
+                detail={`${scheduleLabel(history.schedule)}${zone && history.schedule.every !== 'never' ? ` ${zone}` : ''}`}
+              >
+                <Button aria-haspopup="dialog" aria-describedby={`${foldId}-schedule-detail`} onClick={() => setFold('schedule')}>
+                  Change…
+                </Button>
+              </SheetRow>
+              {!history.locked && history.keySaved === null ? null : (
+                <SheetRow
+                  label="Recovery key"
+                  labelId={`${foldId}-key`}
+                  detail={history.locked ? 'Needed to unlock the backups' : history.keySaved ? 'Saved' : 'Not saved yet'}
+                >
+                  {server ? null : (
+                    <Button aria-haspopup="dialog" aria-describedby={`${foldId}-key-detail`} onClick={() => setFold('key')}>
+                      {history.locked ? 'Unlock…' : 'Show…'}
+                    </Button>
+                  )}
+                </SheetRow>
+              )}
+            </>
+          ) : null}
+        </SheetCard>
       ) : (
         <MemoryLaneCard
           source={source}
@@ -399,6 +408,7 @@ function Lane({ source, bring }: { source: LaneSource; bring?: ReactNode }) {
           title={status.title}
           text={status.line ?? status.text}
           more={status.more}
+          first={status.first}
           actions={
             <>
               {main ? (
@@ -480,7 +490,45 @@ function Lane({ source, bring }: { source: LaneSource; bring?: ReactNode }) {
         </>
       ) : null}
 
-      {history ? (
+      {history && themed ? (
+        <SheetCard heading={`${foldId}-moments`} title="Backups" tab="Backups">
+          {moments.length ? (
+            <div part="table" className="sheet-table">
+              <table>
+                <thead part="table.head">
+                  <tr>
+                    {['Date', 'Kind', 'Size'].map((name) => (
+                      <th key={name} scope="col">
+                        <span part="table.sort">{name}</span>
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody>
+                  {moments.map((moment) => (
+                    <tr key={moment.id} part="row">
+                      <td part="table.cell">
+                        <button
+                          type="button"
+                          className="sheet-link"
+                          disabled={!source.operator}
+                          onClick={(event) => open(null, event.currentTarget, moment.id)}
+                        >
+                          {dayLabel(moment.at)} {time(moment.at)}
+                        </button>
+                      </td>
+                      <td part="table.cell">{whyLabel(moment, source.appName)}</td>
+                      <td part="table.cell">{moment.addedBytes === null ? '' : size(moment.addedBytes)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="sheet-about">No backups yet.</p>
+          )}
+        </SheetCard>
+      ) : history ? (
         <section className="mls-moments" aria-labelledby={`${foldId}-moments`}>
           <header className="mls-moments-head">
             <h2 id={`${foldId}-moments`}>Moments</h2>

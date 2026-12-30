@@ -85,7 +85,7 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
     return (
       <MemoryLaneSettings
         bring={
-          <SettingCard title="Import and export">
+          <SettingCard title="Import and export" tab="Transfer">
             <SettingsFile />
             <Suspense fallback={null}>
               <HostTransferPanel />

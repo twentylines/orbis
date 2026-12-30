@@ -224,6 +224,7 @@ export function useAppWindowGeometry({
     bounds,
     preview,
     gestureKind,
+    pulledLoose: mode !== 'floating' && gestureKind === 'move' && draft !== null,
     keyboard,
     beginKeyboard: begin,
     restoreFloating: () => {

@@ -34,7 +34,7 @@ import { useAppWindowGeometry } from './app-window-geometry';
 import { canSplitAppWindows, splitAppBounds, type AppWindowMode, type ResizeEdge } from './app-window-layout';
 import type { AppWindow as WindowState } from './app-window-state';
 import type { WindowArea } from './window-geometry';
-import { prefersReducedMotion } from './motion-setting';
+import { prefersReducedMotion, themeMoves } from './motion-setting';
 import { dockMotionDuration, sectionMotionTiming } from './section-motion-geometry';
 import { useAppEmbedding, useAppEmbeddingAlternatives } from './app-embedding';
 import { useDesktopPreferences } from './preferences';
@@ -203,6 +203,7 @@ export function AppWindow({
     place: capturePlacement,
     onDetachChange,
   });
+  const filling = mode === 'maximized' && !geometry.pulledLoose;
   const hidden = !desktop || status === 'minimized';
   const busy = status === 'minimizing' || status === 'closing';
   const flightReady = status !== 'minimizing' || trayReady;
@@ -234,7 +235,7 @@ export function AppWindow({
     const end = status === 'minimizing' ? motion.current.trayTarget() : undefined;
     if (prefersReducedMotion()) {
       if (status === 'closing') motion.current.onRemoved();
-      if (status === 'closing' || !element.animate) {
+      if (status === 'closing' || !element.animate || themeMoves()) {
         if (status === 'minimizing') motion.current.onMinimized();
         return;
       }
@@ -454,7 +455,7 @@ export function AppWindow({
         data-app-window={request.urn}
         data-dock-scroll-ignore
         data-mode={mode}
-        data-maximised={mode === 'maximized' || undefined}
+        data-maximised={filling || undefined}
         data-moving={geometry.gestureKind === 'move' || undefined}
         data-active={active}
         data-gesturing={geometry.gestureKind || undefined}
@@ -617,7 +618,7 @@ export function AppWindow({
             <Button
               part="window.button.maximise"
               data-active={active}
-              data-maximised={mode === 'maximized' || undefined}
+              data-maximised={filling || undefined}
               className="app-launcher-close"
               size="icon"
               aria-label={mode === 'maximized' ? 'Restore app window size' : 'Maximize app window'}

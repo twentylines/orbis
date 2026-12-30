@@ -9,6 +9,9 @@ export type ClusterChange = {
   mainId?: string;
   replaceLostMain?: string;
 };
+/** What equal servers have in common, unless one of them keeps its own. */
+export const sharedSettings = ['customisation', 'theme', 'orbis-updates', 'app-updates', 'schedules'] as const;
+export type SharedSetting = (typeof sharedSettings)[number];
 export type ClusterAssistantAccess = { assistantFrom: AssistantFrom };
 export const serverPictures = [
   'server',
@@ -55,6 +58,8 @@ export type ClusterDescription = {
   role: 'standalone' | 'admin' | 'member';
   arrangement: ClusterArrangement;
   mainId: string | null;
+  /** What this server keeps for itself among equal ones. */
+  separate?: SharedSetting[];
   address?: string;
   admin?: { id: string; name: string; pairing: string; apps?: boolean; assistantFrom: AssistantFrom; look?: ServerLook };
   servers: ClusterServer[];

@@ -63,6 +63,23 @@ test('the title bar flies from what was pressed, to the taskbar and back', async
   expect(ghost()).toBeNull();
 });
 
+test('a window that is pulled out of its full size follows the pointer and flies nowhere', async () => {
+  const frame = add(windowOf('page:store'), box(0, 0, 1280, 20));
+  frame.dataset.maximised = 'true';
+  await settled();
+  animate.mockReset();
+  frame.dataset.dragging = 'true';
+  delete frame.dataset.maximised;
+  await settled();
+  delete frame.dataset.dragging;
+  at(frame.firstElementChild as HTMLElement, box(300, 200, 600, 20));
+  await settled();
+  expect(flown()).toEqual([]);
+  frame.dataset.maximised = 'true';
+  await settled();
+  expect(flown()).toHaveLength(1);
+});
+
 test('nothing flies for a restored window, several at once, or somebody who asked for less motion', async () => {
   const [first, second] = [add(windowOf('page:store'), box(0, 0, 9, 9)), add(windowOf('page:apps'), box(0, 0, 9, 9))];
   await settled();

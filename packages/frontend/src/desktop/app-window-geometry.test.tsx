@@ -39,18 +39,23 @@ function Window() {
   });
   return (
     <div ref={target}>
-      <output>{JSON.stringify({ mode, bounds: geometry.bounds, gesture: geometry.gestureKind, preview: geometry.preview })}</output>
+      <output>
+        {JSON.stringify({ mode, bounds: geometry.bounds, gesture: geometry.gestureKind, preview: geometry.preview, loose: geometry.pulledLoose })}
+      </output>
       <button type="button" onClick={() => place(mode === 'floating' ? 'maximized' : 'floating')}>
         Maximise
       </button>
       <button type="button" {...geometry.resize('e')} onKeyDown={geometry.keyboard}>
         Edge
       </button>
+      <button type="button" onKeyDown={geometry.keyboard} onClick={() => geometry.beginKeyboard('move')}>
+        Title
+      </button>
     </div>
   );
 }
 const state = () => JSON.parse(screen.getByRole('status').textContent ?? '');
-const resting = { mode: 'floating', bounds: start, gesture: null, preview: null };
+const resting = { mode: 'floating', bounds: start, gesture: null, preview: null, loose: false };
 
 test('a maximised window is exactly the area, and restoring leaves nothing of a gesture behind', () => {
   render(<Window />);
@@ -84,4 +89,20 @@ test('a finished resize keeps its size and lets go of the pointer', () => {
   fireEvent.pointerUp(edge, { pointerId: 7 });
   expect(state()).toEqual({ ...resting, bounds: { ...start, width: 860 } });
   expect(held.size).toBe(0);
+});
+
+test('a maximised window counts as loose from the first movement, until it is let go or put back', () => {
+  render(<Window />);
+  fireEvent.click(screen.getByRole('button', { name: 'Maximise' }));
+  const title = screen.getByRole('button', { name: 'Title' });
+  fireEvent.click(title);
+  expect(state()).toMatchObject({ mode: 'maximized', gesture: 'move', loose: false });
+  fireEvent.keyDown(title, { key: 'ArrowDown' });
+  expect(state()).toMatchObject({ mode: 'maximized', loose: true });
+  fireEvent.keyDown(title, { key: 'Escape' });
+  expect(state()).toEqual({ ...resting, mode: 'maximized', bounds: area });
+  fireEvent.click(title);
+  fireEvent.keyDown(title, { key: 'ArrowDown' });
+  fireEvent.keyDown(title, { key: 'Enter' });
+  expect(state()).toMatchObject({ mode: 'floating', gesture: null, loose: false });
 });

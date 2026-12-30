@@ -55,7 +55,7 @@
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
 .setting-row[data-field] {
-  grid-template-columns: minmax(0, 1fr) minmax(0, var(--setting-control, 20rem));
+  grid-template-columns: minmax(0, 1fr) minmax(0, min(var(--setting-control, 20rem), 56%));
 }
 :root:not([data-orbis-theme]) .setting-row {
   padding: 12px 12px 12px 16px;

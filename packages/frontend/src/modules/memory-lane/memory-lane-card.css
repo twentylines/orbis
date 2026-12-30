@@ -177,7 +177,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mlc[data-tone] .mlc-line > span {
+.mlc:is([data-tone], [data-first]) .mlc-line > span {
   white-space: normal;
 }
 .mlc-more::before {

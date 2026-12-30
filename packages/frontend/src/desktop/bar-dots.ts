@@ -67,7 +67,10 @@ export class DotDisplay {
   /** New columns push the others aside, as many to the left and to the right as needed. */
   private parting: { first: number; count: number; left: number; right: number; at: Spring } | undefined;
 
-  constructor(private readonly canvas: HTMLCanvasElement) {}
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    private readonly given?: string,
+  ) {}
 
   resize(width: number, height: number) {
     const density = Math.max(2, window.devicePixelRatio || 1);
@@ -108,7 +111,7 @@ export class DotDisplay {
 
   show(picture: DotPicture, now = prefersReducedMotion()) {
     this.picture = picture;
-    this.ink = getComputedStyle(this.canvas).color || this.ink;
+    this.ink = this.given || getComputedStyle(this.canvas).color || this.ink;
     const room = this.aim.right - this.aim.left;
     const drawn = picture.sign
       ? dotSigns[picture.sign]

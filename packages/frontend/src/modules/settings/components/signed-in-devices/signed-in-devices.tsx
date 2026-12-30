@@ -102,7 +102,7 @@ export function LockedDevicesCard() {
   const unlock = useDeviceChange((id: string) => ask(`${url}/locked/${id}`, { method: 'DELETE' }));
   if (!data?.locked.length) return null;
   return (
-    <SettingCard id="setting-locked-devices" title="Locked devices">
+    <SettingCard id="setting-locked-devices" title="Locked devices" tab="Devices">
       {data.locked.map((device) => {
         const Icon = isHandheld(device.agent) ? IconDeviceMobile : IconDeviceDesktop;
         const name = deviceName(device.agent);
@@ -149,6 +149,7 @@ export function SignedInDevicesCard() {
     <SettingCard
       id="setting-devices"
       title="Signed-in devices"
+      tab="Devices"
       action={
         others > 1 ? (
           <Button type="button" variant="outline" loading={waiting === null} disabled={change.isPending} onClick={() => change.mutate(null)}>

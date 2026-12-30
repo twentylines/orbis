@@ -146,6 +146,7 @@ export const PageWindow = memo(function PageWindow({
     place: (mode) => workspace.maximise(id, mode === 'maximized'),
     onDetachChange: () => undefined,
   });
+  const filling = maximised && !geometry.pulledLoose;
   const { x, y, width, height } = geometry.bounds;
   const put = useRef(geometry.put);
   put.current = geometry.put;
@@ -187,7 +188,7 @@ export const PageWindow = memo(function PageWindow({
     active,
     small,
     fills,
-    maximised,
+    maximised: filling,
     look: own,
     handle: geometry.move,
     body,
@@ -217,7 +218,7 @@ export const PageWindow = memo(function PageWindow({
         data-page={category ? `${page}.${category}` : page}
         data-window={stackId(id)}
         data-active={active}
-        data-maximised={maximised || undefined}
+        data-maximised={filling || undefined}
         data-fills={fills || undefined}
         data-dragging={geometry.gestureKind !== null || undefined}
         hidden={minimised}

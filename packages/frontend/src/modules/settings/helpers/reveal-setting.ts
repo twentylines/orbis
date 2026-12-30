@@ -1,3 +1,4 @@
+import { openSheetPage } from '@/desktop/sheet-pages';
 import type { SettingEntry } from './settings-catalogue';
 
 const controls = 'input:not([type="hidden"]):not([disabled]), button:not([disabled]), textarea:not([disabled]), [tabindex="0"]';
@@ -57,6 +58,10 @@ export function holdSetting(root: HTMLElement, entry: SettingEntry): () => void 
 }
 
 export function revealSetting(root: HTMLElement, entry: SettingEntry, reduced: boolean): boolean {
+  root
+    .querySelector(`[id="${entry.anchor}"]`)
+    ?.closest('[data-sheet-page][hidden]')
+    ?.dispatchEvent(new Event(openSheetPage, { bubbles: true }));
   const found = findSetting(root, entry);
   if (!found) return false;
   const { target, section, focus, surface } = found;

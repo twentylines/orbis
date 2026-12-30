@@ -22,6 +22,8 @@ export function ProgressNumber({ value: exact, className }: { value: number; cla
   const value = Math.floor(exact);
   const element = useRef<HTMLSpanElement>(null);
   const shown = useRef<number | null>(null);
+  /** Kept between two numbers, so counting on never starts from a standstill. */
+  const speed = useRef(0);
   const reduced = useReducedMotion();
   useLayoutEffect(() => {
     const digits = [...(element.current?.querySelectorAll<HTMLElement>('i') ?? [])];
@@ -35,13 +37,22 @@ export function ProgressNumber({ value: exact, className }: { value: number; cla
       });
     };
     // A backup that starts again counts from the beginning.
-    if (reduced || shown.current === null || value < shown.current) return draw(value);
+    if (reduced || shown.current === null || value < shown.current) {
+      speed.current = 0;
+      return draw(value);
+    }
     let last = performance.now();
+    const pull = value >= 100 ? 9 : 5;
     let frame = requestAnimationFrame(function step(now) {
-      const at = shown.current ?? value;
-      const next = at + (value - at) * (1 - Math.exp(-frameSeconds(now, last) * (value >= 100 ? 7 : 2.4)));
+      const seconds = frameSeconds(now, last);
       last = now;
-      if (value - next < 0.02) return draw(value);
+      const at = shown.current ?? value;
+      speed.current += (pull * pull * (value - at) - 2 * pull * speed.current) * seconds;
+      const next = Math.min(value, at + speed.current * seconds);
+      if (value - next < 0.01) {
+        speed.current = 0;
+        return draw(value);
+      }
       draw(next);
       frame = requestAnimationFrame(step);
     });

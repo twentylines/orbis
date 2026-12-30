@@ -16,6 +16,11 @@ export class ClusterGroupController {
     return this.group.change(requirePerson(request, 'change the group'), body);
   }
 
+  @Put('separate')
+  separate(@Req() request: Request, @Body() body: { separate?: unknown }) {
+    return this.group.separate(requirePerson(request, 'change what the servers share'), body?.separate);
+  }
+
   @Put('address')
   address(@Req() request: Request, @Body() body: Record<string, unknown>) {
     return this.group.address(requirePerson(request, 'set this server address'), body);

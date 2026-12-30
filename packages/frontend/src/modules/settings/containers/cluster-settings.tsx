@@ -13,9 +13,11 @@ import { WakeServer } from '@/desktop/wake-server';
 import { useDesktopDisplay } from '@/desktop/preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useAppContext } from '@/context/app-context';
-import { ClusterArrangementSettings, ClusterAssistantSettings } from './cluster-group-settings';
+import { ClusterArrangementSettings, ClusterAssistantSettings, ClusterSharedSettings } from './cluster-group-settings';
 import { ClusterSyncSettings } from './cluster-sync-settings';
 import { SettingCard, SettingRow } from '../components/setting-rows/setting-rows';
+import { SheetCard } from '../components/setting-rows/sheet-rows';
+import { useThemed } from '@/modules/themes/theme-box';
 import { NearbyVisibility } from '@/components/nearby-servers/nearby-visibility';
 import { PairingRequests, PairServer } from './cluster-pairing';
 import { authorityRequestGate, requestScope, type PairingRequestScope } from './cluster-pairing-state';
@@ -25,17 +27,25 @@ import './cluster-settings.css';
 function ClusterSection({
   id,
   title,
+  tab,
   description,
   actions,
   children,
 }: {
   id: string;
   title: string;
+  tab: string;
   description?: ReactNode;
   actions?: ReactNode;
   children?: ReactNode;
 }) {
   const heading = `cluster-${id}-heading`;
+  if (useThemed())
+    return (
+      <SheetCard heading={heading} title={title} tab={tab} about={description} action={actions}>
+        {children}
+      </SheetCard>
+    );
   return (
     <section className="cluster-settings-section" aria-labelledby={heading}>
       <div className="cluster-settings-heading">
@@ -56,6 +66,7 @@ export function ClusterSettings() {
   const visible = useWindowVisible();
   const { user, sessionIdentity } = useAppContext();
   const cluster = useCluster();
+  const themed = useThemed();
   const { preferences } = useDesktopDisplay();
   const [pairingOpen, setPairingOpen] = useState(false);
   const [clusterName, setClusterName] = useState(cluster.data?.name ?? '');
@@ -150,7 +161,7 @@ export function ClusterSettings() {
       </div>
     );
   return (
-    <div className="cluster-settings">
+    <div className={themed ? 'setting-cards' : 'cluster-settings'}>
       <Grow open={message.text !== ''} step={message.text}>
         <p className="cluster-settings-message" role={message.failed ? 'alert' : 'status'} data-failed={message.failed}>
           {message.text}
@@ -160,12 +171,13 @@ export function ClusterSettings() {
         <ClusterSection
           id="servers"
           title="Servers"
+          tab="Servers"
           actions={
             <>
               {canManage ? (
                 <Button type="button" intent="primary" disabled={busy} onClick={() => setPairingOpen(true)}>
-                  <IconPlus size={18} aria-hidden="true" />
-                  Pair a server
+                  {themed ? null : <IconPlus size={18} aria-hidden="true" />}
+                  Pair a server{themed ? '…' : ''}
                 </Button>
               ) : null}
               {canLeave ? (
@@ -185,24 +197,29 @@ export function ClusterSettings() {
             </>
           }
         >
-          <ul className="cluster-servers">
+          <ul {...(themed ? { part: 'list', className: 'sheet-lines' } : { className: 'cluster-servers' })}>
             {rows.map((server) => {
               const name = server.local ? preferences.serverName : server.name;
               const state = server.local ? undefined : stateOf(server);
               const change = () => setPicturing({ id: server.id, name });
               return (
-                <li part="card" key={server.id} data-arrived={message.text === pairedWith(server.name) || undefined}>
+                <li part={themed ? undefined : 'card'} key={server.id} data-arrived={message.text === pairedWith(server.name) || undefined}>
                   {changesPictures ? (
-                    <button type="button" className="cluster-server-picture" aria-label={`Change the picture of ${name}`} onClick={change}>
+                    <button
+                      type="button"
+                      className={themed ? 'sheet-line-mark' : 'cluster-server-picture'}
+                      aria-label={`Change the picture of ${name}`}
+                      onClick={change}
+                    >
                       <ServerMark id={server.id} />
                     </button>
                   ) : (
-                    <span className="cluster-server-picture">
+                    <span className={themed ? 'sheet-line-mark' : 'cluster-server-picture'}>
                       <ServerMark id={server.id} />
                     </span>
                   )}
-                  <div className="cluster-server-copy">
-                    <strong part="card.title">{name}</strong>
+                  <div className={themed ? 'sheet-line-words' : 'cluster-server-copy'}>
+                    <strong part={themed ? undefined : 'card.title'}>{name}</strong>
                     <span data-state={state?.label === 'Suspended' ? undefined : state?.kind}>
                       {server.local ? 'This server' : (state?.label ?? 'Paired')}
                     </span>
@@ -270,13 +287,14 @@ export function ClusterSettings() {
         <ClusterSection
           id="assistant"
           title="Orbis Agent"
+          tab="Agent"
           description="What the agent of another server may do here. Repairs and root commands always ask you first."
         >
           <ClusterAssistantSettings others={others} />
         </ClusterSection>
       ) : null}
-      {equal ? null : <ClusterSyncSettings />}
-      <SettingCard id="cluster-group-heading" title={standalone ? 'New cluster' : 'This cluster'}>
+      {equal ? <ClusterSharedSettings separate={cluster.data?.separate} /> : <ClusterSyncSettings />}
+      <SettingCard id="cluster-group-heading" title={standalone ? 'New cluster' : 'This cluster'} tab="Servers">
         {member ? null : (
           <SettingRow label="Name" htmlFor="cluster-name" detail={standalone ? 'Manage several servers from this one' : undefined} field>
             <form className="cluster-settings-name" onSubmit={saveCluster}>
@@ -307,7 +325,12 @@ export function ClusterSettings() {
         <NearbyVisibility disabled={busy} />
       </SettingCard>
       {cluster.data?.role === 'standalone' ? (
-        <ClusterSection id="join" title="Join another server" description="Choose Pair a server on the other one. Its request shows up here.">
+        <ClusterSection
+          id="join"
+          title="Join another server"
+          tab="Servers"
+          description="Choose Pair a server on the other one. Its request shows up here."
+        >
           <PairingRequests onPaired={paired} />
         </ClusterSection>
       ) : null}

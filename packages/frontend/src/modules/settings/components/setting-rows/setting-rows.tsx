@@ -7,13 +7,29 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { Switch } from '@/components/ui/Switch/Switch';
+import { useThemed } from '@/modules/themes/theme-box';
 import type { SettingToggle } from '../../hooks/use-autosaved-toggle';
+import { SheetCard, SheetChoices, SheetFold, SheetRow } from './sheet-rows';
 import { useSettingsPreferenceActivity } from '../../pages/settings-save';
 
+export type SettingCardProps = {
+  id?: string;
+  title: string;
+  /** The tab it stands under in the property sheet of a theme. Its title, unless told. */
+  tab?: string;
+  action?: ReactNode;
+  children: ReactNode;
+};
 /** One card of a settings page: a title, perhaps one button, and rows. */
-export function SettingCard({ id, title, action, children }: { id?: string; title: string; action?: ReactNode; children: ReactNode }) {
+export function SettingCard({ id, title, tab, action, children }: SettingCardProps) {
   const own = useId();
   const heading = id ?? own;
+  if (useThemed())
+    return (
+      <SheetCard heading={heading} title={title} tab={tab ?? title} action={action}>
+        {children}
+      </SheetCard>
+    );
   return (
     <section part="section" className="settings-group setting-card" aria-labelledby={heading}>
       <header className="setting-card-head">
@@ -27,7 +43,7 @@ export function SettingCard({ id, title, action, children }: { id?: string; titl
   );
 }
 
-type RowProps = {
+export type RowProps = {
   id?: string;
   className?: string;
   label: ReactNode;
@@ -38,11 +54,17 @@ type RowProps = {
   icon?: ReactNode;
   /** The control is a field, which takes a row of its own where there is little room. */
   field?: boolean;
+  /** The control is one switch. */
+  check?: boolean;
+  /** A button that belongs to the row, next to its control. */
+  beside?: ReactNode;
   problem?: ReactNode;
   children?: ReactNode;
 };
-export function SettingRow({ id, className, label, detail, labelId, htmlFor, icon, field, problem, children }: RowProps) {
+export function SettingRow(props: RowProps) {
   const own = useId();
+  const { id, className, label, detail, labelId, htmlFor, icon, field, beside, problem, children } = props;
+  if (useThemed()) return <SheetRow {...props} labelId={labelId ?? own} />;
   const words = (
     <>
       <strong id={labelId ?? own}>{label}</strong>
@@ -59,7 +81,12 @@ export function SettingRow({ id, className, label, detail, labelId, htmlFor, ico
       ) : (
         <div className="setting-row-words">{words}</div>
       )}
-      {children ? <div className="setting-row-control">{children}</div> : null}
+      {children ? (
+        <div className="setting-row-control">
+          {beside}
+          {children}
+        </div>
+      ) : null}
       {problem}
     </div>
   );
@@ -98,6 +125,8 @@ export function SettingToggleRow({
       detail={detail}
       labelId={`${id}-label`}
       htmlFor={id}
+      check
+      beside={children}
       problem={
         toggle.error ? (
           <p className="setting-row-problem" role="alert">
@@ -111,7 +140,6 @@ export function SettingToggleRow({
         ) : null
       }
     >
-      {children}
       <Switch
         id={id}
         aria-labelledby={`${id}-label`}
@@ -136,8 +164,7 @@ export function SettingSwitchRow({
   const own = useId();
   const name = `${id ?? own}-label`;
   return (
-    <SettingRow label={label} detail={detail} labelId={name} htmlFor={id ?? own}>
-      {before}
+    <SettingRow label={label} detail={detail} labelId={name} htmlFor={id ?? own} check beside={before}>
       <Switch id={id ?? own} aria-labelledby={name} aria-describedby={detail ? `${name}-detail` : undefined} {...control} />
     </SettingRow>
   );
@@ -179,6 +206,20 @@ export function SettingChoiceRow<Value extends string>({
   onChange: (value: Value) => void;
 }) {
   const name = useId();
+  if (useThemed())
+    return (
+      <SettingRow id={id} label={label} detail={detail} labelId={name} field>
+        <SheetChoices
+          name={name}
+          described={Boolean(detail)}
+          value={value}
+          options={options}
+          disabled={disabled}
+          busy={busy}
+          onChange={(next) => onChange(next as Value)}
+        />
+      </SettingRow>
+    );
   return (
     <SettingRow id={id} label={label} detail={detail} labelId={name} field>
       <SelectionGroup
@@ -223,6 +264,12 @@ export function SettingFold({
   summary?: Ref<HTMLElement>;
   children: ReactNode;
 }) {
+  if (useThemed())
+    return (
+      <SheetFold id={id} label={label} detail={detail} summary={summary}>
+        {children}
+      </SheetFold>
+    );
   return (
     <details id={id} className="setting-fold">
       <summary ref={summary} className="setting-row">

@@ -74,6 +74,44 @@ export function wheelTravel(delta: { y: number; x: number; mode: number }, targe
   return { target: Math.max(-0.15, Math.min(count - 1 + 0.15, target - main / 110)), notch: false };
 }
 
+/** A longer way than this is not flown moment by moment. */
+const FAR = 9;
+/** How many windows fly past on such a way. */
+export const LEAP = 6;
+export type Leap = {
+  /** The windows that are left behind, and how far they stand from their own places. */
+  cards: readonly number[];
+  shift: number;
+  /** The windows of the end of the way, from the newest to the oldest. */
+  first: number;
+  last: number;
+  /** Up to where, or from where on, they are seen. The windows that are left behind stand on the other side. */
+  edge: number;
+  back: boolean;
+};
+
+/** On a long way the middle is left out: the windows from here and the windows from there become neighbours. */
+export function leapTo(at: number, to: number, count: number, before: Leap | null = null): (Leap & { at: number; kept: boolean }) | null {
+  if (Math.abs(to - at) < FAR) return null;
+  const back = to > at;
+  const next = to + (back ? -LEAP : LEAP);
+  // Turning round in the first half of a leap still leaves the same windows behind.
+  const kept = before !== null && Math.abs(at - (before.edge + (before.back ? -5.5 : 1.5))) < LEAP / 2;
+  const front = Math.round(at);
+  const from = Math.max(0, front - 1);
+  const cards = kept ? before.cards : Array.from({ length: Math.min(count - 1, front + 5) - from + 1 }, (_, index) => from + index);
+  return {
+    at: next,
+    kept,
+    cards,
+    shift: (kept ? before.shift : 0) + at - next,
+    first: back ? to : Math.max(0, to - 2),
+    last: Math.min(count - 1, back ? to + 5 : to + 4),
+    edge: next + (back ? 5.5 : -1.5),
+    back,
+  };
+}
+
 const NEAR = 0.02;
 const PASS = 0.14;
 const PASS_SECONDS = 0.09;

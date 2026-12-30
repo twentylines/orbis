@@ -7,10 +7,12 @@ export const clockOf = (now: Date, hour12: boolean) =>
     .map(({ value }) => value)
     .join(':');
 
-/** The dots of a bar that is only a picture of one. */
-export function drawStillClock(bar: HTMLElement, at: Date, hour12: boolean) {
+export type ClockRoom = { width: number; height: number; left: number; right: number; ink: string };
+
+/** Where the clock of a bar stands. Asking makes the browser lay out the page, so pictures of the same bar ask once. */
+export function clockRoom(bar: HTMLElement): ClockRoom | undefined {
   const canvas = bar.querySelector<HTMLCanvasElement>('canvas.bar-dots');
-  if (!canvas || !bar.offsetWidth) return;
+  if (!canvas || !bar.offsetWidth) return undefined;
   let left = 0;
   let right = bar.offsetWidth;
   for (const cell of bar.querySelectorAll<HTMLElement>('[data-bar-cell]')) {
@@ -18,9 +20,16 @@ export function drawStillClock(bar: HTMLElement, at: Date, hour12: boolean) {
     if (cell.dataset.barCell === 'left') left = Math.max(left, cell.offsetLeft + cell.offsetWidth);
     else right = Math.min(right, cell.offsetLeft);
   }
-  const dots = new DotDisplay(canvas);
-  dots.resize(bar.offsetWidth, bar.offsetHeight);
-  dots.bounds(left, right);
+  return { width: bar.offsetWidth, height: bar.offsetHeight, left, right, ink: getComputedStyle(canvas).color };
+}
+
+/** The dots of a bar that is only a picture of one. */
+export function drawStillClock(bar: HTMLElement, at: Date, hour12: boolean, room = clockRoom(bar)) {
+  const canvas = bar.querySelector<HTMLCanvasElement>('canvas.bar-dots');
+  if (!canvas || !room) return;
+  const dots = new DotDisplay(canvas, room.ink);
+  dots.resize(room.width, room.height);
+  dots.bounds(room.left, room.right);
   dots.show({ texts: [clockOf(at, hour12)] }, true);
   dots.dispose();
 }

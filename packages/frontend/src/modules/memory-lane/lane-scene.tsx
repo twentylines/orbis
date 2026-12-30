@@ -6,7 +6,7 @@ import { DropdownMenuBoundary } from '@/components/ui/DropdownMenu/DropdownMenu'
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { leaveForGood } from '@/lib/departure';
 import { Spring, frameSeconds, smooth } from '@/desktop/spring';
-import { flickTarget, keyTarget, passing, wheelTravel, type Stop } from './lane-model';
+import { flickTarget, keyTarget, type Leap, leapTo, passing, wheelTravel, type Stop } from './lane-model';
 import { MEMORY_LANE } from './memory-lane-name';
 import { MemoryLaneTile } from './memory-lane-icon';
 import { MomentActions, MomentContents, MomentFiles } from './lane-panels';
@@ -72,6 +72,11 @@ const FADES = 3.4;
 const GONE = 5;
 /** Every travel in the lane uses this one spring, so taps, held keys, wheel and flicks blend into each other. */
 const TRAVEL = 240;
+/** Many moments at once take a little longer, so the eye can follow. */
+const LEAPING = 85;
+/** Where the way back to now ends. Its windows wait there, ready to be seen, while the lane rests far away. */
+const HOME_CARDS = 4;
+const UNSEEN = '0.002';
 const OPEN: [number, number] = [240, 29];
 /** The page and its copy in the lane never look exactly the same, so one fades over the other where they meet. */
 const SWAP_MS = 140;
@@ -188,6 +193,8 @@ export function LaneScene({ lane }: LaneSceneProps) {
     setMenuHost(element);
   }, []);
   const { stops, count, index, current, source } = lane;
+  /** Windows change places between two sets, so those that are left behind stay as they are. */
+  const [way, setWay] = useState<{ bank: 0 | 1; leap: Leap | null }>({ bank: 0, leap: null });
   const [drawn] = useState(() => new HomeShots());
   const shots = theme ? null : drawn;
   const journey = theme ? null : lane.journey;
@@ -241,6 +248,10 @@ export function LaneScene({ lane }: LaneSceneProps) {
   const motion = useRef({
     spread: new Spring(1, 170, 2 * 0.86 * Math.sqrt(170)),
     dive: new Spring(0, 170, 2 * 0.86 * Math.sqrt(170)),
+    /** Where the timeline is. Only on a leap that is somewhere else than the windows. */
+    mark: new Spring(0, TRAVEL, 25),
+    leap: null as Leap | null,
+    sky: { at: 0, view: null as LaneSky | null },
     pointer: { x: 0, y: 0, cx: 0, cy: 0 },
     raf: 0,
     last: 0,
@@ -252,12 +263,13 @@ export function LaneScene({ lane }: LaneSceneProps) {
     snapTimer: 0,
     glidedAt: Number.NEGATIVE_INFINITY,
     steppedAt: Number.NEGATIVE_INFINITY,
-    sky: null as LaneSky | null,
     leaving: false,
     entering: true,
     hover: null as number | null,
     /** The stop a restore passes on its way, instead of the one in front. */
     passed: null as number | null,
+    /** How many moments the timeline has. A new one makes room for itself. */
+    ticks: 0,
     held: [] as Animation[],
     swap: null as Animation | null,
     onSettle: null as null | (() => void),
@@ -328,14 +340,16 @@ export function LaneScene({ lane }: LaneSceneProps) {
     });
     const cursor = track.current?.querySelector<HTMLElement>('.ml-cur');
     const height = railHeight.current;
+    const { count: total } = laneRef.current;
+    motion.current.ticks = passed === null ? total : (motion.current.ticks || total) + (total - (motion.current.ticks || total)) * 0.12;
     if (cursor && height)
-      cursor.style.transform = `translateY(${tickY(Math.max(0, Math.min(laneRef.current.count - 1, c)), laneRef.current.count, height).toFixed(2)}px)`;
+      cursor.style.transform = `translateY(${tickY(Math.max(0, Math.min(total - 1, c)), motion.current.ticks, height).toFixed(2)}px)`;
   }, []);
 
   const onPass = useCallback(
     (at: number | null) => {
       motion.current.passed = at;
-      renderRail(laneRef.current.travel.value);
+      renderRail(motion.current.mark.value);
       const stop = at === null ? undefined : laneRef.current.stops[Math.round(at)];
       const label = stop ? railLabel(stop, true) : '';
       if (curText.current && curText.current.textContent !== label) curText.current.textContent = label;
@@ -353,16 +367,33 @@ export function LaneScene({ lane }: LaneSceneProps) {
       const d = motion.current.dive.value;
       if (motion.current.swap && (c > 0.01 || d > 0.001)) motion.current.swap.finish();
       let passes = false;
+      const { leap, mark } = motion.current;
+      if (!leap) mark.snap(c);
+      const left = leap && new Set(leap.cards);
       for (const [at, card] of cards.current) {
-        const pass = passing(at - c, reducedRef.current ? undefined : past.current.get(card), seconds, travel.velocity);
+        const behind = left?.has(at) === true;
+        if (leap && !behind && (leap.back ? at < leap.edge : at > leap.edge)) {
+          card.style.visibility = 'hidden';
+          continue;
+        }
+        const pass = passing(
+          at - (behind && leap ? leap.shift : 0) - c,
+          reducedRef.current ? undefined : past.current.get(card),
+          seconds,
+          travel.velocity,
+        );
         past.current.set(card, pass.past);
         if (pass.late) passes = true;
         const { depth } = pass;
-        if (pass.past >= 1 || depth > GONE) {
-          if (card.style.visibility !== 'hidden') card.style.visibility = 'hidden';
+        const unseen = pass.past >= 1 || depth >= GONE;
+        card.style.pointerEvents = unseen ? 'none' : '';
+        card.style.visibility = unseen && reducedRef.current ? 'hidden' : '';
+        // Drawing a window takes longer than a frame, so one that comes next is drawn before it can be seen.
+        if (unseen) {
+          card.style.transform = '';
+          card.style.opacity = UNSEEN;
           continue;
         }
-        if (card.style.visibility) card.style.visibility = '';
         let opacity = 1;
         if (pass.past > 0) opacity = (1 - pass.past) ** 2;
         else if (depth > FADES) opacity = Math.max(0, 1 - (depth - FADES) / (GONE - FADES));
@@ -383,8 +414,8 @@ export function LaneScene({ lane }: LaneSceneProps) {
       const chrome = d > 0 ? (1 - smooth(0, 0.35, d)).toFixed(3) : '';
       for (const element of root.current?.querySelectorAll<HTMLElement>('.ml-chrome') ?? []) element.style.opacity = chrome;
       renderDive(d);
-      motion.current.sky?.draw(
-        c,
+      motion.current.sky.view?.draw(
+        c + motion.current.sky.at,
         travel.velocity + motion.current.dive.velocity * 4,
         e,
         { x: motion.current.pointer.cx, y: motion.current.pointer.cy },
@@ -399,9 +430,10 @@ export function LaneScene({ lane }: LaneSceneProps) {
         motion.current.near = near;
         cards.current.get(was)?.removeAttribute('data-front');
         cards.current.get(near)?.setAttribute('data-front', '');
-        if (near !== laneRef.current.index) laneRef.current.setIndex(near);
       }
-      renderRail(c);
+      const reached = Math.max(0, Math.min(laneRef.current.count - 1, Math.round(mark.value)));
+      if (reached !== laneRef.current.index) laneRef.current.setIndex(reached);
+      renderRail(mark.value);
       return passes;
     },
     [renderDive, renderRail],
@@ -418,6 +450,15 @@ export function LaneScene({ lane }: LaneSceneProps) {
       const { travel } = laneRef.current;
       let travelling = false;
       if (!motion.current.dragging && travel.step(dt, still)) travelling = true;
+      const { leap, mark } = motion.current;
+      if (leap) {
+        [mark.target, mark.stiffness, mark.damping] = [travel.target, travel.stiffness, travel.damping];
+        if (mark.step(dt, still)) travelling = true;
+        if (!travelling) {
+          motion.current.leap = null;
+          if (!motion.current.leaving) setWay(({ bank }) => ({ bank, leap: null }));
+        }
+      }
       if (motion.current.dive.step(dt, still)) travelling = true;
       let moving = travelling;
       if (motion.current.spread.step(dt, still)) moving = true;
@@ -429,7 +470,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
         moving = true;
       }
       if (render(dt)) moving = true;
-      if (root.current) root.current.dataset.moving = moving || motion.current.dragging ? '1' : '';
+      if (root.current) root.current.dataset.mlMoving = moving || motion.current.dragging ? '1' : '';
       // Leaving waits for the travel and the dive only; the pointer may still drift.
       if (!travelling && !motion.current.dragging && motion.current.onSettle) {
         const settle = motion.current.onSettle;
@@ -447,12 +488,38 @@ export function LaneScene({ lane }: LaneSceneProps) {
     }
   }, [tick]);
 
+  /** Leaves out the middle of a long way, before the lane sets off. */
+  const leap = useCallback((to: number) => {
+    const { travel, count: total } = laneRef.current;
+    const before = motion.current.leap;
+    const next = reducedRef.current ? null : leapTo(travel.value, to, total, before);
+    if (next) {
+      const { at, kept, ...rest } = next;
+      if (!before) {
+        motion.current.mark.snap(travel.value);
+        motion.current.mark.velocity = travel.velocity;
+      }
+      motion.current.sky.at += travel.value - at;
+      travel.value = at;
+      travel.stiffness = LEAPING;
+      travel.damping = 2 * 0.92 * Math.sqrt(LEAPING);
+      motion.current.leap = rest;
+      setWay(({ bank }) => ({ bank: kept ? bank : bank ? 0 : 1, leap: rest }));
+    } else if (before) {
+      const beyond = before.back ? to < before.edge : to > before.edge;
+      const longer = beyond
+        ? null
+        : { ...before, first: Math.min(before.first, Math.max(0, to - BEHIND)), last: Math.max(before.last, Math.min(total - 1, to + AHEAD)) };
+      motion.current.leap = longer;
+      setWay(({ bank }) => ({ bank, leap: longer }));
+    }
+  }, []);
   const goTo = useCallback(
     (to: number, stiffness = TRAVEL) => {
       const { goTo: move, travel, view, back } = laneRef.current;
       if (view !== 'lane') back();
       const was = Math.round(travel.value);
-      move(to, stiffness);
+      leap(move(to, stiffness));
       if (reducedRef.current) {
         travel.snap();
         render();
@@ -465,7 +532,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       }
       kick();
     },
-    [kick, render],
+    [kick, render, leap],
   );
 
   // ---------- open and leave ----------
@@ -475,7 +542,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
     if (!element) return;
     if (canvas) {
       const tint = getComputedStyle(element).getPropertyValue('--ml-rim-rgb').trim() || '196 220 211';
-      motion.current.sky = new LaneSky(canvas, geometryRef.current, tint);
+      motion.current.sky.view = new LaneSky(canvas, geometryRef.current, tint);
     }
     const app = document.getElementById('root');
     document.documentElement.dataset.mlOpen = '';
@@ -580,6 +647,16 @@ export function LaneScene({ lane }: LaneSceneProps) {
       element.animate([{ opacity: getComputedStyle(element).opacity }, { opacity: 0 }], { duration: 200, fill: 'forwards' }).onfinish = finish;
       return;
     }
+    let ready = false;
+    /** The page is drawn again before the way back, not at its end. */
+    const prepare = () => {
+      ready = true;
+      app.classList.add('ml-lift');
+      const before = motion.current.held;
+      const there = { transform: frontTransform(geometryRef.current), opacity: BARELY };
+      motion.current.held = [app.animate([there, there], { duration: 1, fill: 'both' })];
+      for (const animation of before) animation.cancel();
+    };
     const collapse = () => {
       const [lift] = motion.current.held;
       // Reversing an animation that has not moved yet would play it from its end.
@@ -595,19 +672,20 @@ export function LaneScene({ lane }: LaneSceneProps) {
         grow = lift;
         grow.reverse();
       } else {
-        wait = REPAINT_MS + SWAP_MS;
+        const repaint = ready ? 0 : REPAINT_MS;
+        wait = repaint + SWAP_MS;
         app.classList.add('ml-lift');
         grow = app.animate([{ transform: frontTransform(geo) }, { transform: 'none' }], { duration, delay: wait, easing, fill: 'both' });
         const swap = app.animate([{ opacity: Math.max(BARELY, motion.current.swap ? Number(getComputedStyle(app).opacity) : 0) }, { opacity: 1 }], {
           duration: SWAP_MS,
-          delay: REPAINT_MS,
+          delay: repaint,
           fill: 'both',
         });
         for (const animation of motion.current.held) animation.cancel();
         motion.current.held = [grow, swap];
       }
       motion.current.swap = null;
-      app.removeAttribute('inert');
+      if (!wait) app.removeAttribute('inert');
       const fade = (part: Element | null, timing: KeyframeAnimationOptions) =>
         part?.animate([{ opacity: getComputedStyle(part).opacity }, { opacity: 0 }], { fill: 'both', ...timing });
       for (const part of element.querySelectorAll('.ml-head, .ml-rail, .ml-strip')) fade(part, { duration: 160, delay: wait });
@@ -618,12 +696,21 @@ export function LaneScene({ lane }: LaneSceneProps) {
     travel.target = 0;
     travel.stiffness = TRAVEL;
     travel.damping = 2 * 0.8 * Math.sqrt(TRAVEL);
+    leap(0);
     if (travel.value < 0.02 && motion.current.dive.value < 0.01) collapse();
     else {
       motion.current.onSettle = collapse;
-      kick();
+      prepare();
+      const { target } = travel;
+      travel.target = travel.value;
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          travel.target = target;
+          kick();
+        }),
+      );
     }
-  }, [kick]);
+  }, [kick, leap]);
 
   // ---------- a put back flies ----------
   const stay = useCallback(() => {
@@ -650,19 +737,32 @@ export function LaneScene({ lane }: LaneSceneProps) {
     } else kick();
   }, [lane.view, kick, render]);
 
+  const [spare, setSpare] = useState(0);
+  const farAway = !way.leap && !reduced && index > HOME_CARDS + BEHIND + 1;
+  useEffect(() => {
+    if (!farAway) return setSpare(0);
+    if (spare === HOME_CARDS) return;
+    const timer = window.setTimeout(() => setSpare(spare + 1), spare ? 90 : 350);
+    return () => window.clearTimeout(timer);
+  }, [farAway, spare]);
+
   const drawnStops = useRef(stops);
   // Cards that were just added lie in front of everything until they are drawn, so this cannot wait for the next frame.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: New stops, a new front or a new rail height draw at once.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: New windows, a new front or a new rail height draw at once.
   useLayoutEffect(() => {
     lastRail.current = '';
     if (drawnStops.current !== stops) {
       drawnStops.current = stops;
       motion.current.recount = true;
+      if (motion.current.leap) {
+        motion.current.leap = null;
+        setWay(({ bank }) => ({ bank, leap: null }));
+      }
     }
     if (motion.current.recount) past.current = new WeakMap();
     render();
     kick();
-  }, [stops, index, trackHeight, render, kick]);
+  }, [stops, index, way, spare, trackHeight, render, kick]);
 
   // Another Orbis is running now, so the page is loaded again. The restored Home fills the screen until it is there.
   const reopen = useCallback(() => {
@@ -709,7 +809,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
     const onResize = () => {
       const next = measure(window.innerWidth, window.innerHeight);
       setGeometry(next);
-      motion.current.sky?.resize(next);
+      motion.current.sky.view?.resize(next);
       kick();
     };
     window.addEventListener('resize', onResize);
@@ -829,7 +929,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
     const dy = event.clientY - down.y;
     if (!motion.current.dragging && Math.hypot(event.clientX - down.x, dy) > 6) {
       motion.current.dragging = true;
-      if (root.current) root.current.dataset.dragging = '1';
+      if (root.current) root.current.dataset.mlDragging = '1';
       stage.current?.setPointerCapture(down.id);
     }
     if (!motion.current.dragging) return;
@@ -851,7 +951,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
     if (!down) return;
     const was = motion.current.dragging;
     motion.current.dragging = false;
-    if (root.current) root.current.dataset.dragging = '';
+    if (root.current) root.current.dataset.mlDragging = '';
     drag.current = null;
     if (was) {
       motion.current.dragAt = performance.now();
@@ -874,13 +974,14 @@ export function LaneScene({ lane }: LaneSceneProps) {
 
   // ---------- what is drawn ----------
   // Now is a copy of the whole page, so it is made once and stays.
-  const from = Math.max(1, index - BEHIND);
-  const to = Math.min(count - 1, index + AHEAD);
-  const slotOf = (at: number) => (at ? 1 + (at % (BEHIND + AHEAD + 1)) : 0);
-  const shown: number[] = [0];
-  for (let at = from; at <= to; at++) shown.push(at);
-  // In the order of their slots, because a card that moves inside the page is drawn again with everything in it.
-  shown.sort((a, b) => slotOf(a) - slotOf(b));
+  const slots = BEHIND + AHEAD + 1;
+  const left = way.leap?.cards ?? [];
+  const shown = new Map<number, number>([[0, 0]]);
+  const show = (at: number, bank: number) => at > 0 && shown.set(1 + bank * slots + (at % slots), at);
+  for (const at of left) show(at, 1 - way.bank);
+  for (let at = way.leap?.first ?? index - BEHIND; at <= Math.min(count - 1, way.leap?.last ?? index + AHEAD); at++)
+    if (!left.includes(at)) show(at, way.bank);
+  for (let at = HOME_CARDS; at > HOME_CARDS - spare; at--) if (!way.leap && index - BEHIND > at) show(at, 1 - way.bank);
   const labels = useMemo(() => {
     const out: { at: number; text: string }[] = [];
     let week = '';
@@ -951,7 +1052,15 @@ export function LaneScene({ lane }: LaneSceneProps) {
         {shots ? (
           <ErrorBoundary fallback={null} onError={() => shots.fail()}>
             <Suspense>
-              <HomeStage source={source} stops={stops} index={index} shots={shots} travel={lane.travel} only={journey?.moment.id} />
+              <HomeStage
+                source={source}
+                stops={stops}
+                index={index}
+                shots={shots}
+                travel={lane.travel}
+                flying={() => motion.current.leap !== null}
+                only={journey?.moment.id}
+              />
             </Suspense>
           </ErrorBoundary>
         ) : null}
@@ -978,22 +1087,26 @@ export function LaneScene({ lane }: LaneSceneProps) {
           onLostPointerCapture={() => onStageUp()}
           aria-hidden="true"
         >
-          {shown.map((at) => {
-            const stop = stops[at] as Stop;
-            return (
-              <Card
-                key={slotOf(at)}
-                lane={lane}
-                source={source}
-                scope={lane.scope}
-                stop={stop}
-                index={at}
-                phone={g.phone}
-                shots={shots}
-                register={register}
-              />
-            );
-          })}
+          {/* In the order of their slots, because a card that moves inside the page is drawn again with everything in it. */}
+          {[...shown]
+            .sort(([a], [b]) => a - b)
+            .map(([slot, at]) => {
+              const stop = stops[at];
+              if (!stop) return null;
+              return (
+                <Card
+                  key={slot}
+                  lane={lane}
+                  source={source}
+                  scope={lane.scope}
+                  stop={stop}
+                  index={at}
+                  phone={g.phone}
+                  shots={shots}
+                  register={register}
+                />
+              );
+            })}
         </div>
         <button
           type="button"
@@ -1069,7 +1182,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
                 motion.current.hover = indexAt(event.clientY);
                 setHover(Math.round(motion.current.hover));
                 lastRail.current = '';
-                renderRail(lane.travel.value);
+                renderRail(motion.current.mark.value);
               }
               if (scrub.current) {
                 lane.travel.target = indexAt(event.clientY);
@@ -1083,7 +1196,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
               motion.current.hover = null;
               setHover(null);
               lastRail.current = '';
-              renderRail(lane.travel.value);
+              renderRail(motion.current.mark.value);
             }}
             onPointerUp={() => {
               if (!scrub.current) return;

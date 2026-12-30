@@ -16,7 +16,8 @@ import { useRefusal } from '@/lib/use-refusal';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
 import { BackupAccountFields } from '@/modules/system-backups/backup-account-fields';
 import { agentClients, type AgentClientId } from './agent-clients';
-import { IntegrationHead } from './integration-head';
+import { Integration } from './integration-head';
+import { useThemed } from '@/modules/themes/theme-box';
 import './orbis-integration.css';
 
 type Access = 'view' | 'manage' | 'full';
@@ -301,6 +302,7 @@ export function OrbisIntegration() {
     retry: false,
     enabled: visible,
   });
+  const themed = useThemed();
   const refresh = () => queryClient.invalidateQueries({ queryKey });
   const remove = useMutation({
     meta: { invalidates: false },
@@ -317,19 +319,22 @@ export function OrbisIntegration() {
   };
   const managed = list.data?.find((app) => app.id === managing);
   return (
-    <section part="section" id="setting-orbis-integration" className="integration orbis-integration" aria-labelledby="orbis-integration-heading">
-      <IntegrationHead
-        id="orbis-integration-heading"
-        icon={<IconDeviceLaptop size={22} aria-hidden="true" />}
-        title="MCP server"
-        about="Connect Claude Code, Codex or Cursor on your own computer to this server."
-      >
+    <Integration
+      id="setting-orbis-integration"
+      heading="orbis-integration-heading"
+      className="orbis-integration"
+      icon={<IconDeviceLaptop size={22} aria-hidden="true" />}
+      title="MCP server"
+      about="Connect Claude Code, Codex or Cursor on your own computer to this server."
+      tab="MCP"
+      control={
         <Button ref={connectButton} type="button" aria-label="Connect an AI app" onClick={() => setConnecting(true)}>
           Connect
         </Button>
-      </IntegrationHead>
+      }
+    >
       {list.data?.length ? (
-        <ul className="integration-list" aria-label="Connected AI apps">
+        <ul className={themed ? 'sheet-lines' : 'integration-list'} aria-label="Connected AI apps">
           {list.data.map((app) => (
             <li key={app.id}>
               <div>
@@ -395,6 +400,6 @@ export function OrbisIntegration() {
       >
         {remove.error ? remove.error.message : 'It loses its access to this server at once.'}
       </ConfirmDialog>
-    </section>
+    </Integration>
   );
 }

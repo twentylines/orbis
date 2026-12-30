@@ -29,7 +29,7 @@ const OWN_FORWARD_AUTH = 'http://runtipi:3000/api/auth/traefik';
 
 const logLevels = ['debug', 'info', 'warn', 'error'] as const;
 type LogLevel = (typeof logLevels)[number];
-const logLevelNames: Record<LogLevel, string> = { debug: 'Everything', info: 'Normal', warn: 'Warnings', error: 'Errors only' };
+const logLevelNames: Record<LogLevel, string> = { debug: 'Everything', info: 'Normal activity', warn: 'Warnings and errors', error: 'Errors only' };
 
 const settingsSchema = type({
   localDomain: 'string?',
@@ -206,12 +206,12 @@ export const UserSettingsForm = (props: IProps) => {
         </SettingCard>
         {advanced ? (
           <>
-            <SettingCard title="Ports">
+            <SettingCard title="Ports" tab="Advanced">
               {text('port', 'HTTP', undefined, '80', { type: 'number', max: 65535 })}
               {text('sslPort', 'HTTPS', undefined, '443', { type: 'number', max: 65535 })}
               {text('listenIp', 'Listen on', '0.0.0.0 is every address of this server', '0.0.0.0')}
             </SettingCard>
-            <SettingCard title="Proxy">
+            <SettingCard title="Proxy" tab="Advanced">
               {text('trustedProxyIps', 'Trusted proxies', 'Reverse proxies in front of Orbis', '192.168.1.10, 10.0.0.0/8')}
               {text(
                 'forwardAuthUrl',
@@ -233,7 +233,7 @@ export const UserSettingsForm = (props: IProps) => {
     );
   return (
     <form part="form" className="setting-cards" onSubmit={(event) => event.preventDefault()}>
-      <SettingCard title="Server">
+      <SettingCard title="Server" tab="General">
         <ServerName />
         <SettingRow id="setting-time-zone" label="Time zone" labelId="setting-time-zone-label" field>
           <Controller
@@ -282,8 +282,8 @@ export const UserSettingsForm = (props: IProps) => {
         ) : null}
       </SettingCard>
       {advanced ? (
-        <SettingCard title="Orbis log">
-          <SettingRow label="Detail" detail="What Orbis writes down under Logs" labelId="setting-logLevel-label" field>
+        <SettingCard title="Logs" tab="Advanced">
+          <SettingRow label="Orbis records" detail="Shown under Logs" labelId="setting-logLevel-label" field>
             <Controller
               control={control}
               name="logLevel"
@@ -300,7 +300,7 @@ export const UserSettingsForm = (props: IProps) => {
                   }}
                 >
                   <SelectTrigger id="setting-logLevel" name="logLevel" aria-labelledby="setting-logLevel-label">
-                    <SelectValue placeholder="Detail" />
+                    <SelectValue placeholder="Orbis records" />
                   </SelectTrigger>
                   <SelectContent>
                     {logLevels.map((level) => (

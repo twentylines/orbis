@@ -83,7 +83,7 @@ export function HomeShot({ shots, ...shot }: Props) {
       else clear();
     }
     copied.current = { home, desktop };
-    dressHome(desktop, at);
+    dressHome(desktop, at, home.clock);
     markApps(desktop, apps, scope);
   }, [home, id, at, apps, scope, resolvedMode]);
   return failed && !home ? <LaneShot {...shot} /> : <div className="ml-now-copy ml-past-copy" ref={host} inert />;

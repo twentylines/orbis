@@ -40,6 +40,10 @@ export function applyAppearanceRuntime(input: unknown, mode: string, root = docu
       const unit = channel / 255;
       return total + (unit <= 0.04045 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4) * ([0.2126, 0.7152, 0.0722][index] ?? 0);
     }, 0);
+  const deepen = (value: number[]) => {
+    const grey = value.slice(0, 3).reduce((total, channel) => total + channel / 3, 0);
+    return value.slice(0, 3).map((channel) => Math.min(255, Math.max(0, grey + (channel - grey) * 3)) * 0.18);
+  };
   const contrast = (first: number[], second: number[]) => {
     const a = luminance(first);
     const b = luminance(second);
@@ -189,7 +193,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string, root = docu
   const chromeInk = colour(source.getPropertyValue('--desktop-chrome-ink').trim());
   // Only a theme can have light bars. Dark text on them needs them opaque, whatever lies behind.
   const lightInk = !themed || luminance(chromeInk) > 0.4;
-  const defaultChromeOpacity = themed ? (dark ? 0.28 : 0.8) : 0.3;
+  const defaultChromeOpacity = themed ? (dark ? 0.28 : 0.8) : 0.56;
   const defaultDockOpacity = themed ? Math.min(base('chrome')[3], defaultChromeOpacity) : defaultChromeOpacity;
   const dockAlpha = solid || !lightInk ? 1 : dockOpacity === null ? defaultDockOpacity : dockOpacity / 100;
   const defaultChromeChanged = !solid && chromeOpacity === null && chrome[3] > defaultChromeOpacity;
@@ -223,12 +227,12 @@ export function applyAppearanceRuntime(input: unknown, mode: string, root = docu
   const paneChanged = homeSurface[3] !== tintedSurface[3] || css(paneSurface) !== css(tintedSurface);
   set('pane-surface', css(paneSurface));
   const chromeTint = dark ? 0 : tint;
-  // Dark navigation is a neutral smoked glass. Keep the palette on its logo,
-  // selections and actions rather than washing the entire bar in that colour.
-  // Own colours are for the whole look, bars included.
-  if (dark && !themed && (oled || themeColour || !root.style.getPropertyValue('--desktop-base-chrome-rgb'))) {
-    chrome[0] = chrome[1] = chrome[2] = 8;
-    set('chrome-rgb', '8, 8, 8');
+  // The bars are a deep shade of the look's own colour. A palette of the user
+  // brings its own bars, and OLED keeps them black.
+  if (!themed && (oled || themeColour || !root.style.getPropertyValue('--desktop-base-chrome-rgb'))) {
+    const deep = oled ? null : dark ? deepen(preset) : mix(chrome, black, 0.25);
+    for (let channel = 0; channel < 3; channel++) chrome[channel] = Math.round(deep?.[channel] ?? 8);
+    if (dark) set('chrome-rgb', '8, 8, 8');
   }
   const guardedGlass = !solid && (!themed || chromeOpacity !== null || dark);
   const chromePaint: Rgba = guardedGlass ? [chrome[0], chrome[1], chrome[2], 1] : chrome;

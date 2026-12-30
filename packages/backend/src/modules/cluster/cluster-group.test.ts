@@ -325,6 +325,34 @@ it('shares update defaults and schedules without sending the installed inventory
   expect(JSON.stringify(vi.mocked(clusterRequest).mock.calls)).not.toContain('private-inventory');
 });
 
+it('lets one equal server keep its own look, and gives it that of the others once it shares again', async () => {
+  await equal();
+  await Promise.all([a.group.tick(), b.group.tick(), c.group.tick()]);
+  await expect(b.group.separate(2, ['customisation'])).rejects.toThrow('owner');
+  await expect(b.group.separate(1, ['passwords'])).rejects.toThrow();
+  await b.group.separate(1, ['customisation']);
+  expect((await b.state.describe()).separate).toEqual(['customisation']);
+  const round = async () => {
+    for (const node of [a, b, c]) await node.group.tick();
+  };
+  const presets = () => Promise.all([a, b, c].map(async (node) => (await node.prefs.readSelected(1)).preset));
+  await b.prefs.write(1, { ...DEFAULT_DESKTOP_PREFERENCES, preset: 'blush' });
+  await round();
+  await a.prefs.write(1, { ...DEFAULT_DESKTOP_PREFERENCES, preset: 'forest' });
+  await b.updates.update({
+    orbis: { enabled: true, mode: 'scheduled' },
+    apps: { enabled: true },
+    schedule: { time: '04:21' },
+    orbisSchedule: { time: '05:33' },
+  });
+  await round();
+  expect(await presets()).toEqual(['forest', 'blush', 'forest']);
+  expect(await c.updates.equalSnapshot()).toMatchObject({ 'app-updates': { enabled: true } });
+  await b.group.separate(1, []);
+  await round();
+  expect(await presets()).toEqual(['forest', 'forest', 'forest']);
+});
+
 it('honours Stop before dispatch and refuses a delayed execute', async () => {
   settings();
   const request = await review();

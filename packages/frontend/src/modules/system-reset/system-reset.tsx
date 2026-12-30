@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { IconAlertTriangle, IconChevronRight } from '@tabler/icons-react';
 import { useIsPresent } from 'framer-motion';
 import { SlidePages, slideDuration, slideEase } from '@/components/ui/SlidePages';
@@ -22,6 +22,8 @@ import {
   type ResetChoice,
   type AcceptedReset,
 } from './reset-api';
+import { SheetCard } from '@/modules/settings/components/setting-rows/sheet-rows';
+import { useThemed } from '@/modules/themes/theme-box';
 import { rememberResetCompletion } from './reset-completion';
 import { ResetBlackout } from './reset-blackout';
 import './system-reset.css';
@@ -400,6 +402,37 @@ export function SystemResetWizard({
 export function SystemResetPanel() {
   const [open, setOpen] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
+  const heading = useId();
+  const review = (event: MouseEvent<HTMLButtonElement>) => {
+    captureConfirmationOpener(event.currentTarget);
+    setOpen(true);
+  };
+  const wizard = <SystemResetWizard anchor={anchor} open={open} onClose={() => setOpen(false)} />;
+  if (useThemed())
+    return (
+      <SheetCard
+        id="setting-system-reset"
+        heading={heading}
+        title="Reset"
+        tab="Advanced"
+        about="Reset accounts and settings, or erase apps and their data too."
+        action={
+          <Button
+            ref={anchor}
+            type="button"
+            aria-label="Review reset options"
+            aria-haspopup="dialog"
+            aria-expanded={open}
+            data-setting-review="reset-orbis"
+            onClick={review}
+          >
+            Reset…
+          </Button>
+        }
+      >
+        {wizard}
+      </SheetCard>
+    );
   return (
     <section id="setting-system-reset" className="system-reset-panel settings-group settings-about-summary">
       <div className="settings-about-brand">
@@ -420,14 +453,11 @@ export function SystemResetPanel() {
         aria-expanded={open}
         tabIndex={open ? -1 : undefined}
         data-setting-review="reset-orbis"
-        onClick={(event) => {
-          captureConfirmationOpener(event.currentTarget);
-          setOpen(true);
-        }}
+        onClick={review}
       >
         <IconChevronRight size={20} aria-hidden="true" />
       </Button>
-      <SystemResetWizard anchor={anchor} open={open} onClose={() => setOpen(false)} />
+      {wizard}
     </section>
   );
 }

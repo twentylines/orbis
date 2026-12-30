@@ -1,6 +1,6 @@
 import './time-journey.css';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { clamp, frameSeconds, mix, smooth, Spring } from '@/desktop/spring';
+import { clamp, frameSeconds, Glide, mix, smooth } from '@/desktop/spring';
 import type { Journey } from './journey';
 import { longDate } from './lane-words';
 import { MOST_MOMENTS, paintedTint, TimeSpace } from './time-space';
@@ -48,8 +48,7 @@ function flight({ start, progress, phase }: Props) {
   const over = away && phase === 'arrived';
   return {
     left: away ? 1 : 0,
-    goal: away ? progress : 0,
-    way: new Spring(away ? progress : 0, 9, 6),
+    way: new Glide(away ? progress : 0, PACE),
     hold: over ? HOLD : 0,
     clock: 0,
     speed: 0,
@@ -112,11 +111,9 @@ export function TimeJourney(props: Props) {
 
     if (ready) front.current?.setAttribute('data-ready', '');
     if (ready) s.left = still ? 1 : Math.min(1, s.left + dt / LEAVE);
-    if (back) s.goal = 0;
-    else if (still) s.goal = progress;
-    else if (s.left > 0.7) s.goal = Math.max(s.goal, Math.min(progress, s.goal + PACE * dt));
-    s.way.target = s.goal;
-    const travelling = s.way.step(dt, still);
+    const goal = back ? 0 : still || s.left > 0.7 ? progress : s.way.value;
+    if (still) s.way.snap(goal);
+    const travelling = !still && s.way.step(goal, dt, back || arrived);
     const p = clamp(s.way.value);
     if (doing === 'failed' && s.left === 1 && p < 0.03) s.failed = true;
     const landing = s.failed || (arrived && p > 0.965);

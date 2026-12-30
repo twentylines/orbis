@@ -22,7 +22,7 @@ import {
   tailscaleServiceAvailable,
   type AccessMode,
 } from './platform-access';
-import { IntegrationHead } from '@/modules/settings/containers/integration-head';
+import { Integration } from '@/modules/settings/containers/integration-head';
 import './tailscale-access.css';
 
 function localDashboardUrl(address: string, port: number) {
@@ -163,12 +163,19 @@ export function TailscaleAccessSettings({ operator = false }: { operator?: boole
   const readyAppCount = appRoutes ? Array.from(appRoutes.values()).filter((entry) => entry.state === 'ready').length : 0;
   const guidance = privateDashboardOpen ? 'This Dashboard is open through its verified private HTTPS address.' : tailscaleSetupMessage(access.status);
   return (
-    <section part="section" id="setting-tailscale" className="integration tailscale-access-settings" aria-labelledby="tailscale-access-heading">
-      <IntegrationHead id="tailscale-access-heading" icon={<TailscaleGlyph />} title="Tailscale">
+    <Integration
+      id="setting-tailscale"
+      heading="tailscale-access-heading"
+      className="tailscale-access-settings"
+      icon={<TailscaleGlyph />}
+      title="Tailscale"
+      tab="Tailscale"
+      control={
         <Button type="button" aria-label="Refresh status" onClick={access.refresh} loading={access.checking}>
           Refresh
         </Button>
-      </IntegrationHead>
+      }
+    >
       <dl className="tailscale-access-facts">
         <div>
           <dt>Current access</dt>
@@ -262,7 +269,7 @@ export function TailscaleAccessSettings({ operator = false }: { operator?: boole
           ))}
         {operator && !privateDashboard && !waitingForStatus ? <TailscaleSetup /> : null}
       </div>
-    </section>
+    </Integration>
   );
 }
 

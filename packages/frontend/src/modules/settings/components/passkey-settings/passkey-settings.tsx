@@ -120,6 +120,7 @@ export function PasskeySettings({ totpEnabled }: { totpEnabled: boolean }) {
     <SettingCard
       id="setting-passkeys"
       title="Passkeys"
+      tab="Users"
       action={
         needsHttps ? (
           <Button asChild variant="outline">

@@ -22,6 +22,8 @@ import {
   type ClusterSyncSnapshot,
   type SyncCategory,
 } from './cluster-sync-api';
+import { SheetCard, SheetRow } from '../components/setting-rows/sheet-rows';
+import { useThemed } from '@/modules/themes/theme-box';
 import './cluster-sync-settings.css';
 
 const explanations: Record<SyncCategory, string> = {
@@ -61,13 +63,14 @@ function Categories({
   accepted?: SyncCategory[];
   id: string;
 }) {
+  const themed = useThemed();
   return (
-    <div className="cluster-sync-categories">
+    <div className={themed ? 'sheet-list' : 'cluster-sync-categories'}>
       {syncCategoryKeys.map((category) => (
         <Checkbox
           key={category}
           id={`${id}-${category}`}
-          className="cluster-sync-check"
+          className={themed ? 'sheet-check' : 'cluster-sync-check'}
           checked={selected.includes(category)}
           disabled={disabled || (accepted !== undefined && !accepted.includes(category))}
           onCheckedChange={(checked) => onChange(checked ? [...selected, category] : selected.filter((item) => item !== category))}
@@ -109,6 +112,7 @@ function Receiving({ value, busy, run }: { value: ClusterSyncSnapshot['receiving
 }
 export function ClusterSyncHostChoices({ host, busy, run }: { host: ClusterSyncHost; busy: boolean; run: Run }) {
   const id = useId();
+  const themed = useThemed();
   const { user } = useAppContext();
   const client = useQueryClient();
   const queryKey = clusterSyncKey(user.id);
@@ -162,36 +166,62 @@ export function ClusterSyncHostChoices({ host, busy, run }: { host: ClusterSyncH
     );
   };
   return (
-    <article className="cluster-sync-host">
-      <div className="cluster-settings-line">
-        <ServerMark id={host.id} />
-        <div className="cluster-sync-name">
-          <h3>{host.name}</h3>
-          {host.available && !enabled && !host.plan?.categories.length ? null : (
-            <span>{host.available ? (host.plan ? statusLabels[host.plan.status] : 'Not set up yet') : 'Offline'}</span>
-          )}
+    <article className={themed ? 'sheet-list' : 'cluster-sync-host'}>
+      {themed ? (
+        <SheetRow
+          check
+          label={`Sync to ${host.name}`}
+          labelId={`${id}-name`}
+          htmlFor={`${id}-enabled`}
+          detail={
+            host.available && !enabled && !host.plan?.categories.length
+              ? undefined
+              : host.available
+                ? host.plan
+                  ? statusLabels[host.plan.status]
+                  : 'Not set up yet'
+                : 'Offline'
+          }
+        >
+          <Switch
+            id={`${id}-enabled`}
+            aria-labelledby={`${id}-name`}
+            checked={enabled}
+            disabled={busy || autoSync.pending}
+            onCheckedChange={setEnabled}
+          />
+        </SheetRow>
+      ) : (
+        <div className="cluster-settings-line">
+          <ServerMark id={host.id} />
+          <div className="cluster-sync-name">
+            <h3>{host.name}</h3>
+            {host.available && !enabled && !host.plan?.categories.length ? null : (
+              <span>{host.available ? (host.plan ? statusLabels[host.plan.status] : 'Not set up yet') : 'Offline'}</span>
+            )}
+          </div>
+          <Switch
+            id={`${id}-enabled`}
+            checked={enabled}
+            disabled={busy || autoSync.pending}
+            onCheckedChange={setEnabled}
+            label={<span className="visually-hidden">Sync to {host.name}</span>}
+          />
         </div>
-        <Switch
-          id={`${id}-enabled`}
-          checked={enabled}
-          disabled={busy || autoSync.pending}
-          onCheckedChange={setEnabled}
-          label={<span className="visually-hidden">Sync to {host.name}</span>}
-        />
-      </div>
+      )}
       {host.plan && !host.plan.trustCurrent ? (
         <p part="notice" data-level="warning" className="cluster-sync-warning">
           This server was paired again. Allow the settings there, then save here.
         </p>
       ) : null}
       {host.plan && !host.plan.usesYourAccount ? <p>Another admin account chose this. Saving uses yours.</p> : null}
-      <form className="cluster-sync-form" onSubmit={submit}>
+      <form className={themed ? 'sheet-list' : 'cluster-sync-form'} onSubmit={submit}>
         <Grow open={enabled}>
-          <div className="cluster-sync-choices">
+          <div className={themed ? 'sheet-list' : 'cluster-sync-choices'}>
             <Categories id={id} selected={selected} onChange={setSelected} disabled={busy || autoSync.pending} accepted={host.accepted} />
             <Checkbox
               id={`${id}-automatic`}
-              className="cluster-sync-check"
+              className={themed ? 'sheet-check' : 'cluster-sync-check'}
               checked={reviewed ? autoSync.checked : automaticDraft}
               disabled={reviewed ? autoSync.disabled || autoSync.pending : busy || !host.available}
               aria-busy={autoSync.pending || undefined}
@@ -216,7 +246,7 @@ export function ClusterSyncHostChoices({ host, busy, run }: { host: ClusterSyncH
             ) : null}
           </div>
         </Grow>
-        <div part="form.actions" className="cluster-sync-actions">
+        <div part="form.actions" className={themed ? 'sheet-actions' : 'cluster-sync-actions'}>
           {dirty || (enabled && !reviewed) ? (
             <Button type="submit" intent="primary" disabled={busy || autoSync.pending || (enabled && !selected.length)}>
               Save
@@ -264,6 +294,7 @@ export function ClusterSyncSettings() {
   const visible = useWindowVisible();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const themed = useThemed();
   const running = useRef(false);
   const mounted = useRef(true);
   const abort = useRef<AbortController | null>(null);
@@ -304,35 +335,45 @@ export function ClusterSyncSettings() {
     }
   };
   if (user?.operator !== true || status.data?.role === 'standalone' || (status.data?.role === 'admin' && !status.data.hosts.length)) return null;
+  const about = status.data?.role === 'member' ? 'What the main server may set here.' : 'Use the settings of this server on the others.';
+  const content = (
+    <div className={themed ? 'sheet-list' : 'cluster-sync-content'}>
+      {status.isPending ? <output>Reading settings sync…</output> : null}
+      {status.isError || error ? (
+        <p part="notice" data-level="warning" className="cluster-sync-warning" role="alert">
+          {error || status.error?.message}
+        </p>
+      ) : null}
+      {status.data?.role === 'member' ? (
+        <Receiving key={status.data.receiving.revision} value={status.data.receiving} busy={busy || status.isError} run={run} />
+      ) : null}
+      {status.data?.role === 'admin'
+        ? status.data.hosts.map((host) => (
+            <ClusterSyncHostChoices
+              key={JSON.stringify([host.id, host.plan?.categories, host.plan?.usesYourAccount, host.plan?.trustCurrent])}
+              host={host}
+              busy={busy || status.isError}
+              run={run}
+            />
+          ))
+        : null}
+    </div>
+  );
+  if (themed)
+    return (
+      <SheetCard heading="cluster-sync-heading" title="Settings sync" tab="Management" about={about}>
+        {content}
+      </SheetCard>
+    );
   return (
     <section className="cluster-settings-section cluster-sync-settings" aria-labelledby="cluster-sync-heading">
       <div className="cluster-settings-heading">
         <div>
           <h2 id="cluster-sync-heading">Settings sync</h2>
-          <p>{status.data?.role === 'member' ? 'What the main server may set here.' : 'Use the settings of this server on the others.'}</p>
+          <p>{about}</p>
         </div>
       </div>
-      <div className="cluster-sync-content">
-        {status.isPending ? <output>Reading settings sync…</output> : null}
-        {status.isError || error ? (
-          <p part="notice" data-level="warning" className="cluster-sync-warning" role="alert">
-            {error || status.error?.message}
-          </p>
-        ) : null}
-        {status.data?.role === 'member' ? (
-          <Receiving key={status.data.receiving.revision} value={status.data.receiving} busy={busy || status.isError} run={run} />
-        ) : null}
-        {status.data?.role === 'admin'
-          ? status.data.hosts.map((host) => (
-              <ClusterSyncHostChoices
-                key={JSON.stringify([host.id, host.plan?.categories, host.plan?.usesYourAccount, host.plan?.trustCurrent])}
-                host={host}
-                busy={busy || status.isError}
-                run={run}
-              />
-            ))
-          : null}
-      </div>
+      {content}
     </section>
   );
 }

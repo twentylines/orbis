@@ -45,7 +45,7 @@ const densities = [
 export function AppearanceReset({ open, onOpenChange, onReset }: { open: boolean; onOpenChange: (open: boolean) => void; onReset: () => void }) {
   return (
     <>
-      <SettingCard id="appearance-reset" title="Reset">
+      <SettingCard id="appearance-reset" title="Reset" tab="Appearance">
         <SettingRow label="Reset customisation" detail="Colours, layout and windows go back to the defaults">
           <Button type="button" variant="outline" data-setting-review="reset-appearance" onClick={() => onOpenChange(true)}>
             Reset
@@ -97,7 +97,7 @@ function ThemeSoundSettings({ accountId, theme }: { accountId: number; theme: { 
   const { enabled, volume, save } = useThemeSoundPreferences(accountId);
   return (
     <div data-theme-sound-settings="">
-      <SettingCard title="Theme sounds">
+      <SettingCard title="Theme sounds" tab="Sounds">
         <SettingSwitchRow label="Play theme sounds" detail="In this browser" checked={enabled} onCheckedChange={(checked) => save(checked, volume)} />
         {enabled ? <AppearanceRange label="Volume" value={volume} max={100} onChange={(next) => save(true, next)} /> : null}
         {enabled ? <SoundList accountId={accountId} theme={theme} /> : null}
@@ -174,7 +174,7 @@ export const Appearance = () => {
         </SettingCard>
       ) : null}
       {decided.has('wallpaper') ? null : <WallpaperSettings key={`wallpaper-${wallpaperSettingsRevision}`} />}
-      <SettingCard title="Display">
+      <SettingCard title="Display" tab="Appearance">
         <AppearanceRange
           id="appearance-text"
           label="Text size"

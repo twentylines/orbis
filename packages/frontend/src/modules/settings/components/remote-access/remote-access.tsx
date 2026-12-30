@@ -15,11 +15,12 @@ export function RemoteAccess() {
   const on = change.isPending ? change.variables.enabled : ssh.enabled;
   const problem = accountProblem(change.error);
   return (
-    <SettingCard id="setting-remote-access" title="Remote access">
+    <SettingCard id="setting-remote-access" title="Remote access" tab="Advanced">
       <SettingRow
         label="SSH"
         labelId="setting-ssh-label"
         htmlFor="setting-ssh"
+        check
         detail={on && user && address ? `ssh ${user}@${address}` : 'Linux terminal from another computer'}
       >
         <Switch

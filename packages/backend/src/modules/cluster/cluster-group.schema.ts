@@ -1,5 +1,5 @@
 import { type } from 'arktype';
-import type { ClusterRevision } from '@runtipi/common/schemas/cluster';
+import { type ClusterRevision, sharedSettings } from '@runtipi/common/schemas/cluster';
 import { choiceSchema } from '../themes/theme-schemas';
 import { syncId, syncRevision, syncValueSchemas } from './cluster-sync.schema';
 
@@ -15,6 +15,10 @@ export const projections = {
 export type UpdatePreferences = { [Key in 'orbis-updates' | 'app-updates' | 'schedules']: (typeof projections)[Key]['infer'] };
 export type Category = keyof typeof projections;
 export const categories = Object.keys(projections) as Category[];
+export const separateSchema = type
+  .enumerated(...sharedSettings)
+  .array()
+  .atMostLength(sharedSettings.length);
 const entry = type({ '+': 'reject', ...stamp, hash: syncRevision, value: 'unknown' });
 export const replicaSchema = type({
   '+': 'reject',

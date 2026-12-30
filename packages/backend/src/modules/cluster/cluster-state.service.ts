@@ -1,4 +1,4 @@
-import { groupSchema, replicaSchema, accessSchema } from './cluster-group.schema';
+import { groupSchema, replicaSchema, accessSchema, separateSchema } from './cluster-group.schema';
 import type { AssistantFrom, ClusterGroup, ClusterDescription, ClusterTailnetServer } from '@runtipi/common/schemas/cluster';
 import { isMissing } from '@/common/read-private-file';
 import { stopReason } from '@/common/restoration-status';
@@ -52,6 +52,7 @@ const stateSchema = type({
   'address?': { url: 'string', 'certificate?': { pem: 'string', sha256: 'string' } },
   'access?': type({ id: 'string', assistantFrom: accessSchema }).array().atMostLength(12),
   'replica?': replicaSchema,
+  'separate?': separateSchema,
   'rollout?': { id: 'string', tool: 'string', 'at?': 'number', 'task?': 'string', 'peer?': 'string', 'pairing?': 'string' },
   'receipts?': type({ pairing: 'string', id: 'string', task: 'string', tool: 'string', 'app?': 'string' }).array().atMostLength(256),
   'admin?': { id: 'string', name: 'string', secret: 'string' },
@@ -86,6 +87,7 @@ export function clearMembership(state: ClusterState) {
   state.peers = [];
   delete state.group;
   delete state.replica;
+  delete state.separate;
   delete state.receipts;
   delete state.rollout;
   delete state.access;
@@ -391,6 +393,7 @@ export class ClusterStateService {
       localId: state.id,
       arrangement: groupOf(state).arrangement,
       mainId: state.role === 'standalone' ? null : groupOf(state).mainId,
+      ...(groupOf(state).arrangement === 'equal' && { separate: state.separate ?? [] }),
       address: state.address?.url,
       name: state.name,
       role: state.role,

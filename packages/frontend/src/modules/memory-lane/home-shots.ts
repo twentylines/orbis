@@ -1,4 +1,5 @@
 import type { HistoryDesk } from '../history/history-api';
+import type { ClockRoom } from '@/desktop/bar-still';
 import type { DesktopPreferences } from '@/desktop/preferences';
 
 /** How one Home of the past has to be drawn. */
@@ -15,7 +16,7 @@ export type HomeJob = {
   widgets: HistoryDesk['widgets'] | null;
 };
 
-export type DrawnHome = { desktop: HTMLElement; layout: string };
+export type DrawnHome = { desktop: HTMLElement; layout: string; clock?: ClockRoom };
 
 /** The drawn Homes of the past. Moments with the same arrangement share one. */
 export class HomeShots {
@@ -54,8 +55,8 @@ export class HomeShots {
     this.tell();
     return true;
   }
-  keep({ id, key, layout }: HomeJob, desktop: HTMLElement) {
-    const home = { desktop, layout };
+  keep({ id, key, layout }: HomeJob, desktop: HTMLElement, clock?: ClockRoom) {
+    const home = { desktop, layout, clock };
     this.drawn.set(key, home);
     if (!this.layouts.has(layout)) this.layouts.set(layout, home);
     this.share(id, key);

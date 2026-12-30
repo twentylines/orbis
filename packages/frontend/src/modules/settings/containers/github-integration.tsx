@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
 import { ConnectGithub } from '@/modules/themes/library/connect-github';
 import { githubRequests, useThemeGithub } from '@/modules/themes/library/themes-api';
-import { IntegrationHead } from './integration-head';
+import { Integration } from './integration-head';
 
 export function GithubIntegration() {
   const client = useQueryClient();
@@ -23,17 +23,19 @@ export function GithubIntegration() {
   if (!data?.available) return null;
   const { login, problem } = data;
   return (
-    <section part="section" id="setting-github" className="integration" aria-labelledby="github-heading">
-      <IntegrationHead
-        id="github-heading"
-        icon={<IconBrandGithub size={22} aria-hidden="true" />}
-        title="GitHub"
-        about="Sends themes you made to the theme store, once you select Publish."
-      >
+    <Integration
+      id="setting-github"
+      heading="github-heading"
+      icon={<IconBrandGithub size={22} aria-hidden="true" />}
+      title="GitHub"
+      about="Sends themes you made to the theme store, once you select Publish."
+      tab="GitHub"
+      control={
         <Button type="button" aria-label={login ? 'Disconnect GitHub' : 'Connect GitHub'} onClick={() => setAsking(login ? 'disconnect' : 'connect')}>
           {login ? 'Disconnect' : 'Connect'}
         </Button>
-      </IntegrationHead>
+      }
+    >
       <p className="integration-note">{login ? `Connected as ${login}.` : 'No account is connected.'}</p>
       {problem ? <InlineFeedback>{problem}</InlineFeedback> : null}
       {!login && disconnect.data ? (
@@ -60,6 +62,6 @@ export function GithubIntegration() {
       >
         {disconnect.error ? disconnect.error.message : 'Themes that are public stay public. You can connect it again at any time.'}
       </ConfirmDialog>
-    </section>
+    </Integration>
   );
 }

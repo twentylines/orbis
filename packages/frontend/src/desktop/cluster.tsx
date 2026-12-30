@@ -2,7 +2,7 @@ import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useContext, useEffect, useRef, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useSearchParams } from 'react-router';
-import type { AssistantFrom, ClusterArrangement, ServerLook } from '@runtipi/common/schemas/cluster';
+import type { AssistantFrom, ClusterArrangement, SharedSetting, ServerLook } from '@runtipi/common/schemas/cluster';
 import { useAppContext } from '@/context/app-context';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useHostUpdateWatch } from './host-update-watch';
@@ -35,6 +35,7 @@ export type Cluster = {
   /** This server is the one the others were paired with. `role` says who may manage the others, which among equal servers is every one. */
   isMain?: boolean;
   arrangement?: ClusterArrangement;
+  separate?: SharedSetting[];
   /** Every paired server, also those that cannot be managed from here. */
   others?: ClusterServer[];
   /** On a member. `apps` is set when the admin server lets this one open its apps. */

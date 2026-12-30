@@ -6,7 +6,7 @@ import { TailscaleAccessSettings } from '@/desktop/tailscale-access';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { AssistantSettings } from '@/modules/assistant/assistant-settings';
 import { GithubIntegration } from './github-integration';
-import { IntegrationHead } from './integration-head';
+import { Integration } from './integration-head';
 import { OrbisIntegration } from './orbis-integration';
 import './host-integrations.css';
 
@@ -54,12 +54,19 @@ function DockerIntegration() {
   const inventory = snapshot?.containers;
   const engineStatus = status.isPending ? 'Checking…' : snapshot?.dockerReachable ? 'Reachable' : 'Unavailable';
   return (
-    <section part="section" id="setting-docker-integrations" className="integration docker-integration" aria-labelledby="docker-integration-heading">
-      <IntegrationHead id="docker-integration-heading" icon={<IconBrandDocker size={22} aria-hidden="true" />} title="Docker Engine">
+    <Integration
+      id="setting-docker-integrations"
+      heading="docker-integration-heading"
+      className="docker-integration"
+      icon={<IconBrandDocker size={22} aria-hidden="true" />}
+      title="Docker Engine"
+      tab="Docker"
+      control={
         <Button type="button" aria-label="Refresh Docker" loading={status.isFetching} onClick={() => void status.refetch()}>
           Refresh
         </Button>
-      </IntegrationHead>
+      }
+    >
       <dl className="tailscale-access-facts">
         <div>
           <dt>Engine status</dt>
@@ -112,7 +119,7 @@ function DockerIntegration() {
           <p>{status.isPending ? 'Checking containers…' : 'The container list is unavailable.'}</p>
         )}
       </div>
-    </section>
+    </Integration>
   );
 }
 
