@@ -18,6 +18,8 @@ export type DotPicture = {
   part?: number;
   /** Lights up from its left side instead of its middle. */
   drawn?: boolean;
+  /** Stands in the middle of the free dots instead of the middle of the bar. */
+  free?: boolean;
 };
 
 const pitch = 6;
@@ -119,10 +121,11 @@ export class DotDisplay {
           (text) => text && (text[0]?.length ?? 0) * pitch <= room - beside * 2,
         );
     const across = drawn?.[0]?.length ?? 0;
-    // It stays in the middle of the bar, whatever stands beside it, for as long as there is room.
+    // The time stays in the middle of the bar, whatever stands beside it, for as long as there is room.
+    const middle = picture.free ? ((this.aim.left + this.aim.right) / 2 - this.start) / pitch : (this.columns - 1) / 2;
     const lowest = Math.ceil((this.aim.left + beside - this.start) / pitch);
     const highest = Math.floor((this.aim.right - beside - this.start) / pitch) - across + 1;
-    const first = Math.min(Math.max(Math.round((this.columns - across) / 2), lowest), Math.max(lowest, highest));
+    const first = Math.min(Math.max(Math.round(middle - (across - 1) / 2), lowest), Math.max(lowest, highest));
     const { fill = 0, part = 1 } = picture;
     const key = [drawn?.join(''), first, fill.toFixed(3), part.toFixed(3), picture.flows].join();
     if (key === this.shown && !now) return;

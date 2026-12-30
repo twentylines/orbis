@@ -27,6 +27,10 @@
   display: none;
 }
 
+/* A part that was hidden would enter anew each time it comes back. */
+.desktop-system-bar[data-entered] > :is(.desktop-brand, .desktop-current, .desktop-system-actions) {
+  animation: none;
+}
 /* bar-motion.ts gives every part its width while something moves. */
 .desktop-system-bar [data-gone]:is([data-bar-cell]) {
   pointer-events: none;
@@ -167,6 +171,12 @@
 }
 .desktop-system-bar[data-moving] .desktop-toolbar-content {
   flex: 1 1 0;
+}
+.desktop-system-bar .desktop-toolbar-content:has(> .desktop-task-badge) {
+  position: relative;
+}
+.desktop-system-bar [data-wide] .desktop-task-badge {
+  display: none;
 }
 /* The light of the assistant goes round the field in it. */
 .desktop-system-bar .desktop-toolbar-content:has(> .desktop-search-trigger) {

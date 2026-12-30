@@ -135,6 +135,11 @@ export function createBarMotion(bar: HTMLElement, region: Region) {
     frame = 0;
   };
 
+  const entered = ({ animationName }: AnimationEvent) => {
+    if (animationName === 'orbis-chrome-enter') bar.setAttribute('data-entered', '');
+  };
+  bar.addEventListener('animationend', entered);
+
   return {
     sync,
     /** The search field moves its own part, and the others make way in the same frame. */
@@ -170,6 +175,7 @@ export function createBarMotion(bar: HTMLElement, region: Region) {
       sync();
     },
     dispose() {
+      bar.removeEventListener('animationend', entered);
       stop();
       settle();
     },

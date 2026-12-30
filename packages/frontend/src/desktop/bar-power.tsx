@@ -89,7 +89,7 @@ function HoldButtons({ hint }: { hint: ReactNode }) {
       if (hold && !hold.done) {
         hold.share = Math.min(1, hold.share + seconds / holdTime);
         busy = true;
-        dots.current?.show({ sign: endings[hold.index]?.sign, part: Math.min(1, hold.share * 1.08) });
+        dots.current?.show({ free: true, sign: endings[hold.index]?.sign, part: Math.min(1, hold.share * 1.08) });
         if (hold.share >= 1) {
           hold.done = true;
           finish(hold.index);
@@ -108,8 +108,8 @@ function HoldButtons({ hint }: { hint: ReactNode }) {
     setEnded(ending.sign);
     // It goes out like an old screen: a line, a point, nothing.
     const display = dots.current;
-    display?.show({ sign: 'line' });
-    window.setTimeout(() => display?.show({ sign: 'point' }), 230);
+    display?.show({ free: true, sign: 'line' });
+    window.setTimeout(() => display?.show({ free: true, sign: 'point' }), 230);
     window.setTimeout(() => display?.show({}), 420);
     end(ending.sign).catch((error: unknown) => {
       toast.error(error instanceof Error ? error.message : 'The server did not answer.');
