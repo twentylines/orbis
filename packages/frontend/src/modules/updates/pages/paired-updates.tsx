@@ -178,10 +178,13 @@ export function useUpdatePairedApps() {
   });
 }
 
+const nameOf = (asked?: { server: ClusterServer; item?: InstalledApp }) =>
+  asked?.item ? `${asked.item.info.name} on ${asked.server.name}` : asked?.server.name;
+
 /** Names every server that said no. */
-export function refuse(answers: PromiseSettledResult<unknown>[], asked: { server: ClusterServer }[]) {
+export function refuse(answers: PromiseSettledResult<unknown>[], asked: { server: ClusterServer; item?: InstalledApp }[]) {
   const refused = answers.flatMap((answer, index) =>
-    answer.status === 'rejected' ? [`${asked[index]?.server.name}: ${answer.reason instanceof Error ? answer.reason.message : 'No answer.'}`] : [],
+    answer.status === 'rejected' ? [`${nameOf(asked[index])}: ${answer.reason instanceof Error ? answer.reason.message : 'No answer.'}`] : [],
   );
   if (refused.length) throw new Error(refused.join('\n'));
 }

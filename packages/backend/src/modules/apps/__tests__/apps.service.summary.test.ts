@@ -1,3 +1,7 @@
+import fs from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import { createAppUrn } from '@/common/helpers/app-helpers';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import type { MarketplaceService } from '@/modules/marketplace/marketplace.service';
@@ -6,6 +10,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import type { AppFilesManager } from '../app-files-manager';
 import type { AppsRepository } from '../apps.repository';
+import { installRequestDirectory } from '../../app-lifecycle/install-request-receipt';
 import { AppsService } from '../apps.service';
 
 afterEach(() => vi.restoreAllMocks());
@@ -41,7 +46,7 @@ function setup(count = 1) {
   market.getCatalogueRevision.mockReturnValue('catalogue:1');
   market.getAppUpdateInfo.mockResolvedValue(info);
   config.get.mockReturnValue(fromPartial({ guestDashboard: true }));
-  return { service: new AppsService(repository, files, mock<LoggerService>(), market, config), files, market, repository, apps, info };
+  return { service: new AppsService(repository, files, mock<LoggerService>(), market, config), files, market, repository, apps, info, config };
 }
 
 it('shares hydration across concurrent dashboard readers while reading current app status for every request', async () => {
@@ -119,4 +124,25 @@ it('counts installed apps whose files are temporarily unavailable', async () => 
   const list = await service.getInstalledInventory({ includeDescription: false });
   expect(list.installed).toHaveLength(1);
   expect(list.omitted).toBe(1);
+});
+
+it('offers no update for an app whose install never finished', async () => {
+  const { service, files, repository, apps, config } = setup(2);
+  const urn = createAppUrn('app-0', 'store');
+  files.getUserComposeFile.mockResolvedValue({ path: '', content: null });
+  files.getUserEnv.mockResolvedValue({ path: '', content: null });
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-unfinished-'));
+  try {
+    config.get.mockReturnValue(fromPartial({ dataDir }));
+    const held = installRequestDirectory(dataDir, urn);
+    await fs.mkdir(path.join(held, 'spent-abc123'), { recursive: true, mode: 0o700 });
+    const offered = async () => (await service.getInstalledApps({ includeDescription: false })).map(({ metadata }) => metadata.latestVersion);
+    expect(await offered()).toEqual([1, 2]);
+    repository.getAppByUrn.mockResolvedValue(apps[0]);
+    expect((await service.getApp(urn)).metadata.latestVersion).toBe(1);
+    await fs.rm(held, { recursive: true });
+    expect(await offered()).toEqual([2, 2]);
+  } finally {
+    await fs.rm(dataDir, { recursive: true, force: true });
+  }
 });

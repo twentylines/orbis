@@ -5,6 +5,7 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
+import { hasInstallRequestHold } from '../app-lifecycle/install-request-receipt';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { AppFilesManager } from './app-files-manager';
 import { appSettingsRevision } from './app-settings-binding';
@@ -63,6 +64,13 @@ export class AppsService {
     }
   }
 
+  /** An app whose install never finished cannot be updated, so no update is offered for it. */
+  private async offeredUpdate<T extends { latestVersion: number }>(appUrn: AppUrn, version: number, update: T): Promise<T> {
+    if (update.latestVersion <= version) return update;
+    const unfinished = await hasInstallRequestHold(this.config.get('directories').dataDir, appUrn).catch(() => false);
+    return unfinished ? { ...update, latestVersion: version } : update;
+  }
+
   private async populateAppInfo(apps: AppList, includeDescription = true) {
     const populatedApps = await Promise.all(
       apps.map((app) =>
@@ -74,7 +82,7 @@ export class AppsService {
             return null;
           }
           const localSubdomain = app.localSubdomain || appUrn.split(':').join('-');
-          const updateInfo = result.updateInfo ?? { latestVersion: 0, latestDockerVersion: '0.0.0' };
+          const updateInfo = await this.offeredUpdate(appUrn, app.version, result.updateInfo ?? { latestVersion: 0, latestDockerVersion: '0.0.0' });
           return {
             app,
             info: includeDescription ? result.info : structuredClone(result.info),
@@ -144,7 +152,7 @@ export class AppsService {
     const metadata = {
       hasCustomConfig,
       localSubdomain,
-      ...updateInfo,
+      ...(app ? await this.offeredUpdate(appUrn, app.version, updateInfo) : updateInfo),
       ...(repository && { repository }),
     };
 
