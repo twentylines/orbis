@@ -141,7 +141,7 @@ export class FilePlaces {
     return (await this.services(app)).map(({ service, mounts }) => ({
       service,
       mounts: mounts
-        .filter((m) => m.Destination.split('/').slice(1).every(safeName) && !hidden.test(m.Destination) && m.Source && !m.Source.endsWith('.sock'))
+        .filter((m) => m.Destination.split('/').slice(1).every(safeName) && m.Source && safeName(path.basename(m.Source)))
         .map((m) => m.Destination),
     }));
   }
@@ -162,7 +162,7 @@ export class FilePlaces {
       );
     }
     const mount = service.mounts.find((m) => m.Destination === input.mount);
-    if (!mount || !mount.Source || !mount.Destination.startsWith('/') || hidden.test(mount.Destination)) throw unsafePath();
+    if (!mount || !mount.Source || !mount.Destination.startsWith('/') || !mount.Destination.slice(1).split('/').every(safeName)) throw unsafePath();
     const [name, store] = app.split(':');
     const prefix = within(mount.Source, `${this.root}/${store}/${name}`) ? `${this.root}/${store}/${name}` : `/app-data/${store}/${name}`;
     const index = mount.Source.lastIndexOf(prefix);

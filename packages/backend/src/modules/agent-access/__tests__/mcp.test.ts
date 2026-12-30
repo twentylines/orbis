@@ -866,6 +866,7 @@ it('gives a read key a revocable download from a live app only after the files g
   expect((await permission(id, { files: true, password: 'right' })).ok).toBe(true);
   const catalogue = await call(key, 'list_orbis_actions', { search: 'files' });
   expect(catalogue.text).toContain('offer_download');
+  expect((await call(key, 'list_orbis_actions', { search: 'servers' })).text).toContain('list_servers');
   const listed = await call(key, 'list_app_files', { app: 'demo:store', path: 'mods' });
   expect(listed.text).toContain('example.jar');
   expect(listed.text).not.toContain('app.env');
@@ -879,6 +880,16 @@ it('gives a read key a revocable download from a live app only after the files g
   expect(result.status).toBe(200);
   const bytes = Buffer.from(await result.arrayBuffer());
   expect((await inspectArchive(bytes, signal, 'example.jar')).result).toEqual(jar);
+  const editor = await keys.create(user, 'Writer', 'full', 30);
+  expect((await permission(editor.id, { files: true, password: 'right' })).ok).toBe(true);
+  const save = {
+    action: 'tool.save_file',
+    body: { app: 'demo:store', path: 'mods/metadata.json', source: { app: 'demo:store', path: 'mods/example.jar', member: 'fabric.mod.json' } },
+  };
+  expect((await call(editor.key, 'run_orbis_action', save)).error).toBe(true);
+  const saved = await call(editor.key, 'run_orbis_action', { ...save, confirmation: save.action });
+  expect(saved.error, saved.text).toBe(false);
+  expect(await fs.readFile(path.join(dir, 'metadata.json'), 'utf8')).toBe('{"version":"1.2.3"}');
   await permission(id, { files: false });
   expect((await fetch(url)).status).toBe(404);
 });

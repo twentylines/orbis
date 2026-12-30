@@ -113,7 +113,7 @@ export async function filePlan(tool: string, input: Input, api: AgentApi, peer?:
         ? `Upload ${row.upload}`
         : row.text !== undefined
           ? 'Written text'
-          : `${row.app ?? ''} ${row.mount ?? ''} ${row.path ?? ''}`.trim();
+          : [row.moment, row.app, row.service, row.container && 'Container', row.mount, row.path, row.member].filter(Boolean).join(' ');
     effects.push({ label: 'From', value: from });
   }
   return { targets, effects };

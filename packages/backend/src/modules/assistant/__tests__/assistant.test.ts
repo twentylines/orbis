@@ -3734,7 +3734,7 @@ it('streams an upload, accepts a file alone and serves only a ticketed range', a
   expect((await send('POST', url + '/open')).status).toBe(404);
 });
 
-it('asks once for app reads here and keeps a separate live download decision', async () => {
+it.each([true, false])('asks once for app reads and keeps a separate live download decision (always %s)', async (always) => {
   await enable();
   liveDecisions();
   const target = path.join(folder, 'apps/store/photos');
@@ -3759,7 +3759,7 @@ it('asks once for app reads here and keeps a separate live download decision', a
     );
   const readCard = await waiting();
   expect(readCard.similar).toContain('app');
-  await send('POST', `/conversations/${id}/actions/${readCard.id}`, { confirm: true, always: true });
+  await send('POST', `/conversations/${id}/actions/${readCard.id}`, { confirm: true, always });
   const request = await waiting();
   expect(request.approval?.tool).toBe('offer_download');
   expect(request.similar).toBeUndefined();

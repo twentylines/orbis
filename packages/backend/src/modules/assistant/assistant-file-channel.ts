@@ -4,7 +4,7 @@ import { isRecord, UUID_V4 } from '@/common/values';
 import { pairingId } from '../cluster/cluster-certificate';
 import { assistantFrom, sourcePeer, type ClusterStateService } from '../cluster/cluster-state.service';
 import { checkInput, ToolError } from '../agent-access/agent-input';
-import { type FileContext, FileWork, makeDownload, type Delivery } from './assistant-file-work';
+import { type FileContext, FileWork, checked, makeDownload, type Delivery } from './assistant-file-work';
 import { fileTools, filePlan, isFileTool, listed, sources } from './assistant-file-tools';
 import type { Input } from './assistant-network';
 import type { AssistantDownload } from '@runtipi/common/schemas/assistant';
@@ -188,7 +188,7 @@ export class FileChannel {
               await handle.close();
             }
           };
-          uploads[id] = this.share(reverse, source(), ctx.signal);
+          uploads[id] = this.share(reverse, checked(source(), ctx, file.file.name), ctx.signal);
         }
       const prepare = async (): Promise<Delivery> => {
         const row = await this.cluster.send<Input>(

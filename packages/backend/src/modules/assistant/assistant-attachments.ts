@@ -181,6 +181,7 @@ export class Attachments {
     const limit = options ? 2 * 1024 ** 3 : assistantUploads.bytes;
     const wanted = Math.min(limit, options?.expected ?? (options ? 16 * 1024 ** 2 : limit));
     await this.queue.run('files', async () => {
+      if (this.active.has(id) || (await this.load(id))) throw new ConflictException('This file is already stored.');
       if (this.active.size >= 8) throw new ConflictException('Too many files are being transferred.');
       await fs.mkdir(this.folder(), { recursive: true, mode: 0o700 });
       await requirePrivateDirectory(this.folder());
@@ -188,8 +189,10 @@ export class Attachments {
       this.active.set(id, wanted);
     });
     let done = false;
+    let created = false;
     try {
       const handle = await fs.open(this.path(id), 'wx', 0o600);
+      created = true;
       let size = 0;
       const sample = Buffer.alloc(4096);
       try {
@@ -223,8 +226,8 @@ export class Attachments {
       });
       return file;
     } finally {
-      if (!done) await this.drop(id);
       this.active.delete(id);
+      if (created && !done) await this.drop(id);
     }
   }
   link(user: number, id: string, origin: string, access: { session: string; proof: string } | { current: () => Promise<boolean> }) {

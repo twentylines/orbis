@@ -53,7 +53,7 @@ async function walk(disk: Disk, base: string, recursive: boolean, signal: AbortS
   }
   return rows.sort((a, b) => a.name.localeCompare(b.name));
 }
-async function* checked(stream: AsyncIterable<Buffer>, ctx: FileContext, name: string) {
+export async function* checked(stream: AsyncIterable<Buffer>, ctx: FileContext, name: string) {
   let tail = '';
   let kind: string | undefined;
   for await (const chunk of stream) {

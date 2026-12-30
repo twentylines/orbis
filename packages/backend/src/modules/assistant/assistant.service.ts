@@ -1579,7 +1579,9 @@ export class AssistantService implements OnModuleDestroy {
         }
         await this.save(conversation);
       },
-      filePeer ? { ...filePeer, confirmed: !suggestion.automatic || filePeer.ask } : undefined,
+      filePeer
+        ? { ...filePeer, confirmed: (!!card && !suggestion.automatic) || (filePeer.ask && !!conversation.always?.includes(similarity(suggestion))) }
+        : undefined,
     );
     if (typeof result.data === 'string' && typeof result.mime === 'string') {
       if (!card) return result;

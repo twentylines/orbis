@@ -199,8 +199,14 @@ it('pulls a multi-chunk ZIP into the asking conversation and rechecks paired per
   const data = randomBytes(1500000);
   await fs.writeFile(path.join(dir(), 'large.bin'), data);
   const state = (id: string, peer: string) => ({ id, peers: [{ id: peer, secret }], access: [{ id: peer, assistantFrom: access }] });
+  const reverse = pairingId(target, source, secret);
+  const receive = async (_id: string, body: Input): Promise<unknown> => local.receive(target, reverse, body, async () => ctx);
   const remote = new FileChannel(
-    fromPartial<ClusterStateService>({ read: vi.fn(async () => fromPartial(state(target, source))), commandSignal: vi.fn(async () => ctx.signal) }),
+    fromPartial<ClusterStateService>({
+      read: vi.fn(async () => fromPartial(state(target, source))),
+      commandSignal: vi.fn(async () => ctx.signal),
+      send: fromPartial(receive),
+    }),
   );
   const send = vi.fn(async (_id: string, body: Input) =>
     remote.receive(source, pairing, body, async (signal) => ({ ...ctx, signal, conversation: undefined })),
@@ -218,9 +224,37 @@ it('pulls a multi-chunk ZIP into the asking conversation and rechecks paired per
     await handle.close();
   }
   expect(send.mock.calls.filter(([, b]) => b.op === 'fileChunk').length).toBeGreaterThan(2);
+  const upload = await ctx.files.store(1, 'sample.bin', bytes(data));
+  await ctx.files.claim(1, String(ctx.conversation), [upload.id]);
+  const copy = await local.run(ctx, 'offer_download', { name: 'copy.bin', sources: [{ upload: upload.id }] }, undefined, peer);
+  const opened = await ctx.files.open(1, String(copy.id), ctx.conversation);
+  try {
+    expect((await opened.handle.readFile()).equals(data)).toBe(true);
+  } finally {
+    await opened.handle.close();
+  }
   access = 'ask';
   await expect(request()).rejects.toThrow('approval');
   access = 'nobody';
   peer.confirmed = true;
   await expect(request()).rejects.toThrow();
+});
+
+it('packages a file from Memory Lane with a note and checks the chosen moment and app', async () => {
+  const spot = { moment: randomUUID(), app, path: 'settings.txt' };
+  const id = randomUUID();
+  const take = vi.fn(async () => ({ id }));
+  const api = fromPartial<FileContext['api']>({
+    post: take,
+    get: async () => ({ status: 'succeeded' }),
+    historyFile: async function* (key: string) {
+      expect(key).toBe(id);
+      yield Buffer.from('original');
+    },
+  });
+  const bundle = await new FileWork({ ...ctx, api }).delivery({ name: 'files.zip', sources: [spot, { name: 'notes.txt', text: 'notes' }] });
+  const data = await collect(bundle.body);
+  expect(take).toHaveBeenCalledWith('/system-backups/history/take', {}, spot);
+  expect((await inspectArchive(data, ctx.signal, 'settings.txt')).result?.toString()).toBe('original');
+  expect((await inspectArchive(data, ctx.signal, 'notes.txt')).result?.toString()).toBe('notes');
 });
