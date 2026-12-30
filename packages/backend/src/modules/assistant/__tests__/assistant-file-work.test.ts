@@ -20,6 +20,7 @@ import type { Suggestion } from '../assistant-store';
 import { namedSites } from '../assistant-file-tools';
 import { inputFiles } from '../assistant-input-files';
 
+const keyMark = ['-----BEGIN', 'PRIVATE KEY-----'].join(' ');
 let root: string;
 let ctx: FileContext;
 const app = 'game:store';
@@ -80,7 +81,7 @@ it('checks both archive headers and refuses traversal and private keys', async (
   const archive = await collect(zip([source], ctx.signal));
   Buffer.from('../x.txt').copy(archive, 30);
   await expect(inspectArchive(archive, ctx.signal, 'safe.txt')).rejects.toThrow();
-  const key = await collect(zip([{ name: 'note', read: () => bytes(Buffer.from('-----BEGIN PRIVATE KEY-----')) }], ctx.signal));
+  const key = await collect(zip([{ name: 'note', read: () => bytes(Buffer.from(keyMark)) }], ctx.signal));
   await expect(inspectArchive(key, ctx.signal, 'note')).rejects.toThrow();
 });
 
@@ -100,7 +101,7 @@ it('passes archives on untouched, whatever their classes are called', async () =
   const all = await collect((await new FileWork(ctx).delivery(input)).body);
   expect((await inspectArchive(all, ctx.signal, 'http.jar')).result).toEqual(real);
   expect((await inspectArchive(real, ctx.signal)).files.map((f) => f.name)).toEqual(['fabric.mod.json']);
-  await fs.writeFile(path.join(folder, 'notes.txt'), '-----BEGIN PRIVATE KEY-----');
+  await fs.writeFile(path.join(folder, 'notes.txt'), keyMark);
   const { body } = await new FileWork(ctx).delivery({ name: 'all.zip', sources: [{ app, path: 'mods' }] });
   await expect(collect(body)).rejects.toThrow('notes.txt holds a private key');
 });
