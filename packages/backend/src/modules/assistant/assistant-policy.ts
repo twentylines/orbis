@@ -1,3 +1,4 @@
+import { scopeOf, listed, isFileTool } from './assistant-file-tools';
 import { actionFor } from '../agent-access/orbis-actions';
 import { onlyLook } from '../agent-access/desktop-changes';
 import { isRecord } from '@/common/values';
@@ -50,6 +51,18 @@ export function requiresConfirmation({ tool, input, transfer, remote, plan }: Su
 export function automatic(mode: AssistantMode, action: AssistantAction, suggestion: Suggestion, always: string[]) {
   const { tool, input, personal, transfer } = suggestion;
   if (requiresConfirmation(suggestion) || (personal && mode !== 'unattended')) return false;
+  if (isFileTool(tool)) {
+    const scope = scopeOf(tool, input);
+    if (scope === 'free' && !suggestion.filePeer) return true;
+    if (tool !== 'offer_download' && tool !== 'save_file') {
+      action.similar = scope === 'app' ? 'Read files of this app' : 'Read files on this server';
+      if (always.includes(similarity(suggestion))) return true;
+    }
+    if (suggestion.filePeer?.ask) return listed(tool, input);
+    if (mode === 'full' || mode === 'unattended') return true;
+    if (mode === 'ask') return listed(tool, input);
+    return scope !== 'server' || always.includes(similarity(suggestion));
+  }
   if (tool === 'run_on_server') {
     if (suggestion.remote) return mode !== 'ask' && suggestion.remote.access === 'all';
     action.similar = 'This exact read-only command';
@@ -126,7 +139,8 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
 /** What Auto would not do alone is confirmed outside of a theme that nobody has reviewed. */
 export const isSerious = (action: AssistantAction, suggestion: Suggestion) => !automatic('auto', { ...action }, suggestion, []);
 
-export function similarity({ tool, input, plan }: Suggestion) {
+export function similarity({ tool, input, plan, filePeer }: Suggestion) {
+  if (isFileTool(tool)) return JSON.stringify(['files', filePeer?.pairing, scopeOf(tool, input), input.app, plan.targets]);
   if (tool === 'run_on_server') return JSON.stringify([tool, input.access, input.command, input.timeout ?? 30, input.stdin]);
   return JSON.stringify([
     tool,

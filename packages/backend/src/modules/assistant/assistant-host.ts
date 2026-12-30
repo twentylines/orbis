@@ -31,7 +31,13 @@ export type HostEvent = {
   failed?: string;
   said?: string;
 };
-export type HostQuestion = AssistantChoice & { sha256: string; key: string; rules: string; question: string };
+export type HostQuestion = AssistantChoice & {
+  files?: { mime: string; data: string }[];
+  sha256: string;
+  key: string;
+  rules: string;
+  question: string;
+};
 
 export class HostProblem extends Error {
   constructor(
@@ -308,4 +314,10 @@ export async function serverCommand(body: Record<string, unknown>, stop: AbortSi
         ? 'Read access cannot make changes. If a change is needed, submit a separate repair for approval.'
         : undefined;
   return { ...answer, uncertain: answer.uncertain === true || undefined, exit: answer.exit, output, cut: cut || answer.cut === true, hint };
+}
+
+export async function hostFile(path: string, op: 'stat' | 'list' | 'read', signal: AbortSignal) {
+  const response = await open('/v2/assistant/files', { path, op }, signal);
+  if (response.statusCode !== 200) await whole(response);
+  return response;
 }

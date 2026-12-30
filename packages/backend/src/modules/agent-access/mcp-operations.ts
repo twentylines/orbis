@@ -1,3 +1,7 @@
+import { attachments } from '../assistant/assistant-attachments';
+import { pairingId } from '../cluster/cluster-certificate';
+import { FileChannel } from '../assistant/assistant-file-channel';
+import { filePlan, isFileTool } from '../assistant/assistant-file-tools';
 import { HostProblem } from '../assistant/assistant-host';
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
@@ -47,7 +51,16 @@ const definitions = {
   },
 } satisfies typeof appTools;
 
-const reads = new Set(['list_servers', 'paired_result', 'list_app_files', 'app_places', 'read_app_file']);
+const reads = new Set([
+  'offer_download',
+  'list_server_files',
+  'read_file',
+  'list_servers',
+  'paired_result',
+  'list_app_files',
+  'app_places',
+  'read_app_file',
+]);
 export const operationTools: Record<string, Tool> = Object.fromEntries(
   Object.entries(definitions).map(([name, definition]) => [
     name,
@@ -61,8 +74,8 @@ export const operationTools: Record<string, Tool> = Object.fromEntries(
         name === 'run_on_server'
           ? { ...definition.input, access: { type: 'string', enum: ['read', 'repair'] } }
           : { ...definition.input, ...(Object.hasOwn(appTools, name) ? { server } : {}) },
-      access: 'full',
-      right: name === 'run_on_server' ? 'server-commands' : 'app-operations',
+      access: isFileTool(name) && name !== 'save_file' ? 'view' : 'full',
+      right: isFileTool(name) ? 'files' : name === 'run_on_server' ? 'server-commands' : 'app-operations',
       title: appTitles[name] ?? name.replaceAll('_', ' '),
       outside: true,
       prepares: reads.has(name),
@@ -93,9 +106,10 @@ export class McpOperations {
 
   async run(name: string, input: Input, agent: Agent, api: AgentApi) {
     if (name === 'run_on_server' && input.access === 'root') throw new ToolError('Only Ask Orbis can approve root commands.');
-    const right = operationTools[name]?.right;
+    const right = name === 'list_servers' && agent.rights.includes('files') ? 'files' : operationTools[name]?.right;
     const connection = agent.connectionId;
     const check = async () => {
+      if (right === 'files' && connection && (await agent.fileAccess?.()) && (name !== 'save_file' || (await agent.fullControl?.('files')))) return;
       if (!right || !connection || agent.access !== 'full' || !agent.rights.includes(right) || !(await agent.fullControl?.(right)))
         throw new ToolError('Check the connection and its permissions in Settings > Integrations > Permissions.');
     };
@@ -107,6 +121,24 @@ export class McpOperations {
       throw new ToolError('Keep credentials out of MCP. Use Ask Orbis for private values.');
     if (name === 'list_servers') return servers(this.cluster);
     const { server, ...args } = input;
+    if (isFileTool(name)) {
+      const signal = AbortSignal.any([agent.signal ?? new AbortController().signal, AbortSignal.timeout(15 * 60000)]);
+      const files = attachments(this.config);
+      const ctx = { api, signal, files, docker: this.docker, root: this.config.get('directories').appDataDir };
+      const state = typeof server === 'string' ? await this.cluster.read() : undefined;
+      const target = state?.peers.find((p) => p.id === server);
+      if (server && !target) throw new ToolError('Choose one paired server by id.');
+      const peer = target && state ? { id: target.id, pairing: pairingId(state.id, target.id, target.secret), confirmed: false } : undefined;
+      await filePlan(name, args, api, target?.name);
+      await check();
+      const result = await new FileChannel(this.cluster).run(ctx, name, args, undefined, peer);
+      await check();
+      if (name === 'offer_download' && agent.origin && agent.fileAccess) {
+        const url = files.link(agent.userId, String(result.id), agent.origin, { current: agent.fileAccess });
+        return { ...result, url: agent.origin + url };
+      }
+      return result;
+    }
     if (typeof server === 'string') {
       const peer = (await this.cluster.read()).peers.find((p) => p.id === server);
       if (!peer) throw new ToolError('Choose one paired server by id.');

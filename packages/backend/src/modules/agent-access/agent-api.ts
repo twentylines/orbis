@@ -72,6 +72,18 @@ export class AgentApi {
     throw new ToolError(explained(response.status, this.translate(message, values)));
   }
 
+  async *historyFile(id: string, signal: AbortSignal) {
+    const path = apiPath('/system-backups/history/taken/:id/download', { id });
+    const origin = `http://127.0.0.1:${this.port}`;
+    const response = await fetch(origin + path, {
+      method: 'POST',
+      headers: { origin, authorization: agentTickets.issue(this.userId, 'POST', path, this.agent) },
+      redirect: 'error',
+      signal,
+    });
+    if (!response.ok || !response.body) throw new ToolError('Memory Lane could not open this file.');
+    for await (const chunk of response.body) yield Buffer.from(chunk);
+  }
   get(route: string, values?: Record<string, unknown>, query?: Query) {
     const path = apiPath(route, values, query);
     if (!this.inside || route !== '/apps/:urn') return this.call('GET', path);

@@ -121,7 +121,7 @@ export async function approval(
     const index = rows.findIndex((row) => row.label === 'Backup first');
     rows.splice(index < 0 ? rows.length : index, index < 0 ? 0 : 1, { label: 'Backup first', value: 'Required. Stop if the backup fails.' });
   }
-  if (typeof input.app === 'string') {
+  if (!suggestion.filePeer && typeof input.app === 'string') {
     const { app, info, metadata } = await readApp(api, input.app);
     for (const field of info.form_fields ?? []) if (hidesSetting(field)) hidden.add(field.label || field.env_variable);
     const config = { ...app, ...(isRecord(app?.config) ? app.config : {}), ...(isRecord(input.settings) ? input.settings : {}) };

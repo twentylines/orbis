@@ -1,3 +1,5 @@
+import { fileContent } from './assistant-file-tools';
+import { parsed } from './assistant-runner';
 import { isAppTool } from './assistant-apps';
 import { pairedTool } from './assistant-peer';
 import { dialogs, dialog } from './assistant-dialog';
@@ -96,8 +98,14 @@ export class AssistantToolsController {
           (isPower(name) && name !== 'restart_server'))
       ) {
         const api = new AgentApi(port, agent.userId, { name: 'Assistant', rights: [] }, (message) => message);
-        const send = (text: string, isError = false) =>
-          response.status(200).json({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text }], isError } });
+        const send = (text: string, isError = false) => {
+          if (!isError && (name === 'read_file' || name === 'read_app_file')) {
+            const media = parsed(text);
+            if (isRecord(media) && typeof media.mime === 'string' && typeof media.data === 'string')
+              return response.status(200).json({ jsonrpc: '2.0', id: body.id, result: fileContent(media.mime, media.data) });
+          }
+          return response.status(200).json({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text }], isError } });
+        };
         try {
           if (name === 'list_servers' || (name !== 'show_view' && isRecord(args) && 'server' in args)) {
             if (!agent.person.paired) throw new ToolError('Paired servers are unavailable.');

@@ -409,7 +409,17 @@ impl Host {
 
     fn serve(&self, mut stream: UnixStream) {
         let limit = || Instant::now() + Duration::from_secs(10);
-        let response = match Request::read(&mut stream, BODY, limit()) {
+        let response = match Request::read_with_limit(
+            &mut stream,
+            |path| if path == "/v1/assistant/answer" { 12 << 20 } else { BODY },
+            limit(),
+        ) {
+            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v2/assistant/files") => {
+                match assistant::live_files::serve(&self.config, &request.json().unwrap_or_default(), &mut stream) {
+                    Ok(()) => return,
+                    Err(error) => answered(200, Err(error)),
+                }
+            }
             Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v2/assistant/command") => {
                 answered(
                     200,

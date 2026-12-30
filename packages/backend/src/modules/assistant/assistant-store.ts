@@ -15,6 +15,7 @@ export const maximumConversation = 8 * 1024 * 1024;
 export const maximumConversations = 50;
 
 export type Suggestion = {
+  filePeer?: { id: string; name: string; pairing: string; ask: boolean };
   tool: string;
   input: Record<string, unknown>;
   plan: Plan;

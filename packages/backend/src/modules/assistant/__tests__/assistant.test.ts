@@ -3733,3 +3733,73 @@ it('streams an upload, accepts a file alone and serves only a ticketed range', a
   await send('DELETE', '/conversations/' + conversation.id);
   expect((await send('POST', url + '/open')).status).toBe(404);
 });
+
+it('asks once for app reads here and keeps a separate live download decision', async () => {
+  await enable();
+  liveDecisions();
+  const target = path.join(folder, 'apps/store/photos');
+  await fs.mkdir(target, { recursive: true });
+  await fs.writeFile(path.join(target, 'file.txt'), 'notes\npassword=private-marker');
+  const results: string[] = [];
+  program = async ({ key }, say) => {
+    for (const name of ['file.txt', 'file.txt']) results.push((await use(key, 'read_app_file', { app: 'photos:store', path: name })).text);
+    results.push((await use(key, 'offer_download', { name: 'bundle.zip', zip: true, sources: [{ app: 'photos:store', path: 'file.txt' }] })).text);
+    say({ done: true });
+  };
+  const { id } = await ask('Make an archive');
+  const latest = async () => (await read(id)).messages.at(-1) as AssistantMessage;
+  const waiting = () =>
+    vi.waitFor(
+      async () => {
+        const action = actions(await latest()).find((a) => a.state === 'waiting');
+        if (!action) throw new Error('Waiting for permission');
+        return action;
+      },
+      { timeout: 4000 },
+    );
+  const readCard = await waiting();
+  expect(readCard.similar).toContain('app');
+  await send('POST', `/conversations/${id}/actions/${readCard.id}`, { confirm: true, always: true });
+  const request = await waiting();
+  expect(request.approval?.tool).toBe('offer_download');
+  expect(request.similar).toBeUndefined();
+  await decide(id, request.id, true);
+  const answer = await ended(id);
+  expect(JSON.stringify(results)).not.toContain('private-marker');
+  expect(results[1]).toContain('notes');
+  expect(actions(answer)).toHaveLength(2);
+  expect(actions(answer)[1]?.approval?.effects.warnings.join(' ')).toContain('credentials');
+  const file = answer.parts.find((part) => part.type === 'download');
+  expect(file).toMatchObject({ state: 'ready', files: 1, kind: 'archive' });
+  expect((await send('POST', `/files/${file?.id}/open`)).status).toBe(201);
+});
+
+it('reuses uploads after a refused send and after taking a message back', async () => {
+  await enable();
+  const release = Promise.withResolvers<void>();
+  program = async (_, say) => {
+    await release.promise;
+    say({ done: true });
+  };
+  const { id } = await ask('First');
+  const file = await app.get(AssistantService).files.store(
+    user.id,
+    'data.txt',
+    (async function* () {
+      yield Buffer.from('notes');
+    })(),
+  );
+  const submit = (program = 'claude:anna') => send('POST', '/messages', { conversation: id, text: '', program, files: [file.id] });
+  try {
+    expect((await submit('missing')).ok).toBe(false);
+    const one = (await (await submit()).json()) as AssistantConversation;
+    const queued = one.queued?.[0];
+    expect(queued?.files).toEqual([file]);
+    expect((await send('DELETE', `/conversations/${id}/queued/${queued?.id}`)).ok).toBe(true);
+    expect((await submit()).ok).toBe(true);
+  } finally {
+    release.resolve();
+  }
+  await vi.waitFor(() => expect(questions.at(-1)?.question).toContain('notes'));
+  await ended(id);
+});

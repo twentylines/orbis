@@ -1,4 +1,10 @@
 const aliases: Record<string, string> = {
+  offer_download: 'files zip archive mods folder download export share upload',
+  list_app_files: 'search find mods folders mounts live',
+  list_server_files: 'search find folders host',
+  read_file: 'files upload archive zip jar tar pictures pdf',
+  read_app_file: 'files live mods archive zip jar tar contents',
+  save_file: 'files upload write mods',
   disk_overview: 'disks partitions drives devices inventory UUID filesystem labels mount points',
   disk_use:
     "disk storage space usage use used free folders largest docker cache btrfs snapshots what's whats what is taking takes up my tell me on how full it",

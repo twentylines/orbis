@@ -36,6 +36,7 @@ pub(super) struct Session<'a> {
     input: UnixStream,
     claude: bool,
     question: &'a str,
+    files: &'a [Value],
     thread: String,
     turn: String,
     id: String,
@@ -63,6 +64,7 @@ impl<'a> Session<'a> {
             input,
             claude,
             question,
+            files: &[],
             thread: String::new(),
             turn: String::new(),
             id: String::new(),
@@ -73,11 +75,42 @@ impl<'a> Session<'a> {
         }
     }
 
+    pub(super) fn with_files(mut self, files: &'a Value) -> Self {
+        self.files = files.as_array().map(Vec::as_slice).unwrap_or_default();
+        self
+    }
+
+    fn content(&self) -> Value {
+        let mut blocks = vec![json!({"type":"text","text":self.question})];
+        for file in self.files.iter().take(10) {
+            let mime = file["mime"].text();
+            let data = file["data"].text();
+            let document = mime == "application/pdf";
+            if !matches!(
+                mime,
+                "image/png" | "image/jpeg" | "image/gif" | "image/webp" | "application/pdf"
+            ) || data.is_empty()
+            {
+                continue;
+            }
+            if self.claude {
+                let kind = if document { "document" } else { "image" };
+                blocks.push(json!({"type":kind,"source":{"type":"base64","media_type":mime,"data":data}}));
+            } else if !document {
+                blocks.push(json!({"type":"image","url":format!("data:{mime};base64,{data}")}));
+            }
+        }
+        Value::Array(blocks)
+    }
+
     pub(super) fn start(&mut self) -> io::Result<()> {
         self.input.set_write_timeout(Some(Duration::from_secs(3)))?;
         if self.claude {
-            self.input
-                .write_all(format!("{}\n", user(&crate::guard::identifier(), self.question)).as_bytes())
+            let mut message = user(&crate::guard::identifier(), self.question);
+            if !self.files.is_empty() {
+                message["message"]["content"] = self.content();
+            }
+            self.input.write_all(format!("{message}\n").as_bytes())
         } else {
             let params = json!({"ephemeral":true,"approvalPolicy":"never","sandbox":"read-only"});
             self.input
@@ -91,7 +124,7 @@ impl<'a> Session<'a> {
     }
 
     fn ask(&mut self) -> io::Result<()> {
-        let request = json!({"id":3,"method":"turn/start","params":{"threadId":self.thread,"input":[{"type":"text","text":self.question}]}});
+        let request = json!({"id":3,"method":"turn/start","params":{"threadId":self.thread,"input":self.content()}});
         self.input.write_all(format!("{request}\n").as_bytes())
     }
 
@@ -279,6 +312,28 @@ mod tests {
         source.get_ref().set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         source.read_line(&mut line).unwrap();
         serde_json::from_str(&line).unwrap()
+    }
+
+    #[test]
+    fn attachments_stay_in_the_message() {
+        let inputs = Mutex::default();
+        let files = json!([{"mime":"image/png","data":"YWJj"},{"mime":"application/pdf","data":"eA=="}]);
+        for claude in [false, true] {
+            let (input, program) = UnixStream::pair().unwrap();
+            let mut session = Session::new(&inputs, input, claude, "read this").with_files(&files);
+            session.resume("example".into()).unwrap();
+            let request = receive(&mut BufReader::new(program));
+            if claude {
+                let blocks = &request["message"]["content"];
+                assert_eq!(blocks[1]["source"]["media_type"], "image/png");
+                assert_eq!(blocks[2]["type"], "document");
+            } else {
+                assert_eq!(
+                    request["params"]["input"][1],
+                    json!({"type":"image","url":"data:image/png;base64,YWJj"})
+                );
+            }
+        }
     }
 
     #[test]

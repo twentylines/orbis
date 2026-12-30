@@ -16,8 +16,9 @@ const connectSchema = type({
   'totpCode?': 'string <= 16',
 }).onUndeclaredKey('reject');
 
-const rightNames = { publishThemes: 'publish-themes', appOperations: 'app-operations', serverCommands: 'server-commands' } as const;
+const rightNames = { files: 'files', publishThemes: 'publish-themes', appOperations: 'app-operations', serverCommands: 'server-commands' } as const;
 const rightsSchema = type({
+  'files?': 'boolean',
   'publishThemes?': 'boolean',
   'appOperations?': 'boolean',
   'serverCommands?': 'boolean',

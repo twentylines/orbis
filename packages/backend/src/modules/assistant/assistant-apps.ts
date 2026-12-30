@@ -1,3 +1,4 @@
+import { fileTools, isFileTool } from './assistant-file-tools';
 import { validateAppUrn } from '@/common/helpers/app-helpers';
 import { readFreshInstallResult } from '../app-lifecycle/install-result';
 import { interruptible } from '@/common/interruptible';
@@ -54,8 +55,7 @@ export const appTools: Record<string, InsideTool> = {
     },
     required: ['app', 'path'],
   },
-  list_app_files: { description: 'List files in a relative folder of the app data directory.', input: { app, path }, required: ['app'] },
-  read_app_file: { description: 'Read a relative UTF-8 app data file up to 1 MiB.', input: { app, path }, required: ['app', 'path'] },
+  ...fileTools,
   write_app_file: {
     description:
       'Atomically replace up to 1 MiB of app text and keep an old copy. Stop the app first if it writes the file. Restart to reload configuration.',
@@ -86,12 +86,17 @@ export const appTools: Record<string, InsideTool> = {
 };
 export const isAppTool = (tool: string) => Object.hasOwn(appTools, tool);
 export const isRead = (tool: string, input: Input) =>
-  ['app_places', 'read_app_file', 'list_app_files'].includes(tool) ||
+  (isFileTool(tool) && tool !== 'save_file') ||
+  tool === 'app_places' ||
   (tool === 'app_request' && ['GET', 'HEAD'].includes(String(input.method ?? 'GET')) && !dangerousRequest(input));
 export const appTitles: Record<string, string> = {
   app_places: 'App addresses',
   app_request: 'Request to app',
-  read_app_file: 'Read file',
+  read_app_file: 'Read files of',
+  read_file: 'Read files on this server',
+  list_server_files: 'Read files on this server',
+  offer_download: 'Prepare a download',
+  save_file: 'Save file in',
   list_app_files: 'List files',
   write_app_file: 'Write app file',
   run_in_app: 'Run in app',

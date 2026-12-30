@@ -76,6 +76,8 @@ export class Attachments {
       ((entry.download || !entry.conversation) && Date.now() - entry.at >= (entry.download ? 7 : 1) * day)
     )
       throw missing();
+    const info = await fs.lstat(this.path(id)).catch(absent);
+    if (!info?.isFile() || info.size !== entry.file.size) throw missing();
     return entry;
   }
   async open(user: number, id: string, conversation?: string) {
@@ -242,4 +244,14 @@ export class Attachments {
       throw missing();
     return grant.user;
   }
+}
+
+const stores = new WeakMap<object, Attachments>();
+export function attachments(config: import('@/core/config/configuration.service').ConfigurationService) {
+  let store = stores.get(config);
+  if (!store) {
+    store = new Attachments(() => config.get('directories').dataDir);
+    stores.set(config, store);
+  }
+  return store;
 }

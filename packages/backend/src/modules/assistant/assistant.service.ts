@@ -1,4 +1,8 @@
-import { Attachments } from './assistant-attachments';
+import { resultText } from '../agent-access/result-text';
+import { isFileTool, filePlan, scopeOf } from './assistant-file-tools';
+import { FileChannel } from './assistant-file-channel';
+import { inputFiles } from './assistant-input-files';
+import { attachments } from './assistant-attachments';
 import { instantAnswer } from './assistant-instant';
 import { FirstSetup, setupTarget } from './assistant-setup';
 import { Optional } from '@nestjs/common';
@@ -111,6 +115,7 @@ const claimLife = 2 * 60_000;
 const saveEvery = 2_000;
 
 type Run = {
+  fileReads?: Set<string>;
   port: number;
   program: string;
   meter?: ContextMeter;
@@ -152,7 +157,8 @@ export class AssistantService implements OnModuleDestroy {
   private readonly setup = new FirstSetup();
   private readonly covered = new WeakSet<Suggestion>();
   private readonly sessions = new WeakMap<SavedConversation, DashboardSession>();
-  readonly files = new Attachments(() => this.config.get('directories').dataDir);
+  readonly files: ReturnType<typeof attachments>;
+  private readonly channels: FileChannel;
   private readonly cleanup = setInterval(
     () => void this.files.clean().catch(() => this.logger.warn('Could not clean up assistant files.')),
     3600000,
@@ -197,6 +203,8 @@ export class AssistantService implements OnModuleDestroy {
     @Optional() private readonly overview?: AssistantOverview,
     @Optional() private readonly cache?: CacheService,
   ) {
+    this.files = attachments(config);
+    this.channels = new FileChannel(cluster);
     this.rollout = new AssistantRollout(cluster);
     this.runner = new AssistantRunner(mcp, logger, tasks, () => this.apps());
     this.store = new AssistantStore(() => path.join(this.config.get('directories').dataDir, 'state'), encryption);
@@ -208,6 +216,7 @@ export class AssistantService implements OnModuleDestroy {
   }
 
   private async end() {
+    this.channels.clear();
     this.waiting.clear();
     this.life.abort();
     this.life = new AbortController();
@@ -815,7 +824,11 @@ export class AssistantService implements OnModuleDestroy {
   }
 
   read(id: string, userId: number): Promise<AssistantConversation> {
-    return this.hold(id, userId, (conversation) => this.visible(conversation));
+    return this.hold(id, userId, async (conversation) => {
+      const run = this.runs.get(id);
+      if (run && run.message.state !== 'running') await run.over;
+      return this.visible(conversation);
+    });
   }
 
   private steerable(run?: Run) {
@@ -1094,7 +1107,13 @@ export class AssistantService implements OnModuleDestroy {
         current.queuedChoices[key] = asChoice({ program, model, effort, speed });
         this.waiting.add(key);
         current.updatedAt = Date.now();
-        await this.save(current);
+        try {
+          await this.save(current);
+        } catch (error) {
+          this.dequeue(current, key);
+          await this.files.release(userId, id, files ?? []);
+          throw error;
+        }
         return this.visible(current);
       });
     }
@@ -1261,7 +1280,8 @@ export class AssistantService implements OnModuleDestroy {
       const facts = snapshot && conversation.secrets?.mask(snapshot, true);
       const promptRules = instructions(await this.currentMode(conversation), (await this.store.preferences(conversation.userId)).rootAt);
       startup = { ...choice, rules: promptRules };
-      const request = { ...choice, key: grant.key, rules: promptRules, question: asked };
+      const { media, note } = await inputFiles(this.files, conversation, run.manual || run.resuming ? undefined : conversation.messages.at(-2), kind);
+      const request = { ...choice, key: grant.key, rules: promptRules, question: asked + note };
       request.question = await prepare(conversation, message, request, stop.signal, () => this.save(conversation), run.manual, run.resuming, facts);
       stop.signal.throwIfAborted();
       if (run.manual) {
@@ -1270,7 +1290,7 @@ export class AssistantService implements OnModuleDestroy {
       }
       run.meter = new ContextMeter(conversation, message, conversation.context ?? estimate(request.question));
       let clean =
-        !run.resuming && !conversation.memory && !message.parts.length && conversation.mode !== 'full' && conversation.mode !== 'unattended';
+        !note && !run.resuming && !conversation.memory && !message.parts.length && conversation.mode !== 'full' && conversation.mode !== 'unattended';
       const keep =
         place && clean
           ? this.standby.continuation(
@@ -1298,7 +1318,7 @@ export class AssistantService implements OnModuleDestroy {
             )
           : undefined;
       const standby = place ? this.standby.take(place, startup, stop.signal, keep?.next) : undefined;
-      for await (const event of askHost(request, stop.signal, standby, keep)) {
+      for await (const event of askHost(media.length ? { ...request, files: media } : request, stop.signal, standby, keep)) {
         if (event.compacted || event.compacting || event.steered || event.rejected || event.fallback || event.failed) clean = false;
         stop.signal.throwIfAborted();
         if (event.steer) run.steer = event.steer;
@@ -1474,6 +1494,98 @@ export class AssistantService implements OnModuleDestroy {
     );
   }
 
+  private async fileRequest(run: Run, tool: string, input: Record<string, unknown>, peer?: Suggestion['filePeer']) {
+    const { conversation, message, port, stop } = run;
+    const { era } = await this.store.settings();
+    if (!era || stop.signal.aborted) throw new ToolError('The answer has ended.');
+    const api = this.api(port, conversation.userId);
+    conversation.secrets ??= new Secrets();
+    const secrets = conversation.secrets;
+    const raw = JSON.stringify(input);
+    if (secrets.mask(raw) !== raw || raw.includes('{{secret:')) throw new ToolError('Keep private values out of file arguments.');
+    const plan = await filePlan(tool, input, api, peer?.name);
+    const suggestion: Suggestion = { tool, input, plan, era, filePeer: peer };
+    const subject = peer ? undefined : await subjectOf(input, api).catch(() => undefined);
+    const card = await approval(randomUUID(), suggestion, this.marketplace, api, subject);
+    if (peer) {
+      card.server = { id: peer.id, name: peer.name };
+      card.title = `On ${peer.name} · ${card.title}`;
+    }
+    if (
+      tool === 'save_file' ||
+      tool === 'offer_download' ||
+      (!run.fileReads?.has(similarity(suggestion)) && !automatic(await this.currentMode(conversation), card, suggestion, conversation.always ?? []))
+    ) {
+      const result = await this.offer(run, card, suggestion, new Set(message.parts));
+      return this.media.get(card) ?? result;
+    }
+    const value = await this.fileResult(conversation, message, suggestion, port, stop.signal);
+    const { title } = card;
+    message.parts.push({
+      type: 'tool',
+      title,
+      tool,
+      server: card.server,
+      subject,
+      read: resultText(value.data ? { mime: value.mime } : value, 4000),
+    });
+    await this.save(conversation);
+    return typeof value.data === 'string' ? JSON.stringify(value) : resultText(value);
+  }
+  private readonly media = new WeakMap<AssistantAction, string>();
+  private async fileResult(
+    conversation: SavedConversation,
+    message: AssistantMessage,
+    suggestion: Suggestion,
+    port: number,
+    stop: AbortSignal,
+    card?: AssistantAction,
+  ): Promise<Record<string, unknown>> {
+    const { input, tool, filePeer } = suggestion;
+    const signal = AbortSignal.any([stop, AbortSignal.timeout(15 * 60000)]);
+    const api = new AgentApi(
+      port,
+      conversation.userId,
+      { name: 'Assistant', rights: [], dashboard: this.sessions.get(conversation) },
+      (m) => m,
+      undefined,
+      signal,
+    );
+    const ctx = {
+      files: this.files,
+      conversation: conversation.id,
+      api,
+      root: this.config.get('directories').appDataDir,
+      docker: this.docker,
+      signal,
+      mask: (text: string) => conversation.secrets?.capture(text, typeof input.app === 'string' ? input.app : undefined) ?? hideSecretLines(text),
+      warn: () => {
+        const warnings = card?.approval?.effects.warnings;
+        const warning = 'This download may contain credentials. Keep the file private.';
+        if (warnings && !warnings.includes(warning)) warnings.push(warning);
+      },
+    };
+    const result = await this.channels.run(
+      ctx,
+      tool,
+      input,
+      async (part) => {
+        if (!message.parts.includes(part)) {
+          part.server = card?.server;
+          part.subject = card?.subject;
+          message.parts.push(part);
+        }
+        await this.save(conversation);
+      },
+      filePeer ? { ...filePeer, confirmed: !suggestion.automatic || filePeer.ask } : undefined,
+    );
+    if (typeof result.data === 'string' && typeof result.mime === 'string') {
+      if (!card) return result;
+      this.media.set(card, JSON.stringify(result));
+      return { mime: result.mime };
+    }
+    return (conversation.secrets?.clean(result, typeof input.app === 'string' ? input.app : undefined) ?? result) as Record<string, unknown>;
+  }
   private person(run: Run) {
     const { conversation, message, changed, stop, port } = run;
     let looks = 0;
@@ -1524,6 +1636,16 @@ export class AssistantService implements OnModuleDestroy {
         if (tool === 'list_servers' && server === undefined) return JSON.stringify(await servers(cluster));
         const state = await cluster.read();
         const peer = this.pairedServer(state, server);
+        if (isFileTool(tool)) {
+          const access = await cluster.exchange<{ assistantFrom: string }>(peer, { action: 'group', op: 'info' });
+          if (!['all', 'ask'].includes(access.assistantFrom)) throw new ToolError('This server does not allow files from this assistant.');
+          return this.fileRequest(run, tool, input, {
+            id: peer.id,
+            name: peer.name,
+            pairing: pairingId(state.id, peer.id, peer.secret),
+            ask: access.assistantFrom === 'ask',
+          });
+        }
         const command = tool === 'run_on_server';
         if (command && input.access === 'root' && !isFull(await this.currentMode(conversation))) throw new ToolError(rootMode);
         conversation.secrets ??= new Secrets();
@@ -1647,6 +1769,7 @@ export class AssistantService implements OnModuleDestroy {
         if (!era || stop.signal.aborted) throw new ToolError('The answer has ended.');
         if (!isAppTool(name) || isRead(name, input)) countRead();
         if (name === 'run_on_server' && input.access === 'root' && !isFull(await this.currentMode(conversation))) throw new ToolError(rootMode);
+        if (isFileTool(name)) return this.fileRequest(run, name, input);
         if (isAppTool(name)) {
           const api = this.api(port, conversation.userId);
           const apps = this.apps();
@@ -1912,6 +2035,18 @@ export class AssistantService implements OnModuleDestroy {
           (owner) => this.overview?.read(owner),
         );
         this.cluster.assistant = async (from, pairing, body) => {
+          if (['fileStart', 'fileChunk', 'fileClose'].includes(String(body.op)))
+            return this.channels.receive(from, pairing, body, async (signal) => {
+              const owner = await this.users.getFirstOperator();
+              if (!owner) throw new ToolError('This server has no owner.');
+              return {
+                files: this.files,
+                docker: this.docker,
+                root: this.config.get('directories').appDataDir,
+                api: this.api(address.port, owner.id),
+                signal,
+              };
+            });
           if (body.op === 'decision' && typeof body.id === 'string') return this.decisions.take(body.id, pairing, body.digest);
           return peer.receive(from, pairing, body);
         };
@@ -2332,14 +2467,16 @@ ${JSON.stringify({ requested, outcomes })}`;
       const api = this.api(port, userId);
       const look = isReview(tool) ? await appearance(tool, String(input.id), api) : undefined;
       const publication = tool === 'publish_theme' ? await publicationFor(this.publishing, this.users, conversation, input) : undefined;
-      const subject = publication?.subject ?? look?.subject ?? subjectOf(input, api).catch(() => undefined);
+      const subject = suggestion.filePeer ? undefined : (publication?.subject ?? look?.subject ?? subjectOf(input, api).catch(() => undefined));
       const current =
         publication?.plan ??
-        (isAppTool(tool)
-          ? await this.apps().plan(tool, input, api, signal)
-          : isPower(tool) && tool !== 'restart_server'
-            ? powerPlan()
-            : (look?.plan ?? (await planOf(tool, input, api))));
+        (isFileTool(tool)
+          ? await filePlan(tool, input, api, suggestion.filePeer?.name)
+          : isAppTool(tool)
+            ? await this.apps().plan(tool, input, api, signal)
+            : isPower(tool) && tool !== 'restart_server'
+              ? powerPlan()
+              : (look?.plan ?? (await planOf(tool, input, api))));
       const next = { ...suggestion, plan: current, stage: undefined, automatic: undefined };
       const card = await approval(randomUUID(), next, this.marketplace, api, await subject);
       if (look) card.appearance = look.appearance;
@@ -2386,7 +2523,21 @@ ${JSON.stringify({ requested, outcomes })}`;
       dispatched = true;
       start = Date.now();
       conversation.secrets ??= new Secrets();
-      if (publication) {
+      if (isFileTool(tool)) {
+        const value = await this.fileResult(conversation, message, suggestion, port, signal, action);
+        action.result = resultText(value);
+        action.state = 'done';
+        const run = this.runs.get(conversation.id);
+        if (run && run.message === message && !suggestion.automatic && !suggestion.filePeer?.ask && !['save_file', 'offer_download'].includes(tool)) {
+          run.fileReads ??= new Set();
+          run.fileReads.add(similarity(suggestion));
+        }
+        if (conversation.mode === 'auto' && scopeOf(tool, input) === 'server' && !suggestion.filePeer?.ask) {
+          conversation.always ??= [];
+          const key = similarity(suggestion);
+          if (!conversation.always.includes(key)) conversation.always.push(key);
+        }
+      } else if (publication) {
         action.result = await publication.send();
         action.state = 'done';
       } else {

@@ -1,3 +1,8 @@
+import Dockerode from 'dockerode';
+import { AssistantAttachmentsController } from '../../assistant/assistant-attachments.controller';
+import { AssistantService } from '../../assistant/assistant.service';
+import { attachments } from '../../assistant/assistant-attachments';
+import { collect, zip, inspectArchive } from '../../assistant/assistant-archive';
 import { randomUUID } from 'node:crypto';
 import { McpOperations } from '../mcp-operations';
 import { DOCKERODE } from '../../docker/docker.module';
@@ -240,13 +245,15 @@ beforeEach(async () => {
   docker.getLogsSnapshot.mockResolvedValue({ text: 'ready\npassword=hunter2', truncated: false });
   vi.stubEnv('ORBIS_HOST_SOCKET', path.join(folder, 'host.sock'));
   const module = await Test.createTestingModule({
-    controllers: [OrbisPowerController, McpController, AgentAccessController, DashboardRoutes],
+    controllers: [AssistantAttachmentsController, OrbisPowerController, McpController, AgentAccessController, DashboardRoutes],
     providers: [
       { provide: HostUpdatesService, useValue: new HostUpdatesService(fromAny({}), fromAny({})) },
       AgentKeysService,
       McpService,
       McpOperations,
-      { provide: DOCKERODE, useValue: {} },
+      { provide: CacheService, useValue: mock<CacheService>() },
+      { provide: AssistantService, useValue: { files: attachments(config) } },
+      { provide: DOCKERODE, useValue: process.env.ORBIS_FILES_TEST_SOCKET ? new Dockerode({ socketPath: process.env.ORBIS_FILES_TEST_SOCKET }) : {} },
       { provide: ClusterStateService, useValue: cluster },
       I18nService,
       { provide: UserRepository, useValue: users },
@@ -661,6 +668,8 @@ it('keeps Full Control operations separate per connection, off until verified an
   expect((await permission(id, { appOperations: true, serverCommands: true, password: 'right' })).ok).toBe(false);
   expect((await permission(manage.id, { appOperations: true, password: 'right' })).ok).toBe(false);
   expect((await permission(id, { appOperations: true, password: 'right' })).ok).toBe(true);
+  expect((await read()).error).toBe(true);
+  expect((await permission(id, { files: true, password: 'right' })).ok).toBe(true);
   expect(await discover()).toContainEqual(
     expect.objectContaining({ action: 'tool.read_app_file', bodySchema: expect.objectContaining({ required: ['app', 'path'] }) }),
   );
@@ -682,6 +691,8 @@ it('keeps Full Control operations separate per connection, off until verified an
   expect(await held?.fullControl?.('app-operations')).toBe(true);
   expect((await permission(id, { appOperations: false })).ok).toBe(true);
   expect(await held?.fullControl?.('app-operations')).toBe(false);
+  expect((await read()).error).toBe(false);
+  expect((await permission(id, { files: false })).ok).toBe(true);
   expect((await read()).error).toBe(true);
 });
 
@@ -706,6 +717,7 @@ it('uses only the Host command endpoint after the independent server opt-in', as
     expect(result.text).toContain('ready');
     expect(result.text).not.toContain('private-marker');
     expect((await permission(id, { appOperations: true, password: 'right' })).ok).toBe(true);
+    expect((await permission(id, { files: true, password: 'right' })).ok).toBe(true);
     const catalogue = JSON.parse((await call(key, 'list_orbis_actions')).text);
     expect(catalogue).toContainEqual(expect.objectContaining({ action: 'tool.read_app_file', confirmationRequired: false }));
     expect(catalogue).toContainEqual(expect.objectContaining({ action: 'tool.run_on_server', confirmationRequired: true }));
@@ -827,4 +839,68 @@ it('checks live app operations permission for every way to replace container con
   expect(changed.content[0]?.text).toContain('Settings, Integrations, Permissions');
   expect(received.mock.calls).toEqual([[args.app], ['saved']]);
   expect(live.mock.calls).toEqual([['app-operations'], ['app-operations']]);
+});
+
+it('gives a read key a revocable download from a live app only after the files grant', async () => {
+  const { id, key } = await keys.create(user, 'Reader', 'view', 30);
+  const dir = path.join(folder, 'apps/store/demo/mods');
+  await fs.mkdir(dir, { recursive: true });
+  const signal = AbortSignal.timeout(10000);
+  const jar = await collect(
+    zip(
+      [
+        {
+          name: 'fabric.mod.json',
+          read: async function* () {
+            yield Buffer.from('{"version":"1.2.3"}');
+          },
+        },
+      ],
+      signal,
+    ),
+  );
+  await fs.writeFile(path.join(dir, 'example.jar'), jar);
+  await fs.writeFile(path.join(dir, 'app.env'), 'never send');
+  const input = { name: 'mods.zip', sources: [{ app: 'demo:store', path: 'mods', include: ['*.jar'] }] };
+  expect((await call(key, 'offer_download', input)).error).toBe(true);
+  expect((await permission(id, { files: true, password: 'right' })).ok).toBe(true);
+  const catalogue = await call(key, 'list_orbis_actions', { search: 'files' });
+  expect(catalogue.text).toContain('offer_download');
+  const listed = await call(key, 'list_app_files', { app: 'demo:store', path: 'mods' });
+  expect(listed.text).toContain('example.jar');
+  expect(listed.text).not.toContain('app.env');
+  const read = await call(key, 'read_app_file', { app: 'demo:store', path: 'mods/example.jar', member: 'fabric.mod.json' });
+  expect(read.text).toContain('1.2.3');
+  expect((await call(key, 'save_file', { app: 'demo:store', path: 'mods/another.jar', source: { url: 'https://example.test' } })).error).toBe(true);
+  const response = await call(key, 'run_orbis_action', { action: 'tool.offer_download', body: input });
+  expect(response.error, response.text).toBe(false);
+  const url = JSON.parse(response.text).url;
+  const result = await fetch(url);
+  expect(result.status).toBe(200);
+  const bytes = Buffer.from(await result.arrayBuffer());
+  expect((await inspectArchive(bytes, signal, 'example.jar')).result).toEqual(jar);
+  await permission(id, { files: false });
+  expect((await fetch(url)).status).toBe(404);
+});
+
+it.skipIf(!process.env.ORBIS_FILES_TEST_SOCKET)('downloads the live mod folder of an isolated Docker app', async () => {
+  const { id, key } = await keys.create(user, 'Reader', 'view', 30);
+  await keys.allow(user.id, id, 'files', true);
+  const root = process.env.ORBIS_FILES_TEST_APPS ?? '';
+  config.get.mockImplementation((k) => fromAny(k === 'directories' ? { dataDir: folder, appDataDir: root } : undefined));
+  const source = { app: 'demo:store', path: 'mods' };
+  const listing = await call(key, 'list_app_files', source);
+  expect(listing.text).toContain('/data');
+  const own = await call(key, 'read_app_file', { app: 'demo:store', container: true, service: 'server', path: 'opt/demo/container.txt' });
+  expect(own.text).toContain('Test');
+  const download = await call(key, 'offer_download', { name: 'mods.zip', sources: [{ ...source, include: ['*.jar'] }] });
+  expect(download.error, download.text).toBe(false);
+  const response = await fetch(JSON.parse(download.text).url);
+  expect(response.status).toBe(200);
+  const bytes = Buffer.from(await response.arrayBuffer());
+  const signal = AbortSignal.timeout(5000);
+  const { files } = await inspectArchive(bytes, signal);
+  expect(files).toHaveLength(3);
+  for (const row of files)
+    expect((await inspectArchive(bytes, signal, row.name)).result).toEqual(await fs.readFile(path.join(root, 'store/demo/mods', row.name)));
 });

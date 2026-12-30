@@ -106,6 +106,14 @@ pub struct Request {
 
 impl Request {
     pub fn read(stream: &mut impl Deadline, max_body: usize, deadline: Instant) -> io::Result<Self> {
+        Self::read_with_limit(stream, |_| max_body, deadline)
+    }
+
+    pub fn read_with_limit(
+        stream: &mut impl Deadline,
+        limit: impl FnOnce(&str) -> usize,
+        deadline: Instant,
+    ) -> io::Result<Self> {
         let mut source = BufReader::new(Timed { stream, deadline });
         let (first, headers) = read_head(&mut source, MAX_HEAD)?;
         let first: Vec<&str> = first.split(' ').collect();
@@ -130,7 +138,7 @@ impl Request {
             Some(_) => return Err(invalid("Malformed length")),
             None => 0,
         };
-        if length > max_body {
+        if length > limit(target) {
             return Err(invalid("The request is too large"));
         }
         let mut body = vec![0; length];

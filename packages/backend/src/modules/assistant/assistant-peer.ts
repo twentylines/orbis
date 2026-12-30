@@ -1,3 +1,4 @@
+import { isFileTool } from './assistant-file-tools';
 import { HttpException } from '@nestjs/common';
 import { pairingId } from '../cluster/cluster-certificate';
 import { commandDigest, suggestionLife, decisionDigest, type CommandScope, rootOff, unknownCommand } from './assistant-peer-command';
@@ -145,6 +146,7 @@ export class AssistantPeer {
         if (typeof tool !== 'string' || !Number.isSafeInteger(actor) || typeof conversation !== 'string' || !UUID_V4.test(conversation))
           throw new ToolError('Invalid assistant request.');
         if ((tool === 'run_on_server') !== (op === 'planCommand')) throw new ToolError('Update Orbis on the requesting server.');
+        if (isFileTool(tool)) throw new ToolError('Update Orbis to use paired file transfers.');
         const definition = pairedTool(tool);
         if (!definition) throw new ToolError('Choose one supported tool and one app.');
         if (['control_all_apps', 'update_all_apps'].includes(tool)) throw new ToolError('Choose one app at a time.');

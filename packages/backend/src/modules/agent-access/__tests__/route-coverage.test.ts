@@ -117,6 +117,11 @@ const direct: Record<string, string[]> = {
 
 const excluded: Record<string, string[]> = {
   'Only the browser controls conversations, credentials and consent': [
+    'POST assistant/files',
+    'DELETE assistant/files/:id',
+    'GET assistant/files/:id/picture',
+    'GET assistant/files/:id/download',
+    'POST assistant/files/:id/open',
     'GET assistant/running',
     'GET assistant/conversations',
     'GET assistant/running',

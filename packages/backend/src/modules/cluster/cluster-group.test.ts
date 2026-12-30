@@ -503,7 +503,15 @@ it('covers every local read and review, including conditional reads, with explic
   for (const name of [...Object.keys(localOnly), 'clone_theme', 'search_wallpapers']) expect(pairedTool(name)).toBeUndefined();
   for (const name of ['change_colours', 'save_desktop_preferences']) expect(pairedTool(name), name).toBeDefined();
   const appReads = Object.keys(appTools).filter((name) => isRead(name, {}));
-  expect(appReads.sort()).toEqual(['app_places', 'app_request', 'list_app_files', 'read_app_file']);
+  expect(appReads.sort()).toEqual([
+    'app_places',
+    'app_request',
+    'list_app_files',
+    'list_server_files',
+    'offer_download',
+    'read_app_file',
+    'read_file',
+  ]);
   for (const name of [...appReads, 'current_work', 'list_servers', 'run_on_server', 'read_view']) expect(pairedTool(name), name).toBeDefined();
 });
 
@@ -521,13 +529,15 @@ it('routes every read through the receiving server’s local tool and hides priv
   for (const [tool, input] of Object.entries({
     app_places: photos,
     app_request: { ...photos, path: '/' },
-    list_app_files: photos,
-    read_app_file: { ...photos, path: 'file' },
   })) {
     b.operations.run.mockResolvedValueOnce(fromAny({ tool, password: 'peer-private-marker' }));
     const result = await send<PeerPlan>({ op: 'plan', id: randomUUID(), conversation, actor: 7, tool, input });
     expect(result, tool).toMatchObject({ read: expect.stringContaining(tool) });
     expect(JSON.stringify(result)).not.toContain('peer-private-marker');
+  }
+  for (const tool of ['list_app_files', 'read_app_file', 'list_server_files', 'read_file', 'offer_download', 'save_file']) {
+    const result = await send<PeerPlan>({ op: 'plan', id: randomUUID(), conversation, actor: 7, tool, input: photos });
+    expect(result, tool).toMatchObject({ error: expect.stringContaining('paired file transfers') });
   }
   for (const tool of ['list_servers', 'current_work']) {
     const result = await send<PeerPlan>({ op: 'plan', id: randomUUID(), conversation, actor: 7, tool, input: {} });

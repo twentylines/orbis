@@ -50,6 +50,7 @@
     "rxjs": "^7.8.2",
     "semver": "^7.8.6",
     "slugify": "^1.6.9",
+    "tar-stream": "2.2.0",
     "validator": "^13.15.35",
     "web-push": "^3.6.7",
     "winston": "^3.19.0",

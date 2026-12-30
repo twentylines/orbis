@@ -126,7 +126,7 @@ export class AgentKeysService implements OnModuleDestroy {
         throw new ConflictException('Connect this AI app again before allowing more access.');
       if (allowed && right === 'publish-themes' && known.access === 'view')
         throw new ConflictException('Connect with Manage or Full Control before allowing publishing.');
-      if (allowed && right !== 'publish-themes' && known.access !== 'full')
+      if (allowed && right !== 'publish-themes' && right !== 'files' && known.access !== 'full')
         throw new ConflictException('Connect with Full Control before allowing these operations.');
       const rights = [...(known.rights ?? []).filter((entry) => entry !== right), ...(allowed ? [right] : [])];
       return keys.map((key) => (key === known ? { ...key, rights } : key));
@@ -163,7 +163,8 @@ export class AgentKeysService implements OnModuleDestroy {
             return current?.access === 'full' && (!right || current.rights?.includes(right) === true);
           }
         : undefined;
-    return { connectionId: key.id, userId: key.userId, name: key.name, access: key.access, rights: key.rights ?? [], fullControl };
+    const fileAccess = async () => !!(await this.activeKey(digest))?.rights?.includes('files');
+    return { fileAccess, connectionId: key.id, userId: key.userId, name: key.name, access: key.access, rights: key.rights ?? [], fullControl };
   }
 
   private async activeKey(digest: string) {

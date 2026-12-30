@@ -35,6 +35,7 @@ pub use command::work as command_work;
 mod control;
 mod install;
 mod limits;
+pub(crate) mod live_files;
 mod login;
 mod models;
 mod standby;
@@ -1158,7 +1159,7 @@ impl Assistant {
             running
                 .input
                 .take()
-                .map(|input| steering::Session::new(&self.inputs, input, claude, question))
+                .map(|input| steering::Session::new(&self.inputs, input, claude, question).with_files(&body["files"]))
         } else {
             None
         };

@@ -1,3 +1,4 @@
+import { getRequestOrigin } from '../auth/auth.guard';
 import { type Request, type Response } from 'express';
 import { All, Body, Controller, Post, Req, Res } from '@nestjs/common';
 import { ApiExcludeEndpoint } from '@nestjs/swagger';
@@ -34,7 +35,7 @@ export class McpController {
     response.once('close', () => stop.abort());
     if (response.destroyed) stop.abort();
     const signal = answering?.signal ? AbortSignal.any([answering.signal, stop.signal]) : stop.signal;
-    const reply = await this.mcp.handle(body, { ...agent, signal, port: request.socket.localPort ?? 3000 });
+    const reply = await this.mcp.handle(body, { ...agent, origin: getRequestOrigin(request), signal, port: request.socket.localPort ?? 3000 });
     if (reply) response.status(200).json(reply);
     else response.status(202).end();
   }
