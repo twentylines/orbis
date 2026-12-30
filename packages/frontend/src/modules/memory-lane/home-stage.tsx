@@ -101,6 +101,7 @@ function emptyDesktop(live: HTMLElement) {
   label.textContent = name;
   desktop.querySelector('.desktop-current-label > .bar-line')?.replaceChildren(label);
   desktop.setAttribute('data-page-scroll', '');
+  desktop.setAttribute('data-dock-action', '');
   const home = document.createElement('div');
   home.className = 'desktop-view desktop-view-home';
   home.innerHTML = '<div class="desktop-route-content"><div class="desktop-route-children"></div></div>';
