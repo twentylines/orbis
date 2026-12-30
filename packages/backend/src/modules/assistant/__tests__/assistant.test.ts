@@ -2430,8 +2430,9 @@ it('uses a conversation grant only for the same control action and only in that 
   const { id, action } = await proposal();
   expect(action.similar).toBeTruthy();
   await send('POST', `/conversations/${id}/actions/${action.id}`, { confirm: true, always: true });
+  await vi.waitFor(() => expect(questions.at(-1)?.question).toContain('Orbis has recorded the decision'));
   await ended(id);
-  await ask('Again', id);
+  expect((await ask('Again', id)).messages).toHaveLength(4);
   expect(actions(await ended(id))[0]).toMatchObject({ state: 'done', isAutomatic: true });
   const next = await ask('Restart');
   expect(actions(await ended(next.id))[0]?.state).toBe('waiting');
