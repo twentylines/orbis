@@ -78,7 +78,11 @@ describe('theme css', () => {
     ['[part="window"] { z-index: 2147483647 }', 'Orbis keeps the order of windows and messages.'],
     ['[part="button"] { display: none }', '"button" cannot be hidden, because people need it.'],
     ['[part="login.form"] { opacity: 0 }', '"login.form" cannot be hidden, because people need it.'],
-    ['[part="window"] { animation: spin 1s infinite }', 'This animation never stops.'],
+    ['[part="window"] { animation: spin 1s infinite }', 'This animation never stops and is quick.'],
+    [
+      '@keyframes a { to { clip-path: inset(0) } } [part="window"] { animation: a 5s infinite }',
+      '"a" never stops and changes more than position, size and opacity.',
+    ],
     ['[part="power.wake"] { animation: spin 1s infinite }', 'This light breathes too quickly.'],
     ['[part="window"] { animation: spin 5s 100 }', 'This animation runs longer than 10 seconds.'],
     ['[part="window"] { animation: spin calc(1s * 9999) }', 'The length of an animation has to be a plain number.'],
@@ -348,8 +352,8 @@ describe('theme.json', () => {
 
   it.each([
     ['{ "api": 1 "id": "x" }', 'A comma is missing before this.'],
-    ['{ "api": 2, "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 2.0. This Orbis has 1.3.'],
-    ['{ "api": "1.4", "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 1.4. This Orbis has 1.3.'],
+    ['{ "api": 2, "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 2.0. This Orbis has 1.4.'],
+    ['{ "api": "1.5", "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 1.5. This Orbis has 1.4.'],
     ['{ "api": 1.1, "id": "x", "name": "X", "version": "1.0.0" }', '"api" is the number of the Daymoon Engine.'],
     ['{ "api": 1, "id": "default", "name": "X", "version": "1.0.0" }', '"default" is a name Orbis uses itself.'],
     ['{ "api": 1, "id": "x", "name": "X\u202e", "version": "1.0.0" }', '"name" has invisible characters.'],
@@ -513,7 +517,7 @@ describe('a whole folder', () => {
 
   it.each([
     [{ 'run.js': 'alert(1)' }, 'Orbis does not use this file.'],
-    [{ 'assets/a.svg': '<svg onload="alert(1)"/>' }, 'Files of the type .svg are not allowed.'],
+    [{ 'assets/a.svg': '<svg onload="alert(1)"/>' }, '"onload" is not allowed in a drawing.'],
     [{ 'assets/a.png': '<html>' }, 'This is not a .png file.'],
     [{ 'assets/a.png': png(60000, 60000) }, 'This picture is 60000 × 60000 pixels.'],
     [{ 'assets/../a.png': png() }, 'The name of this file cannot be used.'],

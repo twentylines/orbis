@@ -80,6 +80,7 @@ export function AskBar() {
       <button
         ref={trigger}
         type="button"
+        part="topbar.search"
         className="desktop-search-trigger"
         aria-label={news ? `Orbis: ${news.text}` : 'Search Orbis'}
         data-news={news ? (news.working ? 'working' : 'waiting') : undefined}

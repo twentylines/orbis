@@ -124,7 +124,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string, root = docu
   };
 
   const dark = mode === 'dark';
-  const themed = Boolean(root.dataset.orbisTheme);
+  const themed = Boolean(root.dataset.orbisTheme) || root.dataset.orbisPainted !== undefined;
   const low = options.lowEffects === true;
   const media = (query: string) => {
     try {

@@ -361,7 +361,7 @@ export function drawBlock(node: Part, own: Own, children: ReactNode, press?: (()
           {icon}
         </button>
       ) : (
-        <Button {...pressed}>
+        <Button {...pressed} {...(block.kind === 'primary' && { intent: 'primary' as const })}>
           {icon}
           {block.label}
           {children}

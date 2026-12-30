@@ -1,3 +1,4 @@
+import { roomBetweenBars } from '@/desktop/bar-room';
 import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
 import { maximumPlacements, placeSizes, type WidgetEntry } from '@runtipi/common/schemas/widgets';
 import { IconArrowBackUp, IconDots, IconPlus } from '@tabler/icons-react';
@@ -123,9 +124,8 @@ export function HomeEditor(props: HomeEditorProps) {
         top: frame.top,
         bottom: frame.bottom - (document.querySelector('.home-edit-bar')?.clientHeight ?? 0),
       };
-    const bar = document.querySelector('.desktop-system-bar')?.getBoundingClientRect();
-    const dock = document.querySelector('.desktop-dock')?.getBoundingClientRect();
-    return { left: 0, right: document.documentElement.clientWidth, top: Math.max(0, bar?.bottom ?? 0), bottom: dock?.top ?? window.innerHeight };
+    const room = roomBetweenBars();
+    return { ...room, right: Math.min(room.right, document.documentElement.clientWidth) };
   }, []);
 
   const nameOf = useCallback(({ id, app }: Target) => {

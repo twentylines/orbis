@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLook } from '@/modules/themes/active-look';
+import { useOwnTheme } from '@/modules/themes/active-look';
 import { useWakeSpace } from './use-wake-space';
 import './wake-button.css';
 
@@ -32,7 +32,7 @@ export function WakeButton({ state, onWake, space = false, step = 0 }: { state: 
   const button = useRef<HTMLButtonElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [keys, setKeys] = useState(false);
-  const wide = !useLook()?.theme && space;
+  const wide = !useOwnTheme() && space;
   const ready = useWakeSpace({ canvas, button, state, step, wide });
   useEffect(() => {
     const active = document.activeElement;

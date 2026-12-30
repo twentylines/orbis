@@ -72,7 +72,7 @@ export type DrawnBlock = {
 /** A template with its values filled in. Conditions and lists are gone, so whoever draws it needs no rules of its own. */
 export type ViewNode = { key: string } & (
   | { type: 'text'; text: string }
-  | { type: 'element'; tag: PlainTag; classes: string[]; children: ViewNode[]; image?: { src: string; alt: string } }
+  | { type: 'element'; tag: PlainTag; classes: string[]; children: ViewNode[]; image?: { src: string; alt: string }; percent?: number | null }
   | {
       type: 'part';
       name: PartName;
@@ -228,7 +228,11 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
           return [{ key, type: 'text', text: write(node.text) }];
         case 'element': {
           const shared = { key, type: 'element' as const, tag: node.tag, classes: node.classes ?? [] };
-          if (node.tag !== 'img') return [{ ...shared, children: inside(node.children) }];
+          if (node.tag !== 'img') {
+            const amount = node.value && find(node.value);
+            const percent = typeof amount === 'number' ? Math.min(100, Math.max(0, amount)) : null;
+            return [{ ...shared, children: inside(node.children), ...(node.value && { percent }) }];
+          }
           const field = /^\{(.+)\}$/.exec(node.src ?? '')?.[1];
           const src = field ? find(field) : node.src;
           return typeof src === 'string' && src ? [{ ...shared, children: [], image: { src, alt: write(node.alt ?? []) } }] : [];

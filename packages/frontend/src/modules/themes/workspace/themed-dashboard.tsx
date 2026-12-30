@@ -1,16 +1,4 @@
-import {
-  lazy,
-  Suspense,
-  useContext,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-  type ComponentType,
-  type ReactNode,
-} from 'react';
+import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { NavigationType, UNSAFE_DataRouterContext, UNSAFE_LocationContext } from 'react-router';
 import { IconLogout } from '@tabler/icons-react';
 import { useQueries, useQueryClient } from '@tanstack/react-query';
@@ -44,10 +32,11 @@ import type { Look } from '../active-look';
 import { appTitle, pageDetails, pageIds, windowTarget, type PageId } from './page-registry';
 import { pageRoutes, startWith } from './page-routes';
 import { PageWindow } from './page-window';
+import { useOpenPageMark } from './current-page';
 import { ProgressWindows, taskAppName } from '../progress/progress-windows';
 import { progressTitle } from '../progress/progress-view';
 import { progressStack, toggleProgress, useProgressWindows } from '../progress/progress-store';
-import { PowerQuestion, type PowerBoxProps } from '../shell/power-question';
+import { EndSession } from '../shell/power-question';
 import { createPageWorkspace, pageOfStack, type BrowserRouter, type PageWindow as PageWindowState, type PageWorkspace } from './page-workspace';
 import { useWindowMotion } from './window-motion';
 import { useWorkspaceActions } from './workspace-actions';
@@ -104,6 +93,7 @@ export default function ThemedDashboard({ look }: { look: Look }) {
                 data-desktop-wallpaper={preferences.wallpaper}
               >
                 <DesktopWallpaper />
+                <OpenPageMark on={look.theme !== undefined} />
                 <Around look={look} workspace={workspace} windows={windows} ending={loggingOff} logOut={logOut}>
                   <Windows look={look} workspace={workspace} windows={windows} />
                 </Around>
@@ -115,6 +105,12 @@ export default function ThemedDashboard({ look }: { look: Look }) {
       </HostUpdateProvider>
     </WorkspacePlace>
   );
+}
+
+/** It reads the address of the window in use, which is only known inside of the workspace. */
+function OpenPageMark({ on }: { on: boolean }) {
+  useOpenPageMark(on);
+  return null;
 }
 
 const unsavedMessage = (titles: readonly string[]) =>
@@ -130,6 +126,7 @@ function usePageWorkspace(look: Look) {
       routes: pageRoutes,
       opensInWindows: (page) => categoriesOf(now.current, page) === 'windows',
       names: () => now.current.theme?.windows ?? {},
+      fills: () => now.current.fills === true,
       ask: (titles) => confirmDiscard(unsavedMessage(titles)),
       store,
     }),
@@ -204,6 +201,7 @@ function WorkspacePlace({ workspace, children }: { workspace: PageWorkspace; chi
 function Windows({ look, workspace, windows }: { look: Look; workspace: PageWorkspace; windows: readonly PageWindowState[] }) {
   const area = useAppWindowArea();
   const views = useMemo(() => Object.fromEntries(pageIds.map((page) => [page, categoriesOf(look, page)])) as Record<PageId, CategoryView>, [look]);
+  const front = useSyncExternalStore(workspace.subscribe, workspace.front, workspace.front);
   const unsaved = useSyncExternalStore(workspace.subscribe, workspace.unsaved, workspace.unsaved);
   const heard = useRef(windows);
   useEffect(() => {
@@ -220,7 +218,14 @@ function Windows({ look, workspace, windows }: { look: Look; workspace: PageWork
     return () => window.removeEventListener('beforeunload', hold);
   }, [unsaved]);
   return windows.map((window) => (
-    <PageWindow key={window.instance} window={window} workspace={workspace} area={area} categories={views[window.page]} />
+    <PageWindow
+      key={window.instance}
+      window={window}
+      workspace={workspace}
+      area={area}
+      categories={views[window.page]}
+      {...(look.fills && { fills: true, front: window.key === front })}
+    />
   ));
 }
 
@@ -279,16 +284,6 @@ export function Around({
         ) : null}
       </ShellActionsContext>
     </AskAppContext>
-  );
-}
-
-function EndSession({ Box, ...props }: { Box: ComponentType<PowerBoxProps> | undefined } & PowerBoxProps) {
-  const plain = <PowerQuestion {...props} />;
-  if (!Box) return plain;
-  return (
-    <ErrorBoundary fallback={plain} onError={(error) => console.error('The box of this theme broke, so Orbis draws its own.', error)}>
-      <Box {...props} />
-    </ErrorBoundary>
   );
 }
 

@@ -11,6 +11,7 @@ import type { ComponentType } from 'react';
 import type { Cover, SessionTemplate } from './session/session-cover';
 import type { LoginScreenProps } from './session/login-screen';
 import type { PowerBoxProps } from './shell/power-question';
+import type { ThemeBar } from './shell/theme-bar';
 import type { ShellProps } from './shell/theme-shell';
 import type { ProgressViewProps } from './progress/progress-view';
 import type { MessageProps } from './theme-box';
@@ -29,6 +30,8 @@ export type ThemeOfLook = {
   decides: ReadonlySet<LookPart>;
   /** Set when it only has light or only dark colours. */
   only: 'light' | 'dark' | null;
+  /** It changes some pieces only. Everything it does not name stays the look of Orbis. */
+  keepsOrbis?: true;
   /** The colour variant that was chosen of it. */
   scheme: string | null;
   /** Gives the colours of the theme to everything it does not mention. Answers how to take them back. */
@@ -39,6 +42,9 @@ export type ThemeOfLook = {
   pages: Partial<Record<string, PageArrangement>>;
   /** Bars, icons and the start menu around the windows. Without it Orbis draws a plain taskbar. */
   shell?: ComponentType<ShellProps>;
+  /** The bar above the pages of Orbis, and the menu below them. */
+  topbar?: ThemeBar;
+  dock?: ThemeBar;
   /** Its own desktop menu goes back to the look of Orbis, so three times Esc does not have to. */
   leaves?: boolean;
   /** The title bar and everything else between the edge of a page window and its page. */
@@ -72,6 +78,8 @@ export type Look = {
   id: string;
   /** Pages open as windows, several at once. Otherwise the look only paints. */
   windows: boolean;
+  /** Its own design stands around the pages, and one page at a time fills the place it gives them. */
+  fills?: true;
   categories: CategoryView | Partial<Record<string, CategoryView>>;
   theme?: ThemeOfLook;
 };
@@ -102,6 +110,11 @@ export const useLook = () => {
   const shown = useSyncExternalStore(subscribe, read, none);
   return framed ? framed.look : shown;
 };
+
+const ownOf = (look: Look | null) => (look?.theme?.keepsOrbis ? undefined : look?.theme);
+/** A theme with a design of its own. One that only changes pieces of Orbis is none. */
+export const useOwnTheme = () => ownOf(useLook());
+export const currentOwnTheme = () => ownOf(read());
 
 const nothing: ReadonlySet<LookPart> = new Set();
 export const useDecided = () => useLook()?.theme?.decides ?? nothing;

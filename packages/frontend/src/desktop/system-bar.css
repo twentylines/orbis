@@ -484,3 +484,29 @@
     animation: none;
   }
 }
+
+/* A theme that only changes pieces can give the bars another background, and their glass takes it. */
+:root[data-orbis-base][data-orbis-transparency="glass"] {
+  .desktop-system-bar:has(> .desktop-system-material) {
+    background: var(--bar-tint);
+    /* biome-ignore lint/complexity/noImportantStyles: The background of a theme would reset it. */
+    background-clip: text !important;
+  }
+  .desktop-system-material {
+    border-radius: inherit;
+    background: inherit;
+    background-clip: border-box;
+  }
+  .desktop-system-material::after {
+    background: none;
+  }
+  .desktop-dock {
+    background: var(--desktop-dock-surface);
+    /* biome-ignore lint/complexity/noImportantStyles: The background of a theme would reset it. */
+    background-clip: text !important;
+  }
+  .desktop-dock-glass {
+    background: inherit;
+    background-clip: border-box;
+  }
+}

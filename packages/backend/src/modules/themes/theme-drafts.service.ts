@@ -285,7 +285,7 @@ export class ThemeDraftsService {
   async texts(id: string, version: Version) {
     const { bytes, ...pack } = await this.package(id, version);
     const files = [...(await readPackage(bytes))];
-    const isText = (name: string) => /\.(?:json|css|html|md|txt)$|^(?:README|LICEN[CS]E)$/i.test(name) && !name.startsWith('assets/');
+    const isText = (name: string) => (name.startsWith('assets/') ? /\.svg$/i : /\.(?:json|css|html|md|txt)$|^(?:README|LICEN[CS]E)$/i).test(name);
     return {
       ...pack,
       files: Object.fromEntries(files.filter(([name]) => isText(name)).map(([name, contents]) => [name, Buffer.from(contents).toString()])),

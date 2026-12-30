@@ -5,6 +5,7 @@ import {
   engineVersion,
   filesOf,
   iconNames,
+  idlePresentation,
   limits,
   lists,
   modules,
@@ -19,6 +20,7 @@ import {
   templateNames,
   tokens,
   type ModuleName,
+  type PresentationName,
   valueInfo,
   widgetSizes,
   windowBars,
@@ -40,7 +42,8 @@ No scripts, no addresses outside the folder.
 newer engine still shows it, and says what looks different. Orbis with an older one asks for an update first.
 New in 1.1: progress.html with its values and actions, session.waking, login.first, session.reason reconnect, and the parts loading, lane, lane.moment, lane.timeline and lane.panel.
 New in 1.2: widgets on the desktop, with the slot widgets, the parts desktop.widgets and desktop.widget, menu.widget.html, the dialog [add-widget], widget.title, widget.sizes, and the actions add-widget, size-widget, refresh-widget and remove-widget; the part desktop.selection, icon.count and bin.selected for choosing several icons.
-New in 1.3: "uses", for names of a newer engine.`,
+New in 1.3: "uses", for names of a newer engine.
+New in 1.4: "base", topbar.html and dock.html with page.title, page.icon and the slots search and dots, the parts topbar, topbar.item, topbar.search and taskbar.item, shell.html with pages that fill it, :root[page="..."], value on elements of your own, kind="primary", svg drawings, scroll() and view() for animation-timeline, and calm animations without end.`,
   uses: () => `## Names of a newer engine (theme.json "uses")
 A theme can use names newer than its "api" and still work without them: list them under the engine that has them. Where Orbis does not have such a name,
 only what names it is left out: the element with everything in it, the css rule, the token. <if uses="..."> with not says what stands there instead.
@@ -68,8 +71,13 @@ More for theme.css, set by Orbis: ${Object.entries(shellValues)
   schemes: () => `## Colour schemes (theme.json "schemes")
 [{ "id": "sage", "name": "Sage", "tokens": { "accent": "#75854a" }, "dark": {}, "wallpaper": "assets/sage.webp" }]
 Each changes only what it names. In theme.css: :root[scheme="sage"] { --own-name: value }. "wallpaper" also exists for the whole theme.`,
-  choices: () => `## Choices (theme.json "presentation", with "phone" and "tablet" for what differs there)
-${table(Object.entries(presentation).map(([name, { about, values }]) => [name, `${values.join(' | ')}. ${about}`]))}
+  choices: () => `## Choices (theme.json "presentation")
+What differs on a small screen stands beside it, not inside: "presentation": { "pages": "window" }, "phone": { "pages": "page" }, "tablet": { "categories": "list" }.
+${table(
+  Object.entries(presentation)
+    .filter(([name]) => !idlePresentation.includes(name as PresentationName))
+    .map(([name, { about, values }]) => [name, `${values.join(' | ')}. ${about}`]),
+)}
 categories also takes one value per page: { "settings": "windows", "home": "icons" }.`,
   movements: () => `## Movements (theme.json "motion")
 { "window": "titlebar", "ms": 240 }
@@ -91,18 +99,30 @@ ${table(
 A theme does not have to look like a desktop. Place, order and form are free; the names say what something is and does.
 @media sizes are those of the window for everything inside a window, and those of the screen for the rest.
 Every part also has :hover, :active, :focus-visible, :first-child, :last-child, :nth-child() and :not([state]).
-A space means "inside": [part="dialog"] [part="button"]. [page="settings"] picks one page: [part="page"][page="settings"].
+A space means "inside": [part="dialog"] [part="button"]. [page="settings"] picks one page, also a category such as "settings.security", or "app" for the page
+of one app: [part="page"][page="settings"]. :root[page="settings"] [part="taskbar"] is anything on the screen while that page is open, and
+:root[page="settings"] { --own-name: value } gives it values of its own.
+A class on a <part> of a template lands on the element of that part. A token can be set again on any part, and counts for everything inside: --surface: #ffe600.
 ${table([['Dark mode', ':root[dark] { --own-name: value }, and [part="..."] uses var(--own-name).']])}
-At most ${limits.cssRules} rules. z-index from -1 to ${limits.zIndex}, blur up to ${limits.blur}px. Animations use transform and opacity and end within ${limits.animationSeconds} seconds;
-only progress, startup and power.wake may repeat without end. No !important, @import, nesting or position: fixed.
+At most ${limits.cssRules} rules. z-index from -1 to ${limits.zIndex}, blur up to ${limits.blur}px. Animations use transform, opacity, clip-path, background-position,
+letter-spacing and font-weight and end within ${limits.animationSeconds} seconds. With transform and opacity alone one may repeat without end when a round takes 4 seconds or more.
+animation-timeline: scroll() and view() tie one to scrolling. The page is what scrolls. No !important, @import, nesting, :has() or @container.
+position: fixed only for topbar and taskbar, which stand outside of the page: Orbis leaves room for them at whichever edge they are.
 No hover tooltips: no title="...", and no words that appear when something is pointed at. Show the words, or give the picture alt="...", which names it for
 screen readers. Charts still show their values at the pointer.`,
   templates: () => `## Templates
 Files in templates: ${filesOf(templateNames.filter((name) => name !== 'widget'))}. A widget has template.html.
 <name> of a page is ${pages.join(', ')}, app (one app), or a category such as settings.security.
-Plain elements: ${plainTags.join(', ')}. class="own-name" is styled as .own-name in the css file.
+Plain elements: ${plainTags.join(', ')}. class="own-name" is styled as .own-name in the css file. They know class, and value="{cpu.percent}",
+which gives the element and everything in it var(--value) from 0 to 100, for a drawing of your own that shows a live reading.
+Pictures: <img src="assets/name.svg" alt="">. An svg is text, so it can be written by hand and sent like every other file: shapes, paths, text, gradients,
+masks and filters, without scripts, links, pictures or animation. In theme.css it is url("assets/name.svg").
+topbar.html and dock.html replace only the bar above or the menu below the pages, and nothing else changes. Orbis puts them into the parts topbar and
+taskbar, so they hold only what stands inside. For new bars in the current look of Orbis use "presentation": { "base": "orbis" }.
+shell.html replaces everything around the pages at once, bars and desktop, for a completely different design. With "pages": "page" one page fills
+<slot name="windows"/>, and window.html is only needed for a frame around it. With "window" they are windows a person moves.
 {value} shows a value. The name of a list, such as {apps}, is how many entries it shows. <repeat items="windows">...</repeat> repeats for each entry of a list, <repeat items="pinned" limit="6"> for the first six.
-In a list of pages, apps, pinned or results, start.item and desktop.icon open their entry. Anywhere else they take action and target like a button.
+In a list of pages, apps, pinned or results, start.item and desktop.icon open their entry. results is empty until something is typed. Anywhere else they take action and target like a button.
 <if data="battery.percent" below="20">...</if> with is, above, below or not.
 <module name="settings.security" as="${moduleViews.join('|')}" size="${widgetSizes.join('|')}"/> puts a piece of a page. What a page template leaves out appears under More.
 A page has more. What a person can press always does something: a control without a function is an error, one that cannot be done now is [disabled].
@@ -140,7 +160,7 @@ ${table(
     return [
       [
         name,
-        `${where}${template.within ? `, inside <repeat items="${template.within}">` : ''}${template.attributes ? `, with ${template.attributes.join(' and ')}` : ''}`,
+        `${where}${template.within ? `, inside <repeat items="${template.within}">` : ''}${template.attributes ? `, with ${template.attributes.join(', ')}` : ''}${partInfo(name)?.kinds ? `, kind="${partInfo(name)?.kinds?.join('|')}"` : ''}`,
       ],
     ];
   }),
@@ -186,7 +206,7 @@ README.md is the long description. Orbis counts screens, sounds, icons and colou
 ${table(Object.entries(modules).map(([name, { about }]) => [name as ModuleName, about]))}`,
   sounds: () => `## Sounds (theme.json "sounds", mp3, ogg or wav)
 ${table(Object.entries(sounds))}`,
-  icons: () => `## Icons (theme.json "icons", png or webp, or { "small": "...", "large": "..." })
+  icons: () => `## Icons (theme.json "icons", svg, png or webp, or { "small": "...", "large": "..." })
 ${iconNames.join(', ')}`,
 } as const;
 

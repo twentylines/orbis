@@ -1,4 +1,4 @@
-import { useLook } from '@/modules/themes/active-look';
+import { useOwnTheme } from '@/modules/themes/active-look';
 import { WorkProgress } from '@/components/progress-number/work-progress';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { motion, useIsPresent } from 'framer-motion';
@@ -44,7 +44,7 @@ export function SystemUpdateActivity({ job }: { job: PackageJob }) {
 }
 
 export function SystemUpdateProgress({ job }: { job: PackageJob }) {
-  const themed = Boolean(useLook()?.theme);
+  const themed = Boolean(useOwnTheme());
   const [expanded, setExpanded] = useState(false);
   const outputId = useId();
   const toggle = useRef<HTMLButtonElement>(null);

@@ -15,6 +15,8 @@ export type TemplateHost = {
   asset: (path: string) => string | undefined;
   /** Answers what a click does, or nothing when the action cannot be done here. Its button is then left out. */
   press: (action: ViewAction) => (() => void) | undefined;
+  /** Whether it opens what is open already. Its button is then the chosen one. */
+  current?: (action: ViewAction) => boolean;
   /** Whether a button that cannot be pressed now is drawn grey instead of being left out. */
   grey?: (action: ViewAction) => boolean;
   module?: (node: Extract<ViewNode, { type: 'module' }>) => ReactNode;
@@ -49,11 +51,20 @@ function drawPart(node: Part, children: ReactNode, host: TemplateHost) {
   if (drawn !== undefined) return drawn;
   const press = node.press && host.press(node.press);
   const grey = Boolean(node.press && !press && host.grey?.(node.press));
-  const block = drawBlock(node, own(node.classes), children, press, grey);
+  const chosen: Record<string, string> = node.press && host.current?.(node.press) ? { 'aria-current': 'page' } : {};
+  const block = drawBlock(node, { ...own(node.classes), ...chosen }, children, press, grey);
   if (block !== undefined) return block;
   if (node.press) {
     return press || grey ? (
-      <Button type="button" part={node.name} data-action={node.press.action} {...own(node.classes)} onClick={press} disabled={grey || undefined}>
+      <Button
+        type="button"
+        part={node.name}
+        data-action={node.press.action}
+        {...own(node.classes)}
+        {...chosen}
+        onClick={press}
+        disabled={grey || undefined}
+      >
         {children}
       </Button>
     ) : null;
@@ -107,7 +118,12 @@ function draw(node: ViewNode, host: TemplateHost): ReactNode {
     case 'part':
       return drawPart(node, <TemplateView nodes={node.children} host={host} />, host);
     default: {
-      if (!node.image) return createElement(node.tag, own(node.classes), <TemplateView nodes={node.children} host={host} />);
+      if (!node.image)
+        return createElement(
+          node.tag,
+          { ...own(node.classes), ...(node.percent !== undefined && { style: { '--orbis-value': node.percent ?? 0 } }) },
+          <TemplateView nodes={node.children} host={host} />,
+        );
       const { src, alt } = node.image;
       if (!src.startsWith('assets/'))
         return host.picture?.(src, alt, node.classes) ?? <AppLogo urn={src} size={32} alt={alt} own={node.classes.join(' ')} />;

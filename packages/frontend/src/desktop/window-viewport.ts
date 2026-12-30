@@ -1,3 +1,4 @@
+import { roomBetweenBars } from './bar-room';
 import { useSyncExternalStore } from 'react';
 import { usePageFrame } from './page-frame';
 import { prefersReducedMotion } from './motion-setting';
@@ -34,12 +35,12 @@ export function revealPageFocus(element: HTMLElement) {
   element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   const themeFrame = element.closest<HTMLElement>('[data-page-frame]');
   const frame = themeFrame?.getBoundingClientRect();
-  const systemBarBottom = document.querySelector('.desktop-system-bar')?.getBoundingClientRect().bottom ?? 0;
+  const room = roomBetweenBars();
   const heading = element.closest('.desktop-route-page')?.querySelector<HTMLElement>('.desktop-page-heading');
   const headingBottom =
     heading && !heading.contains(element) && getComputedStyle(heading).position === 'sticky' ? heading.getBoundingClientRect().bottom : 0;
-  const top = Math.max(frame?.top ?? systemBarBottom, headingBottom) + 8;
-  const bottom = (frame?.bottom ?? document.querySelector('.desktop-dock')?.getBoundingClientRect().top ?? window.innerHeight) - 8;
+  const top = Math.max(frame?.top ?? room.top, headingBottom) + 8;
+  const bottom = (frame?.bottom ?? room.bottom) - 8;
   const bounds = element.getBoundingClientRect();
   // Nearest scrolling can leave a tall control behind sticky chrome on short screens.
   if (bounds.height > bottom - top) return;

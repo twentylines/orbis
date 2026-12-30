@@ -16,8 +16,12 @@ afterEach(async () => {
 });
 
 type Ask = (titles: readonly string[]) => Promise<boolean>;
-type Extra = { saved?: SavedWindow[]; reloaded?: boolean; first?: string; names?: WindowNames; sends?: Record<string, string> };
-async function start(at = '/dashboard', ask: Ask = async () => true, { saved = [], reloaded, first, names = {}, sends = {} }: Extra = {}) {
+type Extra = { saved?: SavedWindow[]; reloaded?: boolean; first?: string; names?: WindowNames; sends?: Record<string, string>; fills?: boolean };
+async function start(
+  at = '/dashboard',
+  ask: Ask = async () => true,
+  { saved = [], reloaded, first, names = {}, sends = {}, fills = false }: Extra = {},
+) {
   const loads: string[] = [];
   const documentLoads: string[] = [];
   const failing = new Set<string>();
@@ -42,6 +46,7 @@ async function start(at = '/dashboard', ask: Ask = async () => true, { saved = [
     opensInWindows: (page) => page === 'settings',
     ask,
     names: () => names,
+    fills: () => fills,
     store: { read: () => saved, write: (windows) => kept.splice(0, kept.length, ...windows) },
   });
   const detach = workspace.attach(browser as unknown as BrowserRouter, {
@@ -95,6 +100,25 @@ it('opens each page once and brings it back where it was', async () => {
   expect(desk.at('store')).toBe('/app-store/store/immich');
   expect(desk.place()).toBe('/app-store/store/immich');
   expect(topWindow()).toBe('page:store');
+});
+
+it('always shows one page where pages fill the screen, and forgets those left longest ago', async () => {
+  const desk = await start('/dashboard', undefined, { fills: true });
+  expect(desk.workspace.front()).toBe('home');
+  for (const place of ['/app-store', '/apps', '/monitor', '/settings']) await desk.go(place);
+  expect(desk.workspace.front()).toBe('settings');
+  expect(desk.keys()).toEqual(['store', 'apps', 'monitor', 'settings']);
+  desk.workspace.toggle('settings');
+  expect(desk.window('settings')?.minimised).toBe(false);
+  await desk.back();
+  expect(desk.workspace.front()).toBe('monitor');
+});
+
+it('keeps unsaved work of a page that is out of sight', async () => {
+  const desk = await start('/settings', undefined, { fills: true });
+  desk.draft('settings', 'form');
+  for (const place of ['/app-store', '/apps', '/monitor', '/dashboard']) await desk.go(place);
+  expect(desk.keys()).toContain('settings');
 });
 
 it('goes to the list when something asks for the list', async () => {

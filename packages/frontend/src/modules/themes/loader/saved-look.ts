@@ -158,7 +158,7 @@ export function takeOffSavedLook() {
   if (!sheet) return false;
   sheet.remove();
   document.body.removeAttribute('part');
-  for (const name of ['orbisTheme', 'orbisThemeHeading', 'themeScheme', 'themeFrames']) delete root.dataset[name];
+  for (const name of ['orbisTheme', 'orbisBase', 'orbisPainted', 'orbisThemeHeading', 'themeScheme', 'themeFrames']) delete root.dataset[name];
   root.removeAttribute('style');
   root.style.backgroundColor = '#000';
   return true;

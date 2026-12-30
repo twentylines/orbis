@@ -10,7 +10,7 @@ export type MessageProps = { title: string; text?: string | undefined; children?
 /** Whether something of a theme is there, in use or kept by this browser from the visit before. */
 export const useThemed = () => {
   const theme = useLook()?.theme;
-  return Boolean(theme) || storedLook() !== null;
+  return theme ? !theme.keepsOrbis : storedLook() !== null;
 };
 
 function StoredMessage({ box, title, text, children }: MessageProps & { box: string }) {

@@ -1,4 +1,4 @@
-import { useLook } from '@/modules/themes/active-look';
+import { useOwnTheme } from '@/modules/themes/active-look';
 import { WorkProgress } from '@/components/progress-number/work-progress';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { driveHealthOptions, watchDriveTests } from '@/desktop/drive-test-activity';
@@ -319,7 +319,7 @@ export function DriveDetails({ active }: { active: DriveHealth }) {
 }
 
 export function DriveHealthView() {
-  const themed = Boolean(useLook()?.theme);
+  const themed = Boolean(useOwnTheme());
   const health = useDriveHealth();
   const { path, visible, server, user, query, data, delayed, test, requestTest, waitsForTest } = health;
   const reduced = useReducedMotion();

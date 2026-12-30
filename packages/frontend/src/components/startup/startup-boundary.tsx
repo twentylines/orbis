@@ -11,11 +11,12 @@ import { completeResetStartup, readResetStartupPhase } from './reset-startup';
 import { rememberLogout } from '@/desktop/session-motion';
 import { coverSession, sessionReady, takeRestarted, updateSessionCover } from '@/modules/themes/session/session-cover';
 import { holdFirstScreen } from '@/modules/themes/first-screen/first-screen';
-import { currentLook } from '@/modules/themes/active-look';
+import { currentLook, currentOwnTheme } from '@/modules/themes/active-look';
 import { beginSessionMorph, expandSessionMorph, type SessionMorph } from './session-morph';
 
+const drawsStart = () => Boolean(currentOwnTheme() ?? currentLook()?.theme?.screens?.startup);
 /** Nothing of Orbis moves while a theme is on: its own screen covers the start. */
-const isStill = () => prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low' || Boolean(currentLook()?.theme);
+const isStill = () => prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low' || drawsStart();
 
 const StartupCompleteContext = createContext(false);
 export const useStartupComplete = () => useContext(StartupCompleteContext);
@@ -86,7 +87,7 @@ export function StartupBoundary({
     expansionController.current = null;
     restoreAuth.current?.();
     restoreAuth.current = null;
-    const nextMorph = currentLook()?.theme ? null : beginSessionMorph(transition);
+    const nextMorph = drawsStart() ? null : beginSessionMorph(transition);
     morphRef.current = nextMorph;
     setMorph(nextMorph);
     setAuthExpansion(false);

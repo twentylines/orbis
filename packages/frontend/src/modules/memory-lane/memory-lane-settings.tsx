@@ -14,7 +14,7 @@ import { TimeField, useTimeField } from '@/components/ui/TimeField/TimeField';
 import { ChosenServer, useCluster, type ClusterServer } from '@/desktop/cluster';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { copyText } from '@/lib/clipboard';
-import { useLook } from '@/modules/themes/active-look';
+import { useOwnTheme } from '@/modules/themes/active-look';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import { accountProblem, BackupAccountFields, type AccountProblem } from '../system-backups/backup-account-fields';
 import { readRecoveryKey, type HistorySchedule, type HistorySnapshot } from '../history/history-api';
@@ -140,7 +140,7 @@ function Lane({ source, bring }: { source: LaneSource; bring?: ReactNode }) {
   const { operator, server } = source;
   const query = useHistory(visible && operator, server?.id);
   const actions = useHistoryActions(server?.id);
-  const themed = Boolean(useLook()?.theme);
+  const themed = Boolean(useOwnTheme());
   const { open, lane } = useMemoryLaneOpener(source);
   const [fold, setFold] = useState<Fold | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);

@@ -53,3 +53,6 @@ export const usesPart = (nodes: readonly TemplateNode[], ...names: string[]): bo
 
 export const usesSlot = (nodes: readonly TemplateNode[], name: string): boolean =>
   nodes.some((node) => (node.type === 'slot' && node.name === name) || ('children' in node && usesSlot(node.children, name)));
+
+export const usesAction = (nodes: readonly TemplateNode[], ...names: string[]): boolean =>
+  nodes.some((node) => (node.type === 'part' && names.includes(node.action ?? '')) || ('children' in node && usesAction(node.children, ...names)));

@@ -1,3 +1,4 @@
+import { roomBetweenBars } from '@/desktop/bar-room';
 import { useLayoutEffect, useRef, useState, type MouseEventHandler, type RefObject } from 'react';
 import { IconTrash } from '@tabler/icons-react';
 import { Button } from '@/components/ui/Button';
@@ -107,10 +108,9 @@ export function BackupRemovalConfirmation({
         bounds.right = Math.min(bounds.right, container.right);
         bounds.bottom = Math.min(bounds.bottom, container.bottom);
       }
-      const bar = document.querySelector('.desktop-system-bar')?.getBoundingClientRect();
-      const dock = document.querySelector('.desktop-dock')?.getBoundingClientRect();
-      if (bar?.height) bounds.top = Math.max(bounds.top, bar.bottom);
-      if (dock?.height) bounds.bottom = Math.min(bounds.bottom, dock.top);
+      const room = roomBetweenBars();
+      bounds.top = Math.max(bounds.top, room.top);
+      bounds.bottom = Math.min(bounds.bottom, room.bottom);
       const rect = anchor.current?.isConnected ? anchor.current.getBoundingClientRect() : anchorRect;
       if (!rect) return;
       const next = placeBackupRemoval(rect, { width: 320, height: Math.max(panel.scrollHeight, panel.getBoundingClientRect().height) }, bounds);

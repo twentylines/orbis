@@ -86,18 +86,36 @@ export function PlainFrame(props: FrameProps) {
   );
 }
 
+/** A theme that shows one page at a time has no use for the frame of a window. */
+function BareFrame({ item, titleId, question, body }: FrameProps) {
+  return (
+    <>
+      <WindowName item={item} titleId={titleId} hidden />
+      <BodyPlace body={question} />
+      <BodyPlace body={body} />
+    </>
+  );
+}
+
 export const PageWindow = memo(function PageWindow({
   window: item,
   workspace,
   area,
   categories,
+  fills = false,
+  front = true,
 }: {
   window: WindowState;
   workspace: PageWorkspace;
   area: WindowArea;
   categories: CategoryView;
+  /** It takes the whole place that the theme gives to pages. */
+  fills?: boolean;
+  /** Of pages that fill their place only one is seen. */
+  front?: boolean;
 }) {
-  const { key: id, page, category, title, handle, minimised, arranged } = item;
+  const { key: id, page, category, title, handle, arranged } = item;
+  const minimised = item.minimised || (fills && !front);
   const look = useLook();
   const own = look?.theme?.windows?.[windowName(item)];
   const active = useTopWindow() === stackId(id);
@@ -114,7 +132,7 @@ export const PageWindow = memo(function PageWindow({
     return item.bounds ? { ...item.bounds, ...(own?.fixed && { width: first.width, height: first.height }) } : first;
   });
   useEffect(() => workspace.placed(id, saved), [workspace, id, saved]);
-  const small = area.width < 760;
+  const small = fills || area.width < 760;
   const maximised = (item.maximised && !own?.fixed) || small;
   const geometry = useAppWindowGeometry({
     area,
@@ -161,8 +179,21 @@ export const PageWindow = memo(function PageWindow({
     () => ({ wide, categories, only: category, inUse, place, bars: places, bringBar, callFor: () => callFor(stackId(id)) }),
     [wide, categories, category, inUse, place, places, bringBar, id],
   );
-  const Frame = look?.theme?.window ?? PlainFrame;
-  const frameProps: FrameProps = { item, workspace, titleId, active, small, maximised, look: own, handle: geometry.move, body, question, bars };
+  const Frame = look?.theme?.window ?? (fills ? BareFrame : PlainFrame);
+  const frameProps: FrameProps = {
+    item,
+    workspace,
+    titleId,
+    active,
+    small,
+    fills,
+    maximised,
+    look: own,
+    handle: geometry.move,
+    body,
+    question,
+    bars,
+  };
 
   const client = useQueryClient();
   const outer = useContext(ShellActionsContext);
@@ -187,9 +218,10 @@ export const PageWindow = memo(function PageWindow({
         data-window={stackId(id)}
         data-active={active}
         data-maximised={maximised || undefined}
+        data-fills={fills || undefined}
         data-dragging={geometry.gestureKind !== null || undefined}
         hidden={minimised}
-        style={{ left: x, top: y, width, height, zIndex: firstWindowDepth + Math.max(0, depth ?? 0) }}
+        style={{ left: x, top: y, width, height, zIndex: fills ? 1 : firstWindowDepth + Math.max(0, depth ?? 0) }}
         onPointerDownCapture={() => workspace.used(id)}
         onFocusCapture={(event) => {
           // A menu of this window stands elsewhere. When it closes, the keyboard passes through it once more.

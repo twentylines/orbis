@@ -6,11 +6,11 @@ import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import { useDecided } from '@/modules/themes/active-look';
 import { AskBar } from './ask-bar';
-import { barArrivalEvent, BarContext, type Bar, type BarPart, useBar, useMedia, type Words } from './bar-context';
-import { DotDisplay, type DotPicture } from './bar-dots';
+import { BarDots, pictureOf } from './bar-clock';
+import { BarContext, type Bar, type BarPart, useMedia, type Words } from './bar-context';
+import type { DotDisplay } from './bar-dots';
 import { type BarMotion, createBarMotion } from './bar-motion';
 import { BarPower } from './bar-power';
-import { clockOf } from './bar-still';
 import { BarTasks } from './bar-tasks';
 import { BarTile } from './bar-tile';
 import { BarLine, Say } from './bar-words';
@@ -23,113 +23,7 @@ import { TailscaleAccessControl } from './tailscale-control';
 import { useTaskPill } from './task-pill';
 import { pillWords } from './task-pill-state';
 import { useTaskAttention } from './use-task-attention';
-import { degrees, skyNames, useWeather } from './weather';
 import './system-bar.css';
-
-function useMinute() {
-  const [now, setNow] = useState(() => new Date());
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Each minute waits for the next one.
-  useEffect(() => {
-    const again = () => setNow(new Date());
-    const timer = window.setTimeout(again, 60_000 - (Date.now() % 60_000) + 20);
-    document.addEventListener('visibilitychange', again);
-    return () => {
-      window.clearTimeout(timer);
-      document.removeEventListener('visibilitychange', again);
-    };
-  }, [now]);
-  return now;
-}
-
-const dayOf = (now: Date) => {
-  const part = (options: Intl.DateTimeFormatOptions) => now.toLocaleDateString('en-GB', options);
-  const date = `${now.getDate()} ${part({ month: 'short' })}`;
-  return [`${part({ weekday: 'short' })} ${date}`, date];
-};
-
-/** Now and then the weather takes the place of the time, soon after its place was chosen. */
-function useWeatherTurn(place: string | undefined, free: boolean) {
-  const [turn, setTurn] = useState(false);
-  const known = useRef<string>(undefined);
-  useEffect(() => {
-    if (!place || !free) return;
-    let timer = 0;
-    const later = (wait: number) => {
-      timer = window.setTimeout(() => {
-        if (document.hidden) return later(5000);
-        setTurn(true);
-        timer = window.setTimeout(() => {
-          setTurn(false);
-          later(40_000 + Math.random() * 50_000);
-        }, 8000);
-      }, wait);
-    };
-    later(known.current === place ? 20_000 + Math.random() * 40_000 : 2500);
-    known.current = place;
-    return () => {
-      window.clearTimeout(timer);
-      setTurn(false);
-    };
-  }, [place, free]);
-  return turn;
-}
-
-/** The dots of the bar: the time, how far a task is, or the sign of what is held. */
-function BarDots({ picture, onPress, label, gone }: { picture: DotPicture | null; onPress: () => void; label: string; gone: boolean }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const { dots, open } = useBar();
-  const { appearance, weather: place } = useDesktopPreferences().preferences;
-  const now = useMinute();
-  const hour12 = appearance.timeFormat === '12h';
-  const time = clockOf(now, hour12);
-  const texts = open === 'clock' ? [...dayOf(now).map((day) => `${day}  ${time}`), time] : [time];
-  const weather = useWeather(place);
-  const turn = useWeatherTurn(weather && place ? `${place.latitude},${place.longitude}` : undefined, !picture && open === null && !gone);
-  const heat = weather && place ? degrees(weather.celsius, place.unit) : '';
-  const shown: DotPicture = picture ?? (turn && weather ? { texts, weather: { sky: weather.sky, day: weather.day, text: heat } } : { texts });
-  const key = JSON.stringify(shown);
-  const drawn = useRef(shown);
-  drawn.current = shown;
-  useLayoutEffect(() => {
-    if (!canvas.current) return;
-    const display = new DotDisplay(canvas.current);
-    dots.current = display;
-    display.show(drawn.current);
-    const arrive = (event: Event) => display.arrive((event as CustomEvent<number>).detail);
-    const reveal = () => display.replay();
-    window.addEventListener(barArrivalEvent, arrive);
-    window.addEventListener('orbis-startup-reveal', reveal);
-    return () => {
-      window.removeEventListener(barArrivalEvent, arrive);
-      window.removeEventListener('orbis-startup-reveal', reveal);
-      display.dispose();
-      dots.current = null;
-    };
-  }, [dots]);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: The picture is new when its text is.
-  useLayoutEffect(() => dots.current?.show(shown), [key, dots]);
-  return (
-    <>
-      <canvas ref={canvas} className="bar-dots" data-busy={picture?.fill !== undefined || undefined} />
-      <button
-        type="button"
-        className="bar-clock"
-        data-gone={gone || undefined}
-        aria-label={
-          label ||
-          [
-            now.toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12 }),
-            weather && place && `${heat} and ${skyNames[weather.sky]} in ${place.name}`,
-          ]
-            .filter(Boolean)
-            .join(', ')
-        }
-        aria-expanded={open === 'clock'}
-        onClick={onPress}
-      />
-    </>
-  );
-}
 
 export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: boolean; onLogout: () => void }) {
   const { user, userSettings } = useAppContext();
@@ -179,17 +73,7 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
     connection: { 'data-gone': gone.connection || undefined },
     logout: { 'data-gone': gone.logout || undefined, 'data-wide': power || undefined },
   };
-  const picture: DotPicture | null =
-    pill?.tone === 'running'
-      ? pill.percentage === undefined
-        ? null
-        : { texts: [`${Math.round(pill.percentage)}%`], fill: pill.percentage / 100 }
-      : pill
-        ? { sign: pill.tone === 'done' ? 'done' : 'failed', drawn: true }
-        : power
-          ? {}
-          : null;
-  const flows = pill?.tone === 'running' && pill.percentage === undefined;
+  const picture = pill ? pictureOf(pill) : power ? {} : null;
 
   useLayoutEffect(() => {
     const element = header.current;
@@ -241,6 +125,7 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
     <BarContext.Provider value={bar}>
       <header
         ref={header}
+        part="topbar"
         className="desktop-system-bar"
         data-open={open ?? undefined}
         style={{ '--bar-rows': user.operator ? 2 : 1 } as CSSProperties}
@@ -271,7 +156,7 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
           <BarLine className="desktop-current-label" words={words} />
         </span>
         <BarDots
-          picture={flows ? { flows } : picture}
+          picture={picture}
           label={pill ? `${pill.label}${pill.percentage === undefined ? '' : `, ${Math.round(pill.percentage)}%`}` : ''}
           gone={phone && open !== null}
           onPress={toClock}
@@ -282,6 +167,7 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
             mode: decided.has('mode') ? null : (
               <button
                 type="button"
+                part="topbar.item"
                 className="desktop-mode-toggle"
                 aria-label={`Switch to ${dark ? 'light' : 'dark'} mode`}
                 aria-pressed={dark}

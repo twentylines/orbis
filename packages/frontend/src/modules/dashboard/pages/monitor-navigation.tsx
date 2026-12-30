@@ -1,3 +1,4 @@
+import { roomBetweenBars } from '@/desktop/bar-room';
 import { useLayoutEffect, useRef, type PropsWithChildren, type RefObject } from 'react';
 import { Link, useLocation, useNavigationType } from 'react-router';
 import * as Tabs from '@radix-ui/react-tabs';
@@ -92,17 +93,15 @@ export function MonitorChartLink({
 }
 
 function positionChart(target: HTMLElement) {
-  const document = target.ownerDocument;
   const panel = target.closest<HTMLElement>('[role="tabpanel"], section[data-module]');
   const pane = panel?.parentElement;
   const inner = pane && ['auto', 'scroll'].includes(getComputedStyle(pane).overflowY) ? pane : routeScrollPane(target);
   const scroller = inner ?? pageScroller();
   scroller?.scrollTo({ top: 0, behavior: 'instant' });
   const paneBounds = inner?.getBoundingClientRect();
-  const systemBottom = document.querySelector('.desktop-system-bar')?.getBoundingClientRect().bottom ?? 0;
-  const dockTop = document.querySelector('.desktop-dock')?.getBoundingClientRect().top ?? window.innerHeight;
-  const top = Math.max(paneBounds?.top ?? 0, systemBottom) + 4;
-  const bottom = Math.min(paneBounds?.bottom ?? window.innerHeight, dockTop) - 4;
+  const room = roomBetweenBars();
+  const top = Math.max(paneBounds?.top ?? 0, room.top) + 4;
+  const bottom = Math.min(paneBounds?.bottom ?? window.innerHeight, room.bottom) - 4;
   // The tab panel includes recorded history and excludes the pane's dock clearance.
   const panelBounds = panel?.getBoundingClientRect();
   const fits = !panelBounds || (panelBounds.top >= top - 1 && panelBounds.bottom <= bottom + 1);

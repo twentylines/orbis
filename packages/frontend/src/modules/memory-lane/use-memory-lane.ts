@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { useCoast, useServerRestore } from '@/components/recovery-progress/restore-flight';
 import { holdRestoreFlight } from '@/components/recovery-progress/restore-hold';
 import { Spring } from '@/desktop/spring';
-import { useLook } from '@/modules/themes/active-look';
+import { useOwnTheme } from '@/modules/themes/active-look';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import { accountProblem, type AccountProblem } from '../system-backups/backup-account-fields';
 import type { HistoryCheck } from '../history/history-api';
@@ -286,7 +286,7 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
       ? restore
       : null;
   // Orbis itself is replaced here, so the lane stays until it is back. A theme shows its own screens meanwhile.
-  const themed = Boolean(useLook()?.theme);
+  const themed = Boolean(useOwnTheme());
   const server = !themed && sheet?.target.app === null && (sheet.step === 'going' || sheet.step === 'started');
   useLayoutEffect(() => (server ? holdRestoreFlight() : undefined), [server]);
   const serverId = useRef<string | null>(null);

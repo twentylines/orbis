@@ -29,7 +29,7 @@ import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { contractSessionMorph, settleSessionMorphViewport, type SessionMorph } from './session-morph';
 import { waitForStartupWallpaper } from './wallpaper-ready';
 import { readResetStartupPhase, resetElapsed, resetStartupBootstrap, resetStartupPhaseServerSnapshot, subscribeResetStartup } from './reset-startup';
-import { useLook } from '@/modules/themes/active-look';
+import { useOwnTheme } from '@/modules/themes/active-look';
 import { useFirstScreenIsUp } from '@/modules/themes/first-screen/use-first-screen';
 import './startup-space.css';
 import './session-morph.css';
@@ -177,7 +177,7 @@ export function StartupSurface({
   const needsDetail = attention || Boolean(children);
   // Nobody sees what stands behind the first screen of a theme, so it is not loaded either.
   const isBehind = useFirstScreenIsUp();
-  const themed = Boolean(useLook()?.theme) || isBehind;
+  const themed = Boolean(useOwnTheme()) || isBehind;
   const workspaceSpace = !morph && !setupSpace && !loggingOff && !resumingLogout && !status && !needsDetail && progress === undefined;
   const scanning = !morph && !loggingOff && !resumingLogout && !signingIn && !needsDetail && progress === undefined;
   const percentage = formationProgress(progress);

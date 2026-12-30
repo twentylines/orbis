@@ -134,17 +134,25 @@ export function paletteNow(root: HTMLElement, glass: boolean, wallpaper?: string
   };
 }
 /** The sheets of the theme have to be there already: its style may have changed the values of theme.json. */
-export function paint(root: HTMLElement, { id, glass, wallpaper }: { id: string; glass: boolean; wallpaper?: string | null }) {
+export function paint(
+  root: HTMLElement,
+  { id, glass, wallpaper, keepsOrbis = false }: { id: string; glass: boolean; wallpaper?: string | null; keepsOrbis?: boolean },
+) {
   const palette = paletteNow(root, glass, wallpaper);
   for (const [name, value] of Object.entries(palette)) root.style.setProperty(name, value);
-  root.dataset.orbisTheme = id;
+  const mark = keepsOrbis ? 'orbisBase' : 'orbisTheme';
+  delete root.dataset[keepsOrbis ? 'orbisTheme' : 'orbisBase'];
+  root.dataset[mark] = id;
+  if (Object.keys(palette).some((name) => name.startsWith('--desktop-base-'))) root.dataset.orbisPainted = '';
+  else delete root.dataset.orbisPainted;
   // On a picture the heading keeps its white with a shadow, which can be read on any of them.
   if (wallpaper === null) root.dataset.orbisThemeHeading = 'plain';
   else delete root.dataset.orbisThemeHeading;
   return () => {
     for (const name of Object.keys(palette)) root.style.removeProperty(name);
-    if (root.dataset.orbisTheme !== id) return;
-    delete root.dataset.orbisTheme;
+    if (root.dataset[mark] !== id) return;
+    delete root.dataset[mark];
+    delete root.dataset.orbisPainted;
     delete root.dataset.orbisThemeHeading;
   };
 }

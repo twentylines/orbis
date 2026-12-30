@@ -19,7 +19,7 @@ export function BarTile({
   const wide = open === name;
   return (
     <>
-      <div className="bar-tile" data-wide={wide || undefined}>
+      <div part="topbar.item" className="bar-tile" data-wide={wide || undefined}>
         <button type="button" className="bar-tile-button" aria-label={label} aria-expanded={wide} onClick={() => setOpen(wide ? null : name)}>
           {icon}
         </button>

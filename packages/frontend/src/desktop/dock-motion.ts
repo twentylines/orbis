@@ -1,3 +1,4 @@
+import { roomBetweenBars } from './bar-room';
 import {
   dockAction,
   dockCells,
@@ -301,10 +302,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     for (const item of menu) item.width.snap(iconOnly ? compact : whole(item));
     small.target = (iconOnly || !lone ? compact : whole(lone)) + dockInset.compact * 2;
     if (open) {
-      const covered = Math.max(
-        document.querySelector('.desktop-system-bar')?.getBoundingClientRect().bottom ?? 0,
-        (window.visualViewport?.offsetTop ?? 0) + topInset,
-      );
+      const covered = Math.max(roomBetweenBars(dock).top, (window.visualViewport?.offsetTop ?? 0) + topInset);
       const above = dock.getBoundingClientRect().bottom - covered - edge - dockHeight.open;
       const { columns, height, scrolls } = dockSheet(state.sections, room - dockInset.open * 2, above);
       sheetHeight = height;

@@ -1,3 +1,4 @@
+import { roomBetweenBars } from '@/desktop/bar-room';
 import { useContext, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { DialogContent } from './Dialog';
 import { placeAnchoredConfirmation, type ConfirmationPoint } from './anchor-position';
@@ -92,10 +93,11 @@ export function AnchoredDialogContent({
       const button = opener.getBoundingClientRect();
       const rect = entry ? new DOMRect(button.left + entry.left, button.top + entry.top, entry.width, entry.height) : button;
       const hidden = rect.bottom <= bounds.top || rect.top >= bounds.bottom;
-      const bar = document.querySelector('.desktop-system-bar')?.getBoundingClientRect();
-      const dock = document.querySelector('.desktop-dock')?.getBoundingClientRect();
-      if (!expand && bar?.height) bounds.top = Math.max(bounds.top, bar.bottom);
-      if (dock?.height && !opener.closest('.desktop-dock')) bounds.bottom = Math.min(bounds.bottom, dock.top);
+      const room = roomBetweenBars(opener);
+      if (!expand) bounds.top = Math.max(bounds.top, room.top);
+      bounds.bottom = Math.min(bounds.bottom, room.bottom);
+      bounds.left = Math.max(bounds.left, room.left);
+      bounds.right = Math.min(bounds.right, room.right);
 
       const preferredWidth = Number.parseFloat(getComputedStyle(panel).fontSize) * widths[size.current];
       const width = Math.min(preferredWidth, Math.max(0, bounds.right - bounds.left - 16), Math.max(0, (viewport?.width ?? window.innerWidth) - 32));

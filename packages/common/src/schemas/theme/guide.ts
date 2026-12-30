@@ -17,14 +17,22 @@ Each file is one layer. Only theme.json is required, and what a theme leaves out
   "presentation" (where bars, pages, categories and questions stand), "windows" (names and sizes), "limits", "motion", "icons", "sounds".
 - theme.css paints parts. A part is a named piece of the screen, its states are attributes: [part="button"][primary][disabled].
 - templates/<name>.html replaces one piece of Orbis: ${filesOf(templateNames.filter((name) => name !== 'widget'))}.
+  topbar.html and dock.html are the bar above and the menu below the pages, shell.html is everything around them.
   <name> is a page (${pages.join(', ')}, app) or a category of one, such as settings.security.
-- assets holds pictures, fonts and sounds. Scripts and addresses outside the folder are refused.
+- assets holds pictures, fonts and sounds. Drawings can be written as svg. Scripts and addresses outside the folder are refused.
 
 A template is plain HTML with class="own-name" and these pieces, all by their public names:
 - {server.name} writes a value, <if data="..."> asks for one, <repeat items="apps">{title}</repeat> goes through a list.
 - <part name="button" action="open-page" target="settings">Settings</part> is a control. Orbis operates it.
 - <module name="settings.security"/> is a piece of a page with everything it does. Modules a page template leaves out stay reachable under More.
 - <slot name="..."/> is where Orbis puts what only it can draw, such as the sign-in form.
+
+How much to change:
+- Some pieces, such as new bars, a new Home or other cards: "presentation": { "base": "orbis" }. Everything the theme does not name stays the current Orbis,
+  with its glass and animations. Start with the one template that is asked for.
+- A design of its own: leave "base" out, write shell.html and a template for each page that matters, and give the pages their own colours, type and drawings.
+  Nothing has to look like a desktop, a dashboard or like Orbis: a page can be a map, a newspaper or a dial.
+Nobody sees the theme while it is written, so keep to sizes that fit 390 pixels as well as 1280, and ask the person how it looks after install_theme.
 
 Part names begin with: ${families}.
 

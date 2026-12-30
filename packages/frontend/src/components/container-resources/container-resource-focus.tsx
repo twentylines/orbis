@@ -1,3 +1,4 @@
+import { roomBetweenBars } from '@/desktop/bar-room';
 import { Component, type ReactNode, type RefObject } from 'react';
 
 type Props = {
@@ -21,9 +22,9 @@ function reveal(control: HTMLElement, scroller: HTMLElement | Window) {
   const marker = style.outlineStyle === 'none' ? 0 : Number.parseFloat(style.outlineWidth) + Math.max(0, Number.parseFloat(style.outlineOffset));
   const inset = 8 + marker;
   const clip = scroller instanceof HTMLElement ? scroller.getBoundingClientRect() : { top: 0, bottom: window.innerHeight };
-  const top = Math.max(0, clip.top, document.querySelector('.desktop-system-bar')?.getBoundingClientRect().bottom ?? 0) + inset;
-  const bottom =
-    Math.min(window.innerHeight, clip.bottom, document.querySelector('.desktop-dock')?.getBoundingClientRect().top ?? window.innerHeight) - inset;
+  const room = roomBetweenBars();
+  const top = Math.max(clip.top, room.top) + inset;
+  const bottom = Math.min(clip.bottom, room.bottom) - inset;
   if (bounds.height > bottom - top) return;
   const delta = bounds.top < top ? bounds.top - top : bounds.bottom > bottom ? bounds.bottom - bottom : 0;
   if (delta) scroller.scrollBy({ top: delta, behavior: 'instant' });

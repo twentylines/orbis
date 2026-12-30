@@ -1,16 +1,13 @@
-import { resolveTemplate } from '@runtipi/common/schemas/template-view';
+import { resolveTemplate, type ViewAction } from '@runtipi/common/schemas/template-view';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import { useQueryClient } from '@tanstack/react-query';
-import { IconLogout } from '@tabler/icons-react';
 import { useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode } from 'react';
+import { UNSAFE_LocationContext } from 'react-router';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
-import { MinimizedApps, useOpenApps, type OpenApp } from '@/desktop/app-launcher';
+import { useOpenApps, type OpenApp } from '@/desktop/app-launcher';
 import { useAppWindowArea } from '@/desktop/app-window-area';
-import { ClusterConnection } from '@/desktop/cluster';
 import { CommandSearch } from '@/desktop/command-search';
-import { DesktopTaskLink } from '@/desktop/desktop-task-link';
-import { TrayFormContext } from '@/desktop/tray-form';
 import { useTopWindow } from '@/desktop/window-stack';
 import { AskAppContext, ShellActionsContext, useTemplateActions } from '@/modules/widgets/template-actions';
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
@@ -32,12 +29,14 @@ import { windowActionsOf } from '../workspace/workspace-actions';
 import { stackId, windowName, type PageWindow, type PageWorkspace } from '../workspace/page-workspace';
 import { ClockButton } from './clock-calendar';
 import { createPictures, SmallPictures, type Icons } from './pictures';
-import { pressOf, StartItem, usesPart, usesSlot, type Part } from './shell-parts';
+import { pressOf, StartItem, usesAction, usesPart, usesSlot, type Part } from './shell-parts';
 import { RightClick, type Menus, type MenuWindow } from './right-click';
 import { SearchField, SearchKeys, useSearchRows } from './shell-search';
 import { defaultStart, StartMenu } from './start-menu';
+import { TrayControls } from './tray-controls';
 import { useMessagePlace } from './use-message-place';
 import { useCalls } from '../workspace/attention';
+import { isOpenPage } from '../workspace/current-page';
 import { placeName } from '../workspace/page-names';
 import { useTaskGroups } from './task-groups';
 import './shell.css';
@@ -56,8 +55,6 @@ type Task = {
   press: () => void;
 };
 
-const usesAction = (nodes: readonly TemplateNode[], ...names: string[]): boolean =>
-  nodes.some((node) => (node.type === 'part' && names.includes(node.action ?? '')) || ('children' in node && usesAction(node.children, ...names)));
 /** Pages and apps in the order they were opened. */
 function useTasks(workspace: PageWorkspace, windows: readonly PageWindow[]): Task[] {
   const { apps } = useOpenApps();
@@ -185,38 +182,6 @@ function Switcher({ node, tasks, children }: { node: Part; tasks: readonly Task[
   );
 }
 
-function TrayControls({
-  listed,
-  logOut,
-  icons,
-  asset,
-}: {
-  listed: boolean;
-  logOut?: (() => void) | undefined;
-  icons: Icons;
-  asset: TemplateHost['asset'];
-}) {
-  const form = useMemo(() => {
-    const picture = (name: string, fallback: ReactNode) => {
-      const address = icons[name] && asset(icons[name].small);
-      return address ? <img src={address} alt="" draggable={false} /> : fallback;
-    };
-    return { picture };
-  }, [icons, asset]);
-  return (
-    <TrayFormContext value={form}>
-      {listed ? null : <MinimizedApps />}
-      <DesktopTaskLink />
-      <ClusterConnection />
-      {logOut ? (
-        <button type="button" part="tray.item" data-tray="leave" className="shell-control" aria-label="Log out" onClick={logOut}>
-          <span part="tray.item.icon">{form.picture('log-out', <IconLogout stroke={1.75} aria-hidden="true" />)}</span>
-        </button>
-      ) : null}
-    </TrayFormContext>
-  );
-}
-
 /** Turns shell.html and start.html into the workspace around the windows. The windows themselves never stand inside it, so a template that breaks takes nothing with it. */
 /** The lists that a template shows as icons on the desktop. */
 const iconLists = (nodes: readonly TemplateNode[]): string[] =>
@@ -274,6 +239,7 @@ export function createThemeShell({
     useMessagePlace(messages, corner, area);
     const outer = useContext(ShellActionsContext);
     const look = useLook();
+    const location = useContext(UNSAFE_LocationContext)?.location;
     const looks = look?.theme?.windows ?? {};
     const client = useQueryClient();
     const search = useSearchRows();
@@ -358,6 +324,7 @@ export function createThemeShell({
       asset,
       picture,
       press,
+      ...(look?.fills && location && { current: ({ action, target }: ViewAction) => action === 'open-page' && isOpenPage(location, target) }),
       slot: ({ name }) => {
         if (name === 'windows') return <div className="page-window-area shell-windows" data-window-area id="desktop-content" />;
         if (name === 'widgets') return small && hasIcons ? null : <DesktopWidgets column={small} />;

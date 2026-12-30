@@ -3,7 +3,7 @@ import { NoticeAction } from '@/components/notifications/notice-action';
 import { mayLeaveDocument, unsavedInDocument } from '@/desktop/unsaved-document';
 import { currentLook, lookSession, maySentinel, setLook, stayPlain, type Look, type Who } from '../active-look';
 import { noteChoosing, orbisLook, sendChoice, type LookAddress, type SentChoice, type ThemeChoice } from '../theme-choice';
-import { dropOtherFirstScreen, firstScreenIs, forgetFirstScreen, keepFirstScreen } from '../first-screen/first-screen';
+import { dropOtherFirstScreen, firstScreenIs, forgetFirstScreen, forgetSavedLook, keepFirstScreen } from '../first-screen/first-screen';
 import { coverPerson } from '../session/session-cover';
 import { loadTheme, type LoadedTheme } from './load-theme';
 import { hasTrouble, watchEscape, watchTrouble } from './look-trouble';
@@ -36,8 +36,16 @@ const failedPage = (page: string, error: unknown) => {
   const { [page]: _broken, ...pages } = look.theme.pages;
   setLook({ ...look, theme: { ...look.theme, pages } });
 };
+const failedBar = (bar: 'topbar' | 'dock', error: unknown) => {
+  console.error(`The ${bar} of this theme broke, so Orbis draws its own.`, error);
+  if (probation && probation.theme === shown) return probation.goBack();
+  const look = currentLook();
+  if (!look?.theme) return;
+  const { [bar]: _broken, ...theme } = look.theme;
+  setLook({ ...look, theme });
+};
 const load = (choice: Named, signal: AbortSignal, complete = false, forSignIn = false) =>
-  loadTheme(choice, { signal, complete, forSignIn, before: shown, onPageFailed: failedPage });
+  loadTheme(choice, { signal, complete, forSignIn, before: shown, onPageFailed: failedPage, onBarFailed: failedBar });
 
 /** Whatever was on its way stops when another look is shown or the session ends, and an offer that nobody took goes. */
 let waiting = new AbortController();
@@ -93,6 +101,7 @@ async function keepForSuspension() {
   const theme = shown;
   if (!theme || previewing) return;
   noteAsleep(false);
+  if (theme.look.theme?.keepsOrbis && !theme.look.theme.suspended) return forgetSavedLook();
   const { address, choice, keep } = theme;
   const root = document.documentElement;
   const { server } = coverPerson();
@@ -116,6 +125,7 @@ export function renewFirstScreen(delay = 300) {
 async function writeFirstScreen() {
   const theme = shown;
   if (!theme || previewing) return;
+  if (theme.look.theme?.keepsOrbis && !theme.look.theme.screens?.startup) return keepFirstScreen(null);
   const { address, choice, first } = theme;
   const key = JSON.stringify([address.url, choice.scheme, choice.mode, document.documentElement.dataset.desktopMode, 2]);
   if (firstScreenIs(key)) return;

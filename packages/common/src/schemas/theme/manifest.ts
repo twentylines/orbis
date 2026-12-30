@@ -291,7 +291,7 @@ function readManifest(
       ...description,
       ...(usesWritten && { uses: usesWritten }),
       // A theme brings a picture, a widget names an icon of Orbis.
-      ...optional('icon', icon && readAsset(icon, ['png', 'webp'], report)),
+      ...optional('icon', icon && readAsset(icon, ['svg', 'png', 'webp'], report)),
       tokens: readTokens(node('tokens'), api, report, away),
       dark: readTokens(node('dark'), api, report, away),
       presentation: readPresentation(node('presentation'), report, away),
@@ -532,12 +532,12 @@ function readAsset(entry: JsonNode, types: readonly string[], report: Report) {
   return undefined;
 }
 
-const pictures = ['webp', 'png', 'jpg', 'jpeg'];
+const pictures = ['webp', 'svg', 'png', 'jpg', 'jpeg'];
 const readPicture = (entry: JsonNode | undefined, report: Report) => entry && readAsset(entry, pictures, report);
 
 function readIcon(entry: JsonNode, report: Report): Icon | undefined {
   if (entry.type !== 'object') {
-    const path = readAsset(entry, ['png', 'webp'], report);
+    const path = readAsset(entry, ['svg', 'png', 'webp'], report);
     return path ? { small: path, large: path } : undefined;
   }
   const small = entry.entries.get('small')?.node;
@@ -546,7 +546,7 @@ function readIcon(entry: JsonNode, report: Report): Icon | undefined {
     report(entry, 'An icon in two sizes has "small" and "large".', 'Write { "small": "assets/a-16.png", "large": "assets/a-48.png" }.');
     return undefined;
   }
-  const paths = [small, large].map((item) => readAsset(item, ['png', 'webp'], report));
+  const paths = [small, large].map((item) => readAsset(item, ['svg', 'png', 'webp'], report));
   return paths[0] && paths[1] ? { small: paths[0], large: paths[1] } : undefined;
 }
 

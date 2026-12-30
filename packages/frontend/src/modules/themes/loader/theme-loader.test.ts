@@ -93,6 +93,27 @@ test('shows the chosen theme with its pictures inside of this tab', async () => 
   expect(document.head.innerHTML).not.toContain('orbis-asset:');
 });
 
+test('a theme on top of Orbis keeps the pages of Orbis and brings its own bars', async () => {
+  const bar = [{ type: 'element', tag: 'b', children: [] }];
+  await start(offerTheme('bars', { presentation: { base: 'orbis' }, templates: { topbar: bar } }));
+  const theme = currentLook()?.theme;
+  expect(theme).toMatchObject({ keepsOrbis: true, topbar: { has: { tray: false, leave: false, search: false } } });
+  expect(theme?.dock).toBeUndefined();
+  const root = document.documentElement;
+  const stop = theme?.paint(root);
+  expect([root.dataset.orbisBase, root.dataset.orbisTheme]).toEqual(['bars', undefined]);
+  stop?.();
+  expect(root.dataset.orbisBase).toBeUndefined();
+});
+
+test('a theme that arranges the whole screen shows one page at a time unless it has windows', async () => {
+  const shell = [{ type: 'slot', name: 'windows' }];
+  await start(offerTheme('desk', { presentation: { pages: 'window' }, templates: { shell } }));
+  expect(currentLook()?.fills).toBeFalsy();
+  await start(offerTheme('poster', { templates: { shell } }));
+  expect(currentLook()?.fills).toBe(true);
+});
+
 test('one missing picture leaves out that picture alone at a start', async () => {
   await start(offerTheme('hills', { css: '[part~="card"]{background:url("orbis-asset:assets/gone.png")}' }));
   expect(currentLook()?.id).toBe('hills');

@@ -17,7 +17,7 @@ export const themeGuide = () => ({
     pictureSide: `${limits.imageSide} pixels`,
     drafts: maximumDrafts,
   },
-  assets: `Files in assets can be ${Object.keys(assetTypes).join(', ')}. Tools only send text, so a person adds them by importing the theme as a file or folder.`,
+  assets: `Files in assets can be ${Object.keys(assetTypes).join(', ')}. Tools only send text: an svg is sent like any other file, a person adds the rest by importing the theme as a file or folder.`,
   check: {
     form: { level: 'error or warning', file: 'path in the theme', line: 'from 1', column: 'from 1', message: 'what is wrong', fix: 'what to do' },
     meaning:

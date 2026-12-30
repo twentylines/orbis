@@ -1,4 +1,6 @@
 import { IconLogout, IconPower } from '@tabler/icons-react';
+import type { ComponentType } from 'react';
+import { ErrorBoundary } from 'react-error-boundary';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { useAppContext } from '@/context/app-context';
@@ -41,5 +43,16 @@ export function PowerQuestion({ close, logOut }: PowerBoxProps) {
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** The same in the box of a theme. */
+export function EndSession({ Box, ...props }: { Box: ComponentType<PowerBoxProps> | undefined } & PowerBoxProps) {
+  const plain = <PowerQuestion {...props} />;
+  if (!Box) return plain;
+  return (
+    <ErrorBoundary fallback={plain} onError={(error) => console.error('The box of this theme broke, so Orbis draws its own.', error)}>
+      <Box {...props} />
+    </ErrorBoundary>
   );
 }

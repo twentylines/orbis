@@ -93,7 +93,7 @@ function emptyDesktop(live: HTMLElement) {
   const desktop = live.cloneNode(true) as HTMLElement;
   stripCopy(desktop);
   for (const node of desktop.querySelectorAll(
-    '.orbis-app-tray > *, .desktop > :not(.desktop-wallpaper-layer, .desktop-system-bar, .desktop-main, .desktop-dock)',
+    '.orbis-app-tray > *, .desktop > :not(.desktop-wallpaper-layer, .desktop-system-bar, .desktop-main, .desktop-dock, .theme-bar-place)',
   ))
     node.remove();
   const name = desktop.querySelector('.desktop-dock-item[href="/dashboard"]')?.getAttribute('aria-label') ?? 'Workspace';

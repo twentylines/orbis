@@ -156,6 +156,18 @@ describe('before a theme goes public', () => {
     expect((await readList()).themes).toEqual([]);
   });
 
+  it('gives drawings back as text and finds private words in them', async () => {
+    const { drafts, publishing } = server('one');
+    const drawing = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><title>192.168.1.4</title><path d="M0 0h8v8z"/></svg>';
+    const files = theme('1.0.0', { icons: { 'page.home': 'assets/home.svg' } }, { 'assets/home.svg': drawing });
+    expect(await drafts.save(files, 'ai')).toMatchObject({ saved: true, ok: true });
+    const { files: texts, others } = await drafts.texts('hills', 'draft');
+    expect(texts['assets/home.svg']).toBe(drawing);
+    expect(others.map(({ name }) => name)).not.toContain('assets/home.svg');
+    const { found } = await publishing.prepare('hills', { version: 'draft' }, '');
+    expect(found).toMatchObject([{ file: 'assets/home.svg', text: '192.168.1.4', what: 'an address at home' }]);
+  });
+
   it('keeps private notes out and asks before sharing Ogg comments', async () => {
     const { store, publishing } = server('one');
     const file = 'assets/login.ogg';

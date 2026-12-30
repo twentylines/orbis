@@ -5,7 +5,7 @@ import type { ApprovedWidget } from '@runtipi/common/schemas/widgets';
 import { type ComponentProps, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { Grow } from '@/components/ui/Grow/Grow';
-import { useLook } from '@/modules/themes/active-look';
+import { useOwnTheme } from '@/modules/themes/active-look';
 import { useWidgetFormat, useWidgetScope } from '@/modules/widgets/widget-data';
 import { WidgetMessage, WidgetView } from '@/modules/widgets/widget-view';
 
@@ -17,7 +17,7 @@ const noInputs: Record<string, ViewInput> = {};
 
 /** What the assistant drew for this answer: its own numbers beside the live ones of the server, painted by the theme. */
 export function AskView({ view, onReply }: { view: AssistantView; onReply: (text: string) => Promise<boolean> }) {
-  const isThemed = Boolean(useLook()?.theme);
+  const isThemed = Boolean(useOwnTheme());
   return (
     <ErrorBoundary
       resetKeys={[view.at, isThemed]}

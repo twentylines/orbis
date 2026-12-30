@@ -1,0 +1,121 @@
+/* Only a place to start from: whatever a theme says about its bar wins, and margins never get in its way. */
+.theme-bar-place {
+  position: fixed;
+  inset: 0;
+  z-index: 18;
+  display: flex;
+  flex-direction: column;
+  padding: calc(var(--orbis-chrome-gap) + env(safe-area-inset-top, 0px) + var(--orbis-viewport-drop, 0px)) var(--desktop-inset)
+    calc(var(--orbis-dock-bottom) + 100dvh - var(--orbis-tab-height, 100dvh) + var(--orbis-viewport-lift, 0px));
+  pointer-events: none;
+}
+.theme-bar-place[data-place="topbar"] {
+  z-index: 20;
+}
+.theme-bar {
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 9px;
+  border-radius: 20px;
+  background: var(--desktop-chrome);
+  color: var(--desktop-chrome-ink);
+  box-shadow: 0 4px 12px rgb(6 27 26 / 18%);
+  pointer-events: auto;
+}
+.theme-bar-place[data-place="dock"] {
+  align-items: center;
+  justify-content: flex-end;
+}
+:root[data-orbis-transparency="glass"] .theme-bar {
+  backdrop-filter: var(--desktop-glass-chrome-blur, blur(16px)) saturate(1.5) contrast(var(--orbis-bar-contrast, 0.55))
+    brightness(var(--orbis-bar-brightness, 0.55));
+}
+:root[data-orbis-transparency="glass"]:not([data-orbis-theme]) .theme-bar {
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 9%),
+    inset 0 1px 0 rgb(255 255 255 / 12%),
+    0 4px 12px rgb(6 27 26 / 18%);
+}
+.theme-bar :is([part~="button"], [part~="tray.item"], [part~="topbar.search"]) {
+  flex: none;
+  height: 44px;
+  min-width: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: rgb(from var(--desktop-chrome-ink) r g b / 0.1);
+  color: inherit;
+  box-shadow: none;
+}
+.theme-bar :is([part~="button"], [part~="tray.item"], [part~="topbar.search"]):hover {
+  background: rgb(from var(--desktop-chrome-ink) r g b / 0.16);
+}
+.theme-bar [part~="button"][aria-current="page"] {
+  background: var(--desktop-dock-tone);
+  color: var(--desktop-dock-tone-ink);
+}
+.theme-bar [part~="topbar.search"] {
+  margin: 0;
+}
+.theme-bar [part~="tray.item"] {
+  display: grid;
+  place-items: center;
+  padding: 0;
+}
+.theme-bar [part~="tray.item.icon"] {
+  display: grid;
+  width: 22px;
+  height: 22px;
+}
+.theme-bar :is(img, svg) {
+  flex: none;
+}
+.theme-bar :where(img, svg) {
+  width: 22px;
+  height: 22px;
+}
+.bar-dots-place {
+  position: relative;
+  display: flex;
+  flex: 1 1 60px;
+  align-self: stretch;
+  min-width: 0;
+  min-height: 44px;
+}
+@media (max-width: 760px) {
+  .theme-bar .desktop-search-trigger {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    padding: 0;
+  }
+  .theme-bar .desktop-search-trigger > :is(span:not(.ask-mark), kbd) {
+    display: none;
+  }
+  .theme-bar[data-theme-bar="dock"] {
+    gap: 2px;
+  }
+  .theme-bar[data-theme-bar="dock"] [part~="button"] {
+    flex: 0 1 auto;
+    padding-inline: 8px;
+  }
+}
+.theme-search-place {
+  position: fixed;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+/* Pages begin where these bars end, as they do below those of Orbis. */
+.desktop:has(> .theme-bar-place) {
+  padding: var(--orbis-side-top, 0px) var(--orbis-side-right, 0px) 0 var(--orbis-side-left, 0px);
+}
+.desktop:has(> .theme-bar-place) > .desktop-dock {
+  left: var(--orbis-side-left, 0px);
+  width: calc(100% - var(--orbis-side-left, 0px) - var(--orbis-side-right, 0px));
+}

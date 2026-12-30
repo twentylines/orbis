@@ -33,6 +33,7 @@ import { UninstallDialog } from '@/modules/app/components/dialogs/uninstall-dial
 import type { AskNews, AskWish } from './ask-bar';
 import { useOptionalBar } from './bar-context';
 import type { BarMotion } from './bar-motion';
+import { roomBetweenBars, themeBars } from './bar-room';
 import './ask-bar.css';
 import { Follow } from './ask-follow';
 import { prefersReducedMotion } from './motion-setting';
@@ -53,6 +54,8 @@ type Place = {
   bar: { left: number; top: number; width: number; height: number; radius: number };
   /** Where there is room, only the field grows, and its part of the bar pushes the others aside. */
   inside?: { part: HTMLElement; after: number; from: number; margin: number };
+  /** The bar of a theme can be anything, so it opens on glass of its own. */
+  apart?: true;
   /** The mark of Orbis at rest. A bar without one shows it only while it is open. */
   mark: { left: number; size: number; seen: boolean };
 };
@@ -87,20 +90,52 @@ function measureInside(
   return { left: bar.right - room.after - width, width, inside: { part, after: room.after, from: room.now - margin, margin } };
 }
 
+const barOf = (trigger: HTMLElement | null) => trigger?.closest<HTMLElement>(`.desktop-system-bar, ${themeBars}`) ?? null;
+const floorOf = (inside: HTMLElement) => {
+  const view = window.visualViewport;
+  return Math.min(roomBetweenBars(inside).bottom, view ? view.offsetTop + view.height : window.innerHeight);
+};
+
+/** Over the field where it stands near the top, otherwise in the upper part of the screen. */
+function measureApart(trigger: HTMLElement): Place {
+  const field = trigger.getBoundingClientRect();
+  const { innerWidth, innerHeight } = window;
+  const seen = field.width > 0 && field.height > 0;
+  const here = seen && field.top >= 0 && field.top + field.height / 2 < innerHeight / 3;
+  const edge = innerWidth <= 760 ? 10 : 12;
+  const width = Math.min(widest, innerWidth - edge * 2);
+  const height = 52;
+  const left = clamp(here ? field.left + field.width / 2 - width / 2 : (innerWidth - width) / 2, edge, innerWidth - edge - width);
+  const top = here ? Math.max(8, field.top + (field.height - height) / 2) : Math.round(Math.max(16, innerHeight * 0.14));
+  const own = here ? field : new DOMRect(left + width * 0.3, top, width * 0.4, height);
+  const box = { left, top, width, height, radius: 16 };
+  const icon = seen && here ? trigger.querySelector('svg')?.getBoundingClientRect() : undefined;
+  return {
+    ...box,
+    bar: box,
+    apart: true,
+    room: Math.max(120, floorOf(trigger) - top - height - gap * 2),
+    field: {
+      left: Math.max(0, own.left - left),
+      right: Math.max(0, left + width - own.right),
+      top: Math.max(0, own.top - top),
+      radius: Number.parseFloat(getComputedStyle(trigger).borderTopLeftRadius) || 12,
+      icon: (icon?.width ? icon.left : own.left + 12) - left,
+      label: null,
+    },
+    mark: { left: 15, size: 26, seen: false },
+  };
+}
+
 function measure(trigger: HTMLElement, motion?: BarMotion | null): Place | null {
   const bar = trigger.closest<HTMLElement>('.desktop-system-bar');
-  if (!bar) return null;
+  if (!bar) return measureApart(trigger);
   const box = bar.getBoundingClientRect();
   const field = trigger.getBoundingClientRect();
   const icon = trigger.querySelector('svg')?.getBoundingClientRect();
   const label = trigger.querySelector(':scope > span:not(.ask-mark)')?.getBoundingClientRect();
   const logo = bar.querySelector('.desktop-brand .orbis-logo')?.getBoundingClientRect();
-  const dock = document.querySelector('.desktop-dock')?.getBoundingClientRect();
-  const view = window.visualViewport;
-  const floor = Math.min(
-    dock && dock.height > 0 && dock.top > window.innerHeight / 2 ? dock.top : window.innerHeight,
-    view ? view.offsetTop + view.height : window.innerHeight,
-  );
+  const floor = floorOf(trigger);
   const seen = Boolean(logo?.width);
   const radius = Number.parseFloat(getComputedStyle(trigger).borderTopLeftRadius) || 11;
   const whole = {
@@ -313,7 +348,7 @@ export function AskBarLayer({
 
   const settle = useCallback(() => {
     if (current.current.open) return;
-    const bar = trigger.current?.closest<HTMLElement>('.desktop-system-bar');
+    const bar = barOf(trigger.current);
     if (bar) {
       bar.removeAttribute('data-ask');
       bar.inert = false;
@@ -447,9 +482,9 @@ export function AskBarLayer({
       if (!at) return;
       setPlace(at);
       setShown(true);
-      const bar = trigger.current.closest<HTMLElement>('.desktop-system-bar');
+      const bar = barOf(trigger.current);
       if (bar) {
-        aside.current = at.inside ? [] : asideIn(bar);
+        aside.current = at.inside || at.apart ? [] : asideIn(bar);
         bar.setAttribute('data-ask', at.inside ? 'field' : 'bar');
         bar.inert = !at.inside;
       }
@@ -542,7 +577,7 @@ export function AskBarLayer({
     const resize = () => {
       const at = trigger.current && measure(trigger.current, bars?.current);
       if (at) {
-        trigger.current?.closest('.desktop-system-bar')?.setAttribute('data-ask', at.inside ? 'field' : 'bar');
+        barOf(trigger.current)?.setAttribute('data-ask', at.inside ? 'field' : 'bar');
         setPlace(at);
       }
       draw();
@@ -561,7 +596,7 @@ export function AskBarLayer({
     () => () => {
       if (springs.current) cancelAnimationFrame(springs.current.frame);
       land();
-      const bar = document.querySelector<HTMLElement>('.desktop-system-bar[data-ask]');
+      const bar = document.querySelector<HTMLElement>(`.desktop-system-bar[data-ask], ${themeBars}[data-ask]`);
       if (!bar) return;
       bar.removeAttribute('data-ask');
       bar.inert = false;
@@ -587,7 +622,7 @@ export function AskBarLayer({
     };
     // The other parts of the bar stay in reach, and pressing one of them ends the search.
     const elsewhere = ({ target }: PointerEvent) => {
-      if (target instanceof Element && target.closest('.desktop-system-bar')) away.current();
+      if (target instanceof Element && target.closest(`.desktop-system-bar, ${themeBars}`)) away.current();
     };
     const still = (event: WheelEvent | TouchEvent) => {
       if (event.ctrlKey || ('touches' in event && event.touches.length > 1)) return;
@@ -869,6 +904,7 @@ export function AskBarLayer({
       className="ask-layer"
       data-open={open || undefined}
       data-inside={place.inside ? '' : undefined}
+      data-apart={place.apart ? '' : undefined}
       data-ai={ask.ai || undefined}
       data-local={(ask.text.trim() !== '' && !ask.usesAi) || undefined}
       data-working={ask.lit || undefined}

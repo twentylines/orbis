@@ -1,6 +1,6 @@
 import { forwardRef } from 'react';
 import type { IconProps } from '@tabler/icons-react';
-import { useLook } from '@/modules/themes/active-look';
+import { useOwnTheme } from '@/modules/themes/active-look';
 
 const paths = (
   <>
@@ -53,7 +53,7 @@ const OutlinedMoments = forwardRef<SVGSVGElement, IconProps>(function OutlinedMo
 
 /** The sign of Memory Lane. A theme keeps the outlined one, which goes with the icons it draws. */
 export const IconMemoryLane = forwardRef<SVGSVGElement, IconProps>(function IconMemoryLane(props, ref) {
-  const themed = Boolean(useLook()?.theme);
+  const themed = Boolean(useOwnTheme());
   if (themed) return <OutlinedMoments ref={ref} {...props} />;
   const { size = 24, color = 'currentColor', stroke: _stroke, className, title, ...rest } = props;
   return (
@@ -77,7 +77,7 @@ export const IconMemoryLane = forwardRef<SVGSVGElement, IconProps>(function Icon
 });
 
 export function MemoryLaneTile({ size = 28, className }: { size?: number; className?: string }) {
-  const themed = Boolean(useLook()?.theme);
+  const themed = Boolean(useOwnTheme());
   if (!themed)
     return (
       <svg

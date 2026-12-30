@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react';
-import { useLook } from '@/modules/themes/active-look';
+import { useOwnTheme } from '@/modules/themes/active-look';
 import { ProgressNumber } from './progress-number';
 
 type Props = {
@@ -15,7 +15,7 @@ export const shareOf = (done: number, total: number | null | undefined) => (tota
 
 /** How far work is, as a number that counts up. */
 export function WorkProgress({ label, value, className, children }: Props) {
-  const themed = Boolean(useLook()?.theme);
+  const themed = Boolean(useOwnTheme());
   if (themed && children) return children;
   if (value === undefined) return <span className="visually-hidden" role="progressbar" aria-label={label} aria-busy="true" />;
   return (
@@ -34,7 +34,7 @@ export function WorkProgress({ label, value, className, children }: Props) {
 
 /** The picture of what is being worked on. It gets sharper the further the work is, and breathes while nobody knows. */
 export function WorkPicture({ value, children }: { value: number | undefined; children: ReactNode }) {
-  const themed = Boolean(useLook()?.theme);
+  const themed = Boolean(useOwnTheme());
   if (themed) return children;
   return (
     <span

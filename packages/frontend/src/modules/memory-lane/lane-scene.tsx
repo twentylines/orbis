@@ -13,7 +13,7 @@ import { MomentActions, MomentContents, MomentFiles } from './lane-panels';
 
 import { Galaxy, LaneShot } from './lane-shot';
 import { useDesktopDisplay } from '@/desktop/preferences';
-import { useLook } from '@/modules/themes/active-look';
+import { useOwnTheme } from '@/modules/themes/active-look';
 import { HomeShot } from './home-shot';
 import { HomeShots } from './home-shots';
 import { awaited } from './journey';
@@ -160,7 +160,7 @@ function railLabel(stop: Stop, short = false) {
 
 /** Past desktops receding to one vanishing point. A theme gives it colours, wallpaper and parts; without one it lies in the Orbis orbit sky. */
 export function LaneScene({ lane }: LaneSceneProps) {
-  const theme = useLook()?.theme;
+  const theme = useOwnTheme();
   const { resolvedMode } = useDesktopDisplay();
   const reduced = useReducedMotion();
   const [geometry, setGeometry] = useState<Geometry>(() => measure(window.innerWidth, window.innerHeight));

@@ -29,7 +29,8 @@ type Arrangement = {
 /** What covers the screen while a session begins or ends. */
 type SessionScreens = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'screens' | 'suspended' | 'login'>;
 /** What stands around the windows, and around a question. */
-type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell' | 'window' | 'questions' | 'message' | 'power' | 'progress'>;
+type Chrome = Pick<Arrangement, 'text' | 'source'> &
+  Pick<ThemeOfLook, 'shell' | 'topbar' | 'dock' | 'window' | 'questions' | 'message' | 'power' | 'progress'>;
 export type LoadedTheme = {
   arrangement: Arrangement;
   chrome: Chrome;
@@ -72,7 +73,7 @@ function filesUsed({ manifest, css, templates }: ThemeFiles, scheme: string | nu
   for (const { small, large } of widgetIcons(manifest).map(([, icon]) => icon)) used.add(small).add(large);
   const chosen = manifest.schemes.find(({ id }) => id === scheme);
   const font = mergeTokens(manifest, scheme).light.font;
-  if (templates.shell || templates.window)
+  if (templates.shell || templates.window || templates.topbar || templates.dock)
     for (const [name, icon] of Object.entries(manifest.icons))
       if (name.startsWith('page.')) for (const path of [icon.small, icon.large]) used.add(path);
   for (const path of [chosen?.wallpaper ?? manifest.wallpaper, font]) if (typeof path === 'string' && path.startsWith('assets/')) used.add(path);
@@ -129,6 +130,7 @@ export async function loadTheme(
     complete,
     before,
     onPageFailed,
+    onBarFailed,
     elsewhere = false,
     forSignIn = false,
   }: {
@@ -136,6 +138,7 @@ export async function loadTheme(
     complete: boolean;
     before?: Pick<LoadedTheme, 'address' | 'read' | 'arrangement' | 'chrome' | 'session'> | undefined;
     onPageFailed: (page: string, error: unknown) => void;
+    onBarFailed?: (bar: 'topbar' | 'dock', error: unknown) => void;
     /** It is only drawn in a document of its own. */
     elsewhere?: boolean;
     /** It only waits for what the sign-in page shows. The rest follows. */
@@ -185,7 +188,9 @@ export async function loadTheme(
   const on = screenClass();
   const presentation = { ...manifest.presentation, ...(on === 'desktop' ? {} : manifest[on]) };
   // A phone has no room for windows unless the theme says how.
-  const windows = (on === 'phone' ? manifest.phone.pages : presentation.pages) === 'window';
+  const fills = Boolean(templates.shell) && manifest.presentation.pages !== 'window' && presentation.pages !== 'window';
+  const windows = fills || (on === 'phone' ? manifest.phone.pages : presentation.pages) === 'window';
+  const keepsOrbis = manifest.presentation.base === 'orbis' && !windows;
   const arranged = Object.entries(templates).flatMap(([name, nodes]) => (name.startsWith('page.') && nodes ? [[name.slice(5), nodes] as const] : []));
   const text = JSON.stringify([arranged, arranged.length && manifest.icons]);
   let arrangement: Arrangement = { text, pages: {}, source: { asset } };
@@ -203,7 +208,7 @@ export async function loadTheme(
         (error) => onPageFailed(page, error),
       );
   }
-  const { shell, start, window: frame, question, power, progress } = templates;
+  const { shell, start, window: frame, question, power, progress, topbar, dock } = templates;
   const menus = Object.fromEntries(menuTemplates.flatMap((name) => (templates[name] ? [[name, templates[name]]] : [])));
   const asks = presentation.questions;
   const twice = presentation.open === 'double-click';
@@ -211,12 +216,13 @@ export async function loadTheme(
   const grouped = presentation.tasks === 'grouped';
   let chrome: Chrome = {
     text: JSON.stringify([
-      windows && [shell, start, frame, menus, manifest.icons, twice, corner, grouped],
+      windows && [fills, shell, start, frame, menus, manifest.icons, twice, corner, grouped],
       question,
       asks,
       (question || power) && manifest.icons,
       power,
       windows && progress,
+      !windows && [topbar, dock, manifest.icons],
     ]),
     source: { asset },
   };
@@ -225,21 +231,24 @@ export async function loadTheme(
     const { source } = chrome;
     // The icons of categories are many and small, so they only come when they are shown.
     const parts = { asset: (path: string) => source.asset(path) ?? files.assets[path], icons: manifest.icons };
-    const [bars, frames, forms, box, operation] = await Promise.all([
+    const [bars, frames, forms, box, operation, single] = await Promise.all([
       windows && shell && import('../shell/theme-shell'),
       windows && frame && import('../shell/window-frame'),
       (question || asks) && import('../shell/question'),
       power && import('../shell/power-box'),
       windows && progress && import('../progress/progress-view'),
+      !windows && (topbar || dock) && import('../shell/theme-bar'),
     ]);
     if (forms) chrome.questions = forms.createQuestionForm({ shape: asks ?? 'dialog', nodes: question, ...parts });
     if (forms && question) chrome.message = forms.createMessage({ nodes: question, ...parts });
     if (power && box) chrome.power = box.createPowerBox({ ...parts, nodes: power });
     if (progress && operation) chrome.progress = operation.createProgressView({ ...parts, nodes: progress });
     if (shell && bars) chrome.shell = bars.createThemeShell({ ...parts, shell, start, twice, corner, grouped, menus });
+    for (const [place, nodes] of Object.entries({ topbar, dock }) as ['topbar' | 'dock', TemplateNode[] | undefined][])
+      if (nodes && single) chrome[place] = single.createThemeBar(place, nodes, { ...parts, failed: (error) => onBarFailed?.(place, error) });
     if (frame && frames) chrome.window = frames.createWindowFrame({ ...parts, nodes: frame });
   }
-  const covering = sessionTemplates.map((name) => [name, templates[name] ?? null] as const);
+  const covering = sessionTemplates.flatMap((name) => (keepsOrbis && !templates[name] ? [] : [[name, templates[name] ?? null] as const]));
   let session: SessionScreens = { text: JSON.stringify([covering, templates.login]), source: { asset } };
   if (before?.session.text === session.text) session = before.session;
   else {
@@ -247,7 +256,7 @@ export async function loadTheme(
     if (templates.login) session.login = (await import('../session/login-screen')).createLoginScreen(templates.login, (path) => source.asset(path));
     const [{ createSessionScreen }, { showSuspended }] = await Promise.all([import('../session/session-screen'), import('../session/suspended')]);
     session.screens = Object.fromEntries(covering.map(([name, nodes]) => [name, createSessionScreen(name, nodes, (path) => source.asset(path))]));
-    session.suspended = showSuspended;
+    if (!keepsOrbis || templates.shutdown) session.suspended = showSuspended;
   }
   const css = [valueSheet(tokens, asset, manifest.limits, Boolean(manifest.motion)), withPictures(files.css, asset)];
   const sounds = Object.fromEntries(
@@ -304,10 +313,11 @@ export async function loadTheme(
     arrangement,
     chrome,
     session,
-    shape: JSON.stringify([windows, windows && manifest.windows, presentation.categories ?? null, text, templates.login ?? null]),
+    shape: JSON.stringify([fills ? 'fills' : windows, windows && manifest.windows, presentation.categories ?? null, text, templates.login ?? null]),
     look: {
       id: manifest.id,
       windows,
+      ...(fills && { fills }),
       categories: presentation.categories ?? 'cards',
       theme: {
         name: manifest.name,
@@ -316,8 +326,9 @@ export async function loadTheme(
         mode,
         decides,
         only: decided.mode,
+        ...(keepsOrbis && { keepsOrbis }),
         scheme,
-        paint: (root) => paint(root, { id: manifest.id, glass, wallpaper }),
+        paint: (root) => paint(root, { id: manifest.id, glass, wallpaper, keepsOrbis }),
         appearance: (personal) => ({
           ...personal,
           ...(decides.has('palette') && { themeColour: null, accent: null, oledDark: false, materialMode: 'default' as const }),
@@ -326,6 +337,8 @@ export async function loadTheme(
         ...(wallpaper === undefined ? {} : { wallpaper }),
         pages: arrangement.pages,
         ...(chrome.shell && { shell: chrome.shell, leaves: JSON.stringify(menus['menu.desktop'] ?? null).includes('"orbis-look"') }),
+        ...(chrome.topbar && { topbar: chrome.topbar }),
+        ...(chrome.dock && { dock: chrome.dock }),
         ...(chrome.window && { window: chrome.window }),
         ...(windows && { windows: manifest.windows }),
         ...(manifest.motion && { motion: manifest.motion }),

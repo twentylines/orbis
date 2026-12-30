@@ -508,3 +508,17 @@
     width: var(--bar-width);
   }
 }
+
+/* The bar of a theme can look like anything, so the field brings its own glass. */
+[data-theme-bar][data-ask] .desktop-search-trigger {
+  visibility: hidden;
+}
+.ask-layer[data-apart] .ask-glide {
+  border-color: color-mix(in srgb, var(--desktop-chrome-ink) 14%, transparent);
+  background: rgb(from var(--desktop-chrome) r g b / min(alpha, 0.62));
+  backdrop-filter: blur(24px) saturate(1.5);
+}
+.ask-layer[data-apart] .ask-dim {
+  /* biome-ignore lint/complexity/noImportantStyles: The bar cuts itself out of the shade with an inline style. */
+  clip-path: none !important;
+}

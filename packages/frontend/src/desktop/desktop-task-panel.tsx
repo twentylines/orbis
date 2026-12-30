@@ -1,5 +1,5 @@
 import { AppLogo } from '@/components/app-logo/app-logo';
-import { useLook } from '@/modules/themes/active-look';
+import { useOwnTheme } from '@/modules/themes/active-look';
 import { pairedIconUrl } from './cluster-data';
 import { WorkPicture, WorkProgress, shareOf } from '@/components/progress-number/work-progress';
 import { taskSections, type TaskSection } from './task-sections';
@@ -81,7 +81,7 @@ const outcomeMarks = {
 } as const satisfies Record<TaskCentreOutcome, object>;
 
 function TaskSymbol({ record }: { record: TaskCentreRecord }) {
-  const themed = Boolean(useLook()?.theme);
+  const themed = Boolean(useOwnTheme());
   const { task } = record;
   if (record.bucket === 'active' && !themed) {
     return (
@@ -135,7 +135,7 @@ function TaskRow({
 }) {
   const progress = reportedProgress(record);
   const share = reportedShare(record);
-  const themed = Boolean(useLook()?.theme);
+  const themed = Boolean(useOwnTheme());
   const dismissible = dismiss && record.attempts.every(canDismissActivity);
   return (
     <li

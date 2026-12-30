@@ -15,6 +15,7 @@ import {
   type TokenName,
   type ValueType,
 } from './registry.js';
+import { checkSvg } from './svg.js';
 import { checkTemplate, type TemplateNode, type TemplateOptions } from './template.js';
 import { checkLook, usedSource, widgetNames } from './widget-names.js';
 
@@ -288,11 +289,14 @@ const ascii = (bytes: Uint8Array, from: number, length: number) => String.fromCh
 function checkAsset(path: string, bytes: Uint8Array): [string, string] | null {
   if (!assetPath(path)) return ['The name of this file cannot be used.', 'Use letters, digits, hyphens and dots, without spaces.'];
   const type = path.split('.').at(-1)?.toLowerCase() ?? '';
-  if (!Object.hasOwn(assetTypes, type))
-    return [
-      `Files of the type .${type} are not allowed.`,
-      type === 'svg' ? 'Save the picture as png or webp.' : `Use ${Object.keys(assetTypes).join(', ')}.`,
-    ];
+  if (!Object.hasOwn(assetTypes, type)) return [`Files of the type .${type} are not allowed.`, `Use ${Object.keys(assetTypes).join(', ')}.`];
+  if (type === 'svg') {
+    try {
+      return checkSvg(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } catch {
+      return ['This file is not saved as UTF-8.', 'Save it again as UTF-8 text.'];
+    }
+  }
   const kind = signature(bytes);
   if (kind !== (type === 'jpeg' ? 'jpg' : type))
     return [

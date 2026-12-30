@@ -10,7 +10,7 @@ export const contractVersion = 1;
  * The Daymoon Engine: main.minor. A new name raises the minor number, and everything made before works as it did.
  * A name that is removed or means something else raises `contractVersion`, the main number.
  */
-export const engineVersion = `${contractVersion}.3`;
+export const engineVersion = `${contractVersion}.4`;
 
 export type Engine = { main: number; minor: number };
 export function readEngine(written: string | number): Engine | null {
@@ -184,6 +184,8 @@ export const pageTemplates: readonly PageTemplate[] = [...pages, 'app' as const,
 
 const otherTemplates = [
   'shell',
+  'topbar',
+  'dock',
   'start',
   'window',
   'login',
@@ -369,6 +371,8 @@ const shell = ['shell'] as const;
 const start = ['start'] as const;
 const ending = ['power'] as const;
 const bars = ['shell', 'start'] as const;
+const alone = ['topbar', 'dock'] as const;
+const everyBar = [...bars, ...alone] as const;
 const frame = ['window'] as const;
 const menus = menuTemplates;
 const anywhere = templateNames;
@@ -414,7 +418,18 @@ const named = {
     essential: true,
   },
 
-  taskbar: { about: 'The bar that holds navigation.', template: { in: shell } },
+  topbar: {
+    about:
+      'The bar at the top of the Orbis pages, also the one of topbar.html. Its position and size can be changed freely: position: fixed is allowed here.',
+  },
+  'topbar.item': { about: 'One control in the bar Orbis draws there.', states: ['open'] },
+  'topbar.search': { about: 'The field that grows into the search and Ask Orbis.', states: ['open'] },
+  taskbar: {
+    about:
+      'The bar that holds navigation: the one of a shell, the menu below the Orbis pages, or that of dock.html, where position: fixed is allowed.',
+    template: { in: shell },
+  },
+  'taskbar.item': { about: 'One page in the menu below the Orbis pages. [selected] is the open one.', states: ['selected', 'busy'] },
   'taskbar.start': {
     about: 'Opens the start menu or launcher.',
     states: ['open'],
@@ -443,7 +458,7 @@ const named = {
     states: ['open', 'busy', ...levels, 'tasks', 'connection', 'servers', 'apps', 'leave'],
     pieces: ['icon', 'label', 'count'],
   },
-  'tray.clock': { about: 'The time in the bar.', states: ['open'], template: { in: bars } },
+  'tray.clock': { about: 'The time in the bar.', states: ['open'], template: { in: everyBar } },
   popover: { about: 'A small panel that opens beside a control.', pieces: ['title', 'body'], essential: true },
   calendar: { about: 'The calendar behind the clock.' },
   'calendar.weekday': { about: 'The name of a weekday above its days.' },
@@ -484,7 +499,7 @@ const named = {
     essential: true,
     template: { in: [...bars, ...inPages], control: true, attributes: ['for'] },
   },
-  account: { about: 'The signed-in account.', pieces: ['picture', 'name', 'detail'], template: { in: bars } },
+  account: { about: 'The signed-in account.', pieces: ['picture', 'name', 'detail'], template: { in: everyBar } },
 
   window: { about: 'A window with its border and shadow.', states: ['active', 'maximised', 'moving'], essential: true },
   'window.ghost': {
@@ -589,9 +604,10 @@ const named = {
   'dialog.backdrop': { about: 'The shade between a dialog and what is behind it.' },
 
   button: {
-    about: 'Every ordinary button. Round ones only show an icon and have their words in label. [wordless] are those of Orbis with an icon alone.',
+    about:
+      'Every ordinary button. kind="primary" is the main one. Round ones only show an icon and have their words in label. In a bar the one of the open page is [selected]. [wordless] are those of Orbis with an icon alone.',
     states: ['primary', 'danger', 'busy', 'disabled', 'open', 'selected', 'round', 'wordless'],
-    kinds: ['round'],
+    kinds: ['round', 'primary'],
     plain: true,
     pieces: ['icon', 'label'],
     essential: true,
@@ -713,7 +729,13 @@ const named = {
     pieces: ['icon', 'label'],
     template: { in: inPages, control: true, attributes: ['action', 'target'] },
   },
-  category: { about: 'One category of a page as a card, line or icon.', states: ['selected', 'disabled'], pieces: item, essential: true },
+  category: {
+    about:
+      'One category of a page as a card, line or icon, and the small counts at the top of the task panel. Style large type under one page or an own class.',
+    states: ['selected', 'disabled'],
+    pieces: item,
+    essential: true,
+  },
   app: { about: 'One app as a card, line or icon.', states: ['selected', 'warning', ...status], pieces: item, essential: true },
   section: { about: 'A titled part of a page.', pieces: ['icon', 'title'] },
   card: { about: 'A framed group of related things.', states: ['selected'], pieces: ['icon', 'title'], template: { in: anywhere } },
@@ -858,7 +880,16 @@ export const parts = Object.fromEntries(
 export const partInfo = (name: string): Part | undefined => (Object.hasOwn(parts, name) ? parts[name as PartName] : undefined);
 
 export const presentation = {
-  pages: { about: 'Pages fill the screen or open as windows, several at once.', values: ['page', 'window'] },
+  base: {
+    about:
+      'orbis keeps the whole current look of Orbis with its glass, bars and animations, and the theme only changes what it names. own starts plain. Choose orbis to change some pieces, such as the bars.',
+    values: ['own', 'orbis'],
+  },
+  pages: {
+    about:
+      'Pages fill the space or open as windows, several at once. With page and a shell.html each page fills <slot name="windows"/>, one at a time.',
+    values: ['page', 'window'],
+  },
   categories: { about: 'How the categories of a page are shown and opened.', values: ['cards', 'list', 'icons', 'windows'], perPage: true },
   navigation: { about: 'The main navigation. A shell template may add more.', values: ['dock', 'taskbar', 'menubar', 'sidebar'] },
   launcher: { about: 'How apps and pages are found.', values: ['overlay', 'start-menu'] },
@@ -881,6 +912,8 @@ export const presentation = {
   switches: { about: 'How on and off is drawn.', values: ['switch', 'checkbox'] },
 } as const;
 export type PresentationName = keyof typeof presentation;
+/** Accepted since the first engine, and drawn by nothing: templates and parts do it. */
+export const idlePresentation: readonly PresentationName[] = ['navigation', 'launcher', 'dialogs', 'home', 'windows', 'saving', 'switches'];
 
 const sequences = ['startup', 'shutdown'] as const;
 const ask = ['question'] as const;
@@ -901,6 +934,8 @@ export const data = {
   'user.name': { type: 'text', in: templateNames.filter((name) => name !== 'login'), about: 'The signed-in account.' },
   'clock.time': { type: 'time', in: templateNames, about: 'The time, in the format of the viewer.' },
   'clock.date': { type: 'date', in: templateNames, about: 'The date, in the format of the viewer.' },
+  'page.title': { type: 'text', in: alone, about: 'The name of the open page.' },
+  'page.icon': { type: 'image', in: alone, about: 'Its icon.' },
   'window.title': { type: 'text', in: ['window', 'menu.window'], about: 'The name of the page or app in the window.' },
   'window.icon': { type: 'image', in: frame, about: 'Its icon.' },
   'window.minimised': { type: 'flag', in: ofWindow, about: 'The window is minimised.' },
@@ -1366,7 +1401,13 @@ export const sessionActions: readonly ActionName[] = ['open-sentinel'];
 
 export const slots = {
   windows: { in: ['shell'], required: true, about: 'The space where windows open and pages are shown.' },
-  tray: { in: ['shell'], required: false, about: 'Status controls Orbis adds by itself.' },
+  tray: { in: ['shell', ...alone], required: false, about: 'Status controls Orbis adds by itself.' },
+  search: { in: ['topbar'], required: false, about: 'The search field of Orbis, which grows into the results and Ask Orbis where it stands.' },
+  dots: {
+    in: alone,
+    required: false,
+    about: 'The dotted display of Orbis: the time, now and then the weather, and how far a task is. It fills the element around it.',
+  },
   widgets: {
     in: ['shell'],
     required: false,
@@ -1567,6 +1608,7 @@ export type WindowBar = (typeof windowBars)[number];
 export const windowSides = { width: [240, 1600], height: [160, 1200] } as const;
 
 export const assetTypes = {
+  svg: 'image/svg+xml',
   png: 'image/png',
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',

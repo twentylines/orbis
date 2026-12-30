@@ -82,7 +82,7 @@ export type Block = {
 };
 export type TemplateNode =
   | { type: 'text'; text: Text }
-  | ({ type: 'element'; tag: PlainTag; src?: string; alt?: Text } & Common)
+  | ({ type: 'element'; tag: PlainTag; src?: string; alt?: Text; value?: string } & Common)
   | ({
       type: 'part';
       name: PartName;
@@ -253,7 +253,7 @@ const replacements: Record<string, string> = {
   form: 'Remove it. Orbis draws all forms itself.',
   h1: 'Use h2. Orbis writes the main heading.',
   section: 'Use div or <part name="card">.',
-  svg: 'Save the picture as png or webp in assets and use <img>.',
+  svg: 'Save the drawing as a .svg file in assets and use <img src="assets/name.svg" alt="">.',
 };
 
 function readTags(
@@ -515,11 +515,11 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       return undefined;
     }
     const path = assetPath(value);
-    if (!path || !/\.(?:png|jpe?g|webp)$/i.test(path)) {
+    if (!path || !/\.(?:svg|png|jpe?g|webp)$/i.test(path)) {
       report(
         attribute,
         /^(?:[a-z]+:|\/\/)/i.test(value) ? 'A picture cannot be loaded from outside the folder.' : `"${value}" is not a picture in assets.`,
-        'Save a png, jpg or webp file in assets and write src="assets/name.png".',
+        'Save an svg, png, jpg or webp file in assets and write src="assets/name.png".',
       );
       return undefined;
     }
@@ -669,7 +669,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     const given = new Map<string, Attribute>();
     const info = part ? partInfo(part) : undefined;
     const allowed = [
-      ...(own(allowedAttributes, tag.name) ?? ['class']),
+      ...(own(allowedAttributes, tag.name) ?? ['class', 'value']),
       ...(info?.template?.attributes ?? []),
       ...(info?.kinds ? ['kind'] : []),
       ...(beyond && tag.name === 'part' ? partAttributes : []),
@@ -911,13 +911,15 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
               report(
                 to,
                 `There is no page called "${to.value}".`,
-                known.startsWith('assistant')
-                  ? 'The assistant opens with action="open-assistant".'
-                  : known.startsWith('search')
-                    ? 'The search opens with action="search".'
-                    : near
-                      ? `Did you mean "${near}"?`
-                      : `Pages are ${reachable.filter((entry) => !entry.includes('.')).join(', ')}.`,
+                to.value.startsWith('{')
+                  ? 'Leave target out: inside <repeat items="pages"> it opens the entry of the list.'
+                  : known.startsWith('assistant')
+                    ? 'The assistant opens with action="open-assistant".'
+                    : known.startsWith('search')
+                      ? 'The search opens with action="search".'
+                      : near
+                        ? `Did you mean "${near}"?`
+                        : `Pages are ${reachable.filter((entry) => !entry.includes('.')).join(', ')}.`,
               );
               return null;
             }
@@ -1398,7 +1400,15 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       const description = alt?.value ? readText(alt.value, alt) : [];
       return { control: false, finish: () => ({ type: 'element', tag: 'img', src: image, alt: description, ...common, children: [] }) };
     }
-    return { control: false, finish: (children) => ({ type: 'element', tag: element, ...common, children }) };
+    const measured = given.get('value');
+    const written = measured && single(measured.value ?? '');
+    const value = written ? checkValue(written, measured) : null;
+    if (measured && !leftOut && (!value || typeOf(value) !== 'percent')) {
+      if (value || !written)
+        report(measured, 'value is a percentage here.', `Write for example <${element} value="{cpu.percent}">, and use var(--value) from 0 to 100.`);
+      return null;
+    }
+    return { control: false, finish: (children) => ({ type: 'element', tag: element, ...common, ...(value && { value }), children }) };
   };
 
   const finish = (open: Open) => {
@@ -1411,7 +1421,15 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       report(open.tag, 'Nothing happens here when somebody presses it.', `Give it action="...", or put <part name="${open.opens}"> inside it.`);
     if (open.repeat && !open.single && count - open.nodes > limits.repeatNodes)
       report(open.tag, `One entry of this list has more than ${limits.repeatNodes} elements.`, 'Make the entry simpler.');
-    if (open.control && !open.named && node?.type === 'part' && node.name !== 'select' && !node.block?.label && !hasText(node.children))
+    if (
+      open.control &&
+      !open.named &&
+      node?.type === 'part' &&
+      node.name !== 'select' &&
+      node.name !== 'search.field' &&
+      !node.block?.label &&
+      !hasText(node.children)
+    )
       report(
         open.tag,
         'This button has no words, so a screen reader cannot name it.',
@@ -1572,6 +1590,19 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       end,
       'Nothing here wakes Orbis after Suspend.',
       'Add <part name="power.wake"/> inside <if data="session.reason" is="suspend">. Until then Orbis adds its own button.',
+      'warning',
+    );
+  if (name === 'dock' && !opensPages)
+    report(
+      end,
+      'This menu has no way to open the pages of Orbis.',
+      'Add <repeat items="pages"><part name="button" action="open-page">{title}</part></repeat>.',
+    );
+  if (name === 'topbar' && !usedSlots.has('tray'))
+    report(
+      end,
+      'This bar does not show what Orbis is doing.',
+      'Add <slot name="tray"/>, the controls for operations, connections and logging out.',
       'warning',
     );
   if (name === 'shell') {

@@ -37,7 +37,7 @@ function copyRoot(target: Document) {
     for (const { name, value } of from.attributes) if (name !== 'style' && !name.startsWith('data-has-')) to.setAttribute(name, value);
   const root = target.documentElement;
   root.dataset.orbisFrame = '';
-  for (const name of ['orbisTheme', 'orbisThemeHeading', 'themeScheme', 'themeFrames']) delete root.dataset[name];
+  for (const name of ['orbisTheme', 'orbisBase', 'orbisPainted', 'orbisThemeHeading', 'themeScheme', 'themeFrames']) delete root.dataset[name];
   // How large somebody wants to read holds everywhere. Their own colours are part of the look of the page.
   const scale = document.documentElement.style.getPropertyValue('--orbis-text-scale');
   if (scale) root.style.setProperty('--orbis-text-scale', scale);

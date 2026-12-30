@@ -6,37 +6,29 @@ import { rememberCoverPerson } from '@/modules/themes/session/session-cover';
 import { PageTitle } from '@/components/page-title/page-title';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { DesktopWallpaper } from '@/desktop/wallpaper';
-import { requestCatalogueReturn } from '@/desktop/catalogue-return';
-import { desktopNavigation as navigation, dockNavigation } from '@/desktop/navigation';
+import { desktopNavigation as navigation } from '@/desktop/navigation';
 import { useSectionMotion } from '@/desktop/section-motion';
 import { useEscapeBack } from '@/desktop/use-escape-back';
 import { isRestoredFocus, useTabFocus } from '@/desktop/use-tab-focus';
+import { AskBar } from '@/desktop/ask-bar';
+import { OrbisDock } from '@/desktop/orbis-dock';
 import { SystemBar } from '@/desktop/system-bar';
+import { useBarRoom } from '@/desktop/use-bar-room';
+import { useOpenPageMark } from '@/modules/themes/workspace/current-page';
 import { RouteSurface } from '@/desktop/route-surface';
 import { clearNavigation, rememberNavigation } from '@/components/startup/navigation-recovery';
 import { AppLauncherProvider, MinimizedApps } from '@/desktop/app-launcher';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
 import { HostUpdateProvider } from '@/desktop/host-update-watch';
 import { ErrorBoundary } from 'react-error-boundary';
-import { useDockAction } from '@/desktop/dock-action';
-import { DockBack, DockContent, DockGlass, DockMain, DockScrollReveal, useDockMotion } from '@/desktop/dock';
 import { useDockStartupReveal } from '@/desktop/dock-startup';
-import { dockMode, dockStyle } from '@/desktop/dock-scroll-state';
-import { useDockCorner } from '@/desktop/use-dock-corner';
-import { useDockScroll } from '@/desktop/use-dock-scroll';
-import { useNavigationPreload, useNavigationWarmup } from '@/desktop/navigation-warmup';
-import { OrbisUpdateIcon } from '@/desktop/orbis-update-notice';
-import { useDockBackEntry, useDockBackHost } from '@/desktop/dock-back';
-import { useDockInUse } from '@/desktop/dock-tools';
-import { useDockSectionMenu } from '@/desktop/dock-sections';
 import { usePageScrollRestoration } from '@/desktop/page-scroll';
-import { revealPageFocus, watchTabViewport, watchViewportInsets } from '@/desktop/window-viewport';
+import { revealPageFocus } from '@/desktop/window-viewport';
 import { ClusterProvider } from '@/desktop/cluster';
-import { IconApps } from '@tabler/icons-react';
 import { DesktopRouteContent, hasOwnHeading } from './route-content';
 import { RestartUpdateCover, useLogout } from './session';
 import { Activity, lazy, Suspense, useCallback, useLayoutEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
-import { Link, useLocation, useMatches, useNavigation } from 'react-router';
+import { useLocation, useMatches, useNavigation } from 'react-router';
 import '@/desktop/category-styles.css';
 import './layout.css';
 import '@/desktop/density.css';
@@ -120,133 +112,20 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
   useBodyMark('orbis-theme');
   useEscapeBack(!requiresOnboarding && !loggingOff);
   useTabFocus();
-  const dock = useRef<HTMLElement>(null);
-  const tools = useDockInUse();
-  const corner = !tools && dockStyle(preferences.appearance) === 'corner';
-  const mode = tools ? 'expanded' : corner ? 'corner' : dockMode(preferences.appearance);
-  const dockScroll = useDockScroll(dock, location.pathname + location.search, !requiresOnboarding && !loggingOff, mode);
-  useDockCorner(dock, corner && !dockScroll.collapsed, dockScroll.collapse);
   useDockStartupReveal(desktop, !requiresOnboarding);
   const startupComplete = useStartupComplete();
-  const preloadNavigation = useNavigationPreload(startupComplete && !requiresOnboarding && !loggingOff);
-  const warmNavigation = useNavigationWarmup(preloadNavigation);
-  useLayoutEffect(() => {
-    if (requiresOnboarding) return;
-    const element = dock.current;
-    if (!element) return;
-    const shell = desktop.current;
-    const stopWatching = shell && watchTabViewport(shell);
-    const root = document.documentElement;
-    const property = '--orbis-dock-height';
-    const previous = root.style.getPropertyValue(property);
-    const bar = document.querySelector<HTMLElement>('.desktop-system-bar');
-    const barProperty = '--orbis-bar-bottom';
-    const previousBar = root.style.getPropertyValue(barProperty);
-    let dockHeight = 0;
-    let barBottom = 0;
-    let viewportWidth = innerWidth;
-    let viewportHeight = innerHeight;
-    const measure = (height = element.offsetHeight) => {
-      const nextHeight = Math.round(height);
-      const nextBottom = bar?.offsetHeight ? Math.ceil(Number.parseFloat(getComputedStyle(bar).top) + bar.offsetHeight) : 0;
-      const heightChanged = nextHeight > 0 && nextHeight !== dockHeight;
-      const bottomChanged = nextBottom > 0 && nextBottom !== barBottom;
-      const viewportChanged = viewportWidth !== innerWidth || viewportHeight !== innerHeight;
-      if (!heightChanged && !bottomChanged && !viewportChanged) return;
-      viewportWidth = innerWidth;
-      viewportHeight = innerHeight;
-      if (heightChanged) {
-        dockHeight = nextHeight;
-        root.style.setProperty(property, `${dockHeight}px`);
-      }
-      if (bottomChanged) {
-        barBottom = nextBottom;
-        root.style.setProperty(barProperty, `${barBottom}px`);
-      }
-      const active = document.activeElement;
-      if (
-        !shell?.style.getPropertyValue('--orbis-tab-height') &&
-        active instanceof HTMLElement &&
-        active.matches('#desktop-content :focus-visible')
-      ) {
-        const bounds = active.getBoundingClientRect();
-        if (bounds.bottom > 0 && bounds.top < innerHeight) revealPageFocus(active);
-      }
-    };
-    const stopFollowing = watchViewportInsets(root, () => measure());
-    measure();
-    let resizeFrame = 0;
-    let observedDockHeight: number | undefined;
-    const scheduleMeasure = () => {
-      if (resizeFrame) return;
-      resizeFrame = requestAnimationFrame(() => {
-        resizeFrame = 0;
-        const height = observedDockHeight;
-        observedDockHeight = undefined;
-        measure(height);
-      });
-    };
-    const observer = new ResizeObserver((entries) => {
-      const dockEntry = entries.find((entry) => entry.target === element);
-      if (dockEntry) observedDockHeight = dockEntry.borderBoxSize?.[0]?.blockSize;
-      scheduleMeasure();
-    });
-    observer.observe(element, { box: 'border-box' });
-    if (bar) observer.observe(bar);
-    window.addEventListener('resize', scheduleMeasure);
-    return () => {
-      stopWatching?.();
-      stopFollowing();
-      observer.disconnect();
-      cancelAnimationFrame(resizeFrame);
-      window.removeEventListener('resize', scheduleMeasure);
-      if (previous) root.style.setProperty(property, previous);
-      else root.style.removeProperty(property);
-      if (previousBar) root.style.setProperty(barProperty, previousBar);
-      else root.style.removeProperty(barProperty);
-    };
-  }, [requiresOnboarding]);
+  const theme = useLook()?.theme;
+  const { topbar: top, dock: menu } = theme ?? {};
+  useBarRoom(desktop, !requiresOnboarding, `${top ? theme?.identity : ''} ${menu ? theme?.identity : ''}`);
+  useOpenPageMark(theme !== undefined && !requiresOnboarding);
+  const leave = useRef(handleLogout);
+  leave.current = handleLogout;
+  const logOut = useCallback(() => void leave.current(), []);
   const hasPageHeading = hasOwnHeading(matches);
   usePageScrollRestoration(!requiresOnboarding);
   useSectionMotion(!requiresOnboarding);
   const current = navigation.find((item) => location.pathname === item.path || location.pathname.startsWith(`${item.path}/`));
   const pendingPath = routeNavigation.location?.pathname;
-  const pendingSection =
-    pendingPath && pendingPath !== location.pathname
-      ? navigation.find((item) => pendingPath === item.path || pendingPath.startsWith(`${item.path}/`))
-      : undefined;
-  const dockSection = pendingSection ?? current;
-  useDockBackHost(dock, !requiresOnboarding);
-  const dockBack = useDockBackEntry() !== null;
-  const action = useDockAction(location.pathname, user.operator === true);
-  const updates = action.count;
-  const sectionMenu = useDockSectionMenu(dock, corner ? undefined : dockSection?.path, dockScroll.collapsed);
-  useDockMotion(
-    dock,
-    !requiresOnboarding,
-    corner,
-    {
-      selected: dockNavigation.findIndex((item) => item.path === dockSection?.path),
-      collapsed: dockScroll.collapsed,
-      scrollTop: dockScroll.canScrollToTop,
-      iconOnly: mode === 'auto',
-      back: dockBack,
-      sections: sectionMenu.sections?.items.length ?? 0,
-      open: sectionMenu.open && !tools,
-      tools,
-      action: action.action !== null && !pendingSection,
-      asks: action.asks,
-    },
-    {
-      onHot: (index) => {
-        const target = dockNavigation[index];
-        if (target) warmNavigation(target.path);
-      },
-      expand: dockScroll.expand,
-      onSections: sectionMenu.setOpen,
-    },
-  );
-
   if (requiresOnboarding)
     return (
       <Suspense fallback={<DashboardLayoutSuspense />}>
@@ -254,7 +133,6 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
       </Suspense>
     );
 
-  const CornerIcon = dockNavigation.find((item) => item.path === dockSection?.path)?.Icon ?? IconApps;
   const isHome = current?.path === '/dashboard';
   const isTool = current && current.path !== '/dashboard';
   const sectionLabel = current?.label ?? 'Application';
@@ -282,7 +160,21 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
               data-desktop-wallpaper={preferences.wallpaper}
             >
               <DesktopWallpaper />
-              <SystemBar page={sectionLabel} leaving={loggingOff} onLogout={() => void handleLogout()} />
+              {top ? (
+                <top.View
+                  key={theme?.identity}
+                  ending={loggingOff}
+                  logOut={logOut}
+                  duties={{ apps: menu !== undefined && !menu.has.tray, leave: !top.has.leave && !menu?.has.leave }}
+                />
+              ) : (
+                <SystemBar page={sectionLabel} leaving={loggingOff} onLogout={logOut} />
+              )}
+              {top && !top.has.search ? (
+                <div className="theme-search-place">
+                  <AskBar />
+                </div>
+              ) : null}
               <main
                 className="desktop-main"
                 id="desktop-content"
@@ -307,80 +199,12 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                   {isHome ? children : null}
                 </RetainedHome>
               </main>
-              <nav
-                ref={dock}
-                part="taskbar"
-                className="desktop-dock"
-                aria-label="Main navigation"
-                data-dock-mode={mode}
-                data-scroll-collapsed={dockScroll.collapsed || undefined}
-                data-scroll-top={dockScroll.canScrollToTop || undefined}
-                data-back={dockBack || undefined}
-                data-tools={tools || undefined}
-              >
-                <DockGlass />
-                <DockMain
-                  inert={dockScroll.collapsed}
-                  links={dockNavigation.map(({ path, label, dockLabel, Icon }) => (
-                    <Link
-                      key={path}
-                      to={path}
-                      draggable={false}
-                      onClick={(event) => {
-                        if (
-                          event.defaultPrevented ||
-                          event.button !== 0 ||
-                          event.metaKey ||
-                          event.ctrlKey ||
-                          event.shiftKey ||
-                          event.altKey ||
-                          current?.path !== path
-                        )
-                          return;
-                        if (sectionMenu.sections?.path === path && location.pathname === path) {
-                          event.preventDefault();
-                          sectionMenu.setOpen(!sectionMenu.open, event.detail === 0);
-                        } else if ((path === '/dashboard' && location.pathname === path) || requestCatalogueReturn(path)) event.preventDefault();
-                      }}
-                      prefetch={preloadNavigation && (path === '/apps' || path === '/app-store') ? 'render' : 'intent'}
-                      onPointerEnter={() => warmNavigation(path)}
-                      onTouchStart={() => warmNavigation(path)}
-                      onFocus={(event) => {
-                        if (!isRestoredFocus(event.nativeEvent)) warmNavigation(path);
-                      }}
-                      className={`desktop-dock-item ${dockSection?.path === path ? 'is-active' : ''}`}
-                      aria-label={path === '/updates' && updates ? `${label}, ${updates} available` : label}
-                      aria-current={current?.path === path ? 'page' : undefined}
-                      aria-expanded={sectionMenu.sections?.path === path && location.pathname === path ? sectionMenu.open : undefined}
-                      aria-busy={pendingSection?.path === path || undefined}
-                    >
-                      <DockContent
-                        icon={path === '/updates' ? <OrbisUpdateIcon /> : <Icon size={20} stroke={1.8} aria-hidden="true" />}
-                        label={dockLabel ?? label}
-                        count={path === '/updates' ? updates : 0}
-                      />
-                    </Link>
-                  ))}
-                  action={action}
-                  sections={sectionMenu.sections}
-                  open={sectionMenu.open}
-                  onChoose={() => sectionMenu.setOpen(false)}
-                />
-                <DockScrollReveal
-                  {...dockScroll}
-                  corner={
-                    corner ? (
-                      dockSection?.path === '/updates' ? (
-                        <OrbisUpdateIcon />
-                      ) : (
-                        <CornerIcon size={22} stroke={1.8} aria-hidden="true" />
-                      )
-                    ) : undefined
-                  }
-                />
-                <MinimizedApps />
-                <DockBack />
-              </nav>
+              {menu ? (
+                <menu.View key={theme?.identity} ending={loggingOff} logOut={logOut} duties={{ apps: true, leave: false }} />
+              ) : (
+                <OrbisDock ending={loggingOff} />
+              )}
+              {menu && !menu.has.tray && !top?.has.tray ? <MinimizedApps /> : null}
               {loggingOff ? null : <RestartUpdateCover />}
             </div>
           </AppLauncherProvider>

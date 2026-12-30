@@ -1,3 +1,4 @@
+import { roomBetweenBars } from '@/desktop/bar-room';
 import { IconChevronRight } from '@tabler/icons-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
@@ -18,19 +19,19 @@ const later = new Set<string>();
 function placeUnder(field: HTMLElement) {
   const bar = (field.closest('.desktop-system-bar') ?? field).getBoundingClientRect();
   const { left, width: own } = field.getBoundingClientRect();
-  const dock = document.querySelector('.desktop-dock')?.getBoundingClientRect();
   const view = window.visualViewport;
-  const floor = Math.min(
-    dock && dock.height > 0 && dock.top > window.innerHeight / 2 ? dock.top : window.innerHeight,
-    view ? view.offsetTop + view.height : window.innerHeight,
-  );
+  const floor = Math.min(roomBetweenBars(field).bottom, view ? view.offsetTop + view.height : window.innerHeight);
   const margin = Number.parseFloat(getComputedStyle(field).getPropertyValue('--desktop-inset')) || 10;
   const page = document.documentElement.clientWidth || window.innerWidth;
   const wide = Math.min(width, page - margin * 2);
   const top = bar.bottom + 8;
   const middle = left + own / 2;
   const at = clamp(middle - wide / 2, margin, page - margin - wide);
-  return { top, left: at, width: wide, maxHeight: Math.max(160, floor - top - 8), '--ask-from': `${middle - at}px` } as CSSProperties;
+  const place = { left: at, width: wide, '--ask-from': `${middle - at}px` };
+  // A theme can have its field anywhere.
+  if (bar.top > window.innerHeight / 2)
+    return { ...place, bottom: window.innerHeight - bar.top + 8, maxHeight: Math.max(160, bar.top - 16) } as CSSProperties;
+  return { ...place, top, maxHeight: Math.max(160, floor - top - 8) } as CSSProperties;
 }
 
 const isInReach = (field: HTMLElement | null | undefined) => {

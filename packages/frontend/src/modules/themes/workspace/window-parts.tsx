@@ -12,6 +12,8 @@ export type FrameProps = {
   titleId: string;
   active: boolean;
   small: boolean;
+  /** One page at a time fills the screen, so there is nothing to minimise and Home cannot be closed. */
+  fills?: boolean;
   maximised: boolean;
   /** What the theme says about windows such as this one. */
   look?: WindowLook | undefined;
@@ -71,25 +73,28 @@ export const WindowName = ({ item, titleId, hidden }: Pick<FrameProps, 'item' | 
 );
 
 export function WindowButtons({
-  item: { key: id, title },
+  item: { key: id, title, page },
   workspace,
   active,
   small,
   maximised,
   look,
-  closes = true,
+  fills = false,
+  closes = !fills || page !== 'home',
 }: Omit<FrameProps, 'titleId' | 'handle' | 'body' | 'question' | 'bars'>) {
   return (
     <>
-      <button
-        type="button"
-        part="window.button.minimise"
-        data-active={active}
-        aria-label={`Minimize ${title}`}
-        onClick={() => workspace.minimise(id)}
-      >
-        <IconMinus size={16} aria-hidden="true" />
-      </button>
+      {fills ? null : (
+        <button
+          type="button"
+          part="window.button.minimise"
+          data-active={active}
+          aria-label={`Minimize ${title}`}
+          onClick={() => workspace.minimise(id)}
+        >
+          <IconMinus size={16} aria-hidden="true" />
+        </button>
+      )}
       {small || look?.fixed ? null : (
         <button
           type="button"

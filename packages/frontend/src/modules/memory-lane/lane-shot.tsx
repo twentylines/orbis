@@ -12,7 +12,7 @@ import {
   IconSun,
 } from '@tabler/icons-react';
 import { memo } from 'react';
-import { useLook } from '@/modules/themes/active-look';
+import { useOwnTheme } from '@/modules/themes/active-look';
 import type { Stop } from './lane-model';
 import { greeting, longDate, shapeLabel, size, time, whyLabel } from './lane-words';
 
@@ -90,7 +90,7 @@ const dock = [
 /** One moment, drawn as the Orbis desktop it was: bar, dock and the apps it held. Past wallpapers are not kept, so it is today's. */
 export const LaneShot = memo(function LaneShot({ stop, apps, phone, line, scope, serverName, appName, appIcon }: ShotProps) {
   // The bar and dock of Orbis were never on the desktop of a theme.
-  const bars = !useLook()?.theme;
+  const bars = !useOwnTheme();
   const at = stop.kind === 'moment' ? stop.moment.at : Date.now();
   const iconSize = phone ? 18 : 20;
   const scoped = scope && stop.kind === 'moment' ? stop.moment.apps.find(({ urn }) => urn === scope) : undefined;

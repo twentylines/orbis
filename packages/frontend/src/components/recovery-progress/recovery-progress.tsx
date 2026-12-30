@@ -1,5 +1,5 @@
 import { WorkProgress } from '@/components/progress-number/work-progress';
-import { useLook } from '@/modules/themes/active-look';
+import { useOwnTheme } from '@/modules/themes/active-look';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { formatBackupBytes, progressPercent } from '@/modules/system-backups/format-backup';
@@ -45,7 +45,7 @@ export function RecoveryProgressBar({ label, percentage, variant = 'bar' }: { la
 export function RecoveryProgress({ label, completed = 0, total = null, settled = false, unit = 'bytes' }: Props) {
   const percentage = progressPercent(completed, total, settled);
   const reduced = useReducedMotion();
-  const themed = Boolean(useLook()?.theme);
+  const themed = Boolean(useOwnTheme());
   const amount =
     total !== null && unit === 'bytes' ? (
       <small>

@@ -175,7 +175,7 @@ export function publicFiles(sent: Files, { kind, assets }: Pick<CheckedFolder, '
       left.push(name);
       continue;
     }
-    if (isText) {
+    if (isText || /\.svg$/i.test(name)) {
       files.set(name, contents);
       findPersonal(name, contents, personal, found);
       continue;

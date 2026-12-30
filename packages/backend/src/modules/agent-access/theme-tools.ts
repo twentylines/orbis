@@ -10,7 +10,7 @@ const id = { type: 'string', maxLength: 60, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$',
 const files = {
   type: 'object',
   description:
-    'The complete text of each file, by its path: theme.json, theme.css, templates/<name>.html. Pictures, fonts and sounds the theme already has are kept.',
+    'The complete text of each file, by its path: theme.json, theme.css, templates/<name>.html, assets/<name>.svg. Other pictures, fonts and sounds the theme already has are kept.',
 } as const;
 const version = { type: 'string', enum: ['draft', 'installed'], description: 'installed, if left out' } as const;
 /** An answer is cut off at 60,000 characters, so long texts come in pieces that fit with everything around them. */

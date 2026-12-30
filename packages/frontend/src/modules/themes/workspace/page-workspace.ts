@@ -32,6 +32,7 @@ export type BrowserRouter = {
 /** What brings the windows back after a reload, from the lowest to the uppermost. */
 export type SavedWindow = { place: PageLocation; minimised: boolean; maximised: boolean; bounds?: DesktopWindowBounds };
 export type WindowStore = { read: () => SavedWindow[]; write: (windows: SavedWindow[]) => void };
+const keptPages = 4;
 const desktopPlace: PageLocation = { pathname: '/dashboard', search: '', hash: '' };
 
 /** How theme.json calls this window. */
@@ -54,6 +55,7 @@ export function createPageWorkspace({
   routes,
   opensInWindows,
   names = () => ({}),
+  fills = () => false,
   ask,
   store,
 }: {
@@ -61,6 +63,8 @@ export function createPageWorkspace({
   opensInWindows: (page: PageId) => boolean;
   /** What the theme calls its windows. */
   names?: () => WindowNames;
+  /** Whether one page at a time fills the screen, so that there is always one. */
+  fills?: () => boolean;
   /** Asked before windows with unsaved work go away. */
   ask: (titles: readonly string[]) => Promise<boolean>;
   store?: WindowStore;
@@ -214,7 +218,15 @@ export function createPageWorkspace({
     };
     publish([...windows, created]);
     if (!created.minimised) raiseWindow(stackId(id));
+    if (fills()) queueMicrotask(forgetOldest);
     return created;
+  };
+
+  /** Nobody closes a page that fills the screen, so only the last few stay as they were left. */
+  const forgetOldest = () => {
+    const depth = ({ key }: PageWindow) => windowOrder().indexOf(stackId(key));
+    const idle = windows.filter(({ instance, unsaved, key }) => instance !== current.window && !unsaved && !following.has(key));
+    for (const { key } of idle.sort((left, right) => depth(left) - depth(right)).slice(0, Math.max(0, windows.length - keptPages))) remove(key);
   };
 
   /** Goes to an address, in the window it belongs to. */
@@ -301,6 +313,7 @@ export function createPageWorkspace({
     const next = pageOfStack(topWindow());
     const target = find(next) ?? (topWindow() ? undefined : [...windows].reverse().find(({ minimised }) => !minimised));
     if (target) focus(target.key);
+    else if (fills()) void navigate(desktopPlace, { replace: true });
     else if (!windows.some(({ minimised }) => !minimised)) write('replace', null);
   };
   const minimise = (id: string) => {
@@ -326,6 +339,8 @@ export function createPageWorkspace({
     },
     read: () => windows,
     place: () => place,
+    /** The window whose place the address shows. */
+    front: () => findInstance(current.window)?.key ?? null,
     unsaved: () => unsavedOf().length > 0,
     /** Takes over the address and the browser's history from the document's router, until the returned call. */
     attach(browser: BrowserRouter, { reloaded = false, start: wanted }: { reloaded?: boolean; start?: PageLocation | null } = {}) {
@@ -357,6 +372,7 @@ export function createPageWorkspace({
           const shown = findInstance(current.window);
           if (history && browser.navigate === navigate) write('replace', shown ?? null);
         });
+      if (fills() && !current.window) void navigate(desktopPlace, { replace: true });
       const stopRefresh = browser.subscribe(({ revalidation }) => {
         if (revalidation !== 'loading') return;
         for (const { handle } of windows) if (handle.router.state.revalidation === 'idle') void handle.router.revalidate();
@@ -405,7 +421,7 @@ export function createPageWorkspace({
     },
     /** What a click on its button in the bar does. */
     toggle(id: string) {
-      if (topWindow() === stackId(id)) minimise(id);
+      if (topWindow() === stackId(id) && !fills()) minimise(id);
       else focus(id);
     },
     maximise: (id: string, maximised: boolean) => change(id, { maximised }),

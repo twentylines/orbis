@@ -41,7 +41,7 @@ const functions = new Set(
   linear-gradient radial-gradient conic-gradient repeating-linear-gradient repeating-radial-gradient repeating-conic-gradient
   translate translatex translatey translatez translate3d scale scalex scaley scalez scale3d rotate rotatex rotatey rotatez rotate3d
   skew skewx skewy matrix matrix3d perspective cubic-bezier steps linear drop-shadow blur brightness contrast saturate grayscale sepia
-  invert hue-rotate opacity polygon circle ellipse inset path repeat minmax fit-content`.split(/\s+/),
+  invert hue-rotate opacity polygon circle ellipse inset path shape repeat minmax fit-content scroll view`.split(/\s+/),
 );
 const refusedProperties: Record<string, string> = {
   all: 'Set the properties you want to change one by one.',
@@ -95,12 +95,37 @@ const mediaFeatures = new Set([
   'min-resolution',
   'max-resolution',
 ]);
-const animatable = new Set(['transform', 'translate', 'scale', 'rotate', 'opacity', 'animation-timing-function', 'offset']);
+const smooth = ['transform', 'translate', 'scale', 'rotate', 'opacity', 'animation-timing-function', 'offset'];
+const animatable = new Set([...smooth, 'clip-path', 'background-position', 'letter-spacing', 'font-weight']);
+/** Something that never stops only moves what costs a device next to nothing, and slowly. */
+const calmSeconds = 4;
 const endless = new Set(['progress', 'progress.bar', 'startup', 'power.wake']);
 const plainOnly = new Set(['position', 'z-index', 'display', 'visibility', 'content', 'pointer-events', 'animation']);
-const placed = new Set(['window', 'window.title', 'window.icon', 'page', 'page.header', 'category', 'desktop.icon', 'taskbar.task', 'start.item']);
+const placed = new Set([
+  'desktop',
+  'topbar',
+  'taskbar',
+  'window',
+  'window.title',
+  'window.icon',
+  'page',
+  'page.header',
+  'category',
+  'desktop.icon',
+  'taskbar.task',
+  'start.item',
+]);
+/** They stand on every page, so they carry the open page and its category. */
+const wholeScreen = new Set(['desktop', 'topbar', 'taskbar']);
 const closing: Record<string, string> = { '{': '}', '(': ')', '[': ']' };
 const raise = ':is(:root,#orbis#orbis)';
+
+/** Orbis has its own switch for less motion and one for weak devices. */
+const calmly = (selector: string) =>
+  splitSelectors(selector)
+    .map((one) => one.replace(raise, ':is(:root:is([data-orbis-motion="reduced"],[data-orbis-effects="low"]),#orbis#orbis)'))
+    .join(',');
+const splitSelectors = (selector: string) => selector.split(/,(?=:is\(:root,#orbis#orbis\))/);
 
 const trim = (list: readonly Token[]) => {
   let start = 0;
@@ -154,6 +179,8 @@ export function checkCss(source: string, options: CssOptions = {}): CheckedCss {
     keyframes: new Set(),
     fonts: new Set(),
     moving: [],
+    endless: [],
+    heavy: new Set(),
     words: false,
     revealed: [],
     rules: 0,
@@ -164,11 +191,20 @@ export function checkCss(source: string, options: CssOptions = {}): CheckedCss {
       const tokens = tokenize(source, report);
       collectNames(tokens, context);
       const rules = checkRules(tokens, context, true);
+      for (const { place, names } of context.endless) {
+        const heavy = names.find((name) => context.heavy.has(name));
+        if (heavy)
+          report(
+            place,
+            `"${heavy}" never stops and changes more than position, size and opacity.`,
+            'Animate transform and opacity only, or give it a number of repeats.',
+          );
+      }
       if (context.words)
         for (const place of context.revealed)
           report(place, `If this shows words, it is a hover tooltip. ${noTooltips}`, 'Show the words all the time, or leave them out.', 'warning');
       const still = context.moving.length
-        ? `\n@media (prefers-reduced-motion:reduce){${context.moving.map((rule) => `${rule}{animation:none;transition:none}`).join('')}}`
+        ? `\n@media (prefers-reduced-motion:reduce){${context.moving.map((rule) => `${rule}{animation:none;transition:none}`).join('')}}${context.endless.length ? `\n${context.moving.map((rule) => `${calmly(rule)}{animation:none}`).join('')}` : ''}`
         : '';
       return rules + still;
     },
@@ -228,6 +264,10 @@ type Context = {
   prefix: string;
   keyframes: Set<string>;
   fonts: Set<string>;
+  /** Animations without end, checked once every @keyframes is known. */
+  endless: { place: Place; names: string[] }[];
+  /** Those that change more than position, size and opacity. */
+  heavy: Set<string>;
   /** Selectors that move, for people who asked for less motion. */
   moving: string[];
   /** Words written by CSS, and where pointing at something shows such a piece. Together they make a hover tooltip. */
@@ -601,7 +641,12 @@ function checkCompound(
       return null;
     }
     if (token.type === 'ident') {
-      report(token, `"${token.value}" is not a part.`, `Write [part="${suggest(token.value, Object.keys(parts)) ?? 'button'}"].`);
+      const near = suggest(token.value, Object.keys(parts));
+      report(
+        token,
+        `"${token.value}" is not a part.`,
+        near ? `Write [part="${near}"].` : 'For an element of your own templates give it a class and write .that-class.',
+      );
       return null;
     }
     report(token, `"${writeTokens([token])}" is not allowed in a selector.`, 'Use [part="..."], a state, or a class from your templates.');
@@ -619,8 +664,14 @@ function checkCompound(
         later.push(`[data-theme-scheme="${value.value}"]`);
         continue;
       }
+      if (name.value === 'page' && value) {
+        const page = checkState(name, value, undefined, context);
+        if (!page) return null;
+        later.push(page);
+        continue;
+      }
       if (name.value !== 'dark' || value) {
-        report(name, `:root has no state "${name.value}".`, 'Use :root[dark] or :root[scheme="name"].');
+        report(name, `:root has no state "${name.value}".`, 'Use :root[dark], :root[page="apps"] or :root[scheme="name"].');
         return null;
       }
       later.unshift('[data-desktop-mode="dark"]');
@@ -664,7 +715,8 @@ function checkState(name: Token, value: Token | undefined, part: string | undefi
       report(name, `"${part}" does not know which page it belongs to.`, `Write [part="page"][page="${value.value}"] [part="${part}"].`);
       return null;
     }
-    if ((pages as readonly string[]).includes(known) || Object.hasOwn(modules, known) || away(value.value, context)) return `[data-page="${known}"]`;
+    if ((pages as readonly string[]).includes(known) || known === 'app' || Object.hasOwn(modules, known) || away(value.value, context))
+      return `[data-page${!part || wholeScreen.has(part) ? '~=' : '='}"${known}"]`;
     const near = suggest(value.value, [...pages, ...Object.keys(modules)]);
     report(value, `There is no page called "${value.value}".`, near ? `Did you mean "${near}"?` : `Pages are ${pages.join(', ')}.`, 'compatibility');
     return null;
@@ -800,7 +852,7 @@ function checkDeclaration(property: Token, value: Token[], context: Context, tar
       }
     }
     if (token.type === 'url' || (token.type === 'string' && previousFunction(value, index) === 'url')) {
-      const path = checkAsset(token, context, target.font ? ['woff2'] : ['png', 'jpg', 'jpeg', 'webp']);
+      const path = checkAsset(token, context, target.font ? ['woff2'] : ['svg', 'png', 'jpg', 'jpeg', 'webp']);
       if (!path) return null;
       checked.push({ ...token, value: `${assetBase}${path}` });
       continue;
@@ -879,7 +931,11 @@ function checkMeaning(name: string, property: Token, value: Token[], context: Co
     report(value[0] ?? property, message, fix);
     return false;
   };
-  if (name === 'position' && words.includes('fixed'))
+  if (
+    name === 'position' &&
+    words.includes('fixed') &&
+    !(subjects.length && subjects.every((subject) => subject === 'topbar' || subject === 'taskbar'))
+  )
     return fail('position: fixed could cover the way back to the default look.', 'Place the part in a shell template, or use absolute inside it.');
   if (name === 'z-index' && !words.includes('auto') && (number === null || number < -1 || number > limits.zIndex))
     return fail('Orbis keeps the order of windows and messages.', `Use a z-index from -1 to ${limits.zIndex}.`);
@@ -923,8 +979,11 @@ function checkMeaning(name: string, property: Token, value: Token[], context: Co
           if (!token.unit) count = Math.max(count, Number(token.value));
         }
       }
-      if (forever && !mayRepeat)
-        return fail('This animation never stops.', 'Give it a number of repeats. Only progress, startup and power.wake may run without end.');
+      if (forever && !mayRepeat) {
+        if ((time ?? 0) < calmSeconds)
+          return fail('This animation never stops and is quick.', `Give one round at least ${calmSeconds}s, or a number of repeats.`);
+        context.endless.push({ place: value[0] ?? property, names: item.flatMap((token) => (token.type === 'ident' ? [token.value] : [])) });
+      }
       if (forever && subjects.includes('power.wake') && (time ?? 0) < 2)
         return fail('This light breathes too quickly.', 'Give one round of power.wake at least 2s.');
       if (!forever && (time ?? 0) * count > limits.animationSeconds)
@@ -953,6 +1012,11 @@ function renameFonts(value: Token[], { fonts, prefix }: Context, quotedOnly: boo
   });
 }
 
+const isProperty = (frame: readonly Token[], at: number) =>
+  is(
+    frame.slice(at + 1).find(({ type }) => type !== 'space'),
+    ':',
+  );
 function checkKeyframes(condition: Token[], body: Token[], context: Context) {
   const { report } = context;
   const name = condition[0];
@@ -972,6 +1036,8 @@ function checkKeyframes(condition: Token[], body: Token[], context: Context) {
       continue;
     }
     const declarations = checkDeclarations(frame, context, { subjects: [], rootOnly: false, pseudo: false, allowed: animatable });
+    if (frame.some((token, at) => token.type === 'ident' && animatable.has(token.value) && !smooth.includes(token.value) && isProperty(frame, at)))
+      context.heavy.add(name.value);
     if (declarations) frames.push(`${steps.map(writeTokens).join(',')}{${declarations}}`);
   }
   return `@keyframes ${context.prefix}${name.value}{${frames.join('')}}`;

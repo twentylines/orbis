@@ -43,7 +43,7 @@ vi.mock('@/desktop/preferences', () => ({
     update: world.update,
   }),
 }));
-vi.mock('@/desktop/cluster', () => ({ ClusterConnection: () => null, ClusterProvider: () => null }));
+vi.mock('@/desktop/cluster', () => ({ ClusterConnection: () => null, useClusterConnection: () => 'connected', ClusterProvider: () => null }));
 vi.mock('@/desktop/command-search', () => ({ CommandSearch: () => null }));
 vi.mock('@/desktop/desktop-task-link', () => ({ DesktopTaskLink: () => null }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: false } }) }));
