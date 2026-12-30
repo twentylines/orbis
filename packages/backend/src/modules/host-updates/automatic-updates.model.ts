@@ -32,6 +32,7 @@ const attempt = type({
   'targetTag?': 'string <= 80',
   'targetVersion?': 'number.integer >= 0',
   'jobId?': 'string <= 120',
+  'backupId?': 'string <= 120',
 }).onUndeclaredKey('reject');
 export type AutomaticUpdateAttempt = typeof attempt.infer;
 export const automaticAppLimit = 256;

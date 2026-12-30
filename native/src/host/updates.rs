@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::packages::refuse;
+use crate::backup::Backups;
 use crate::change;
 use crate::config::Config;
 use crate::docker::Docker;
@@ -29,6 +30,18 @@ struct Plan {
     to_stable: bool,
     at: Instant,
     sent: bool,
+    waiting: Option<String>,
+}
+
+pub enum ApplyError {
+    Backup(io::Error),
+    Update(io::Error),
+}
+
+impl From<io::Error> for ApplyError {
+    fn from(error: io::Error) -> Self {
+        Self::Update(error)
+    }
 }
 
 pub struct Updates {
@@ -69,7 +82,7 @@ impl Updates {
             .ok_or_else(|| refuse("Review the update again."))
     }
 
-    fn send(&self, plan: &Plan, install: bool) -> io::Result<()> {
+    fn send(&self, plan: &Plan, install: bool, backup: Option<&str>) -> io::Result<()> {
         let updater = Updater {
             place: &self.place,
             docker: &self.docker,
@@ -83,7 +96,7 @@ impl Updates {
             install,
             extra: &[],
         };
-        updater.send(&self.program, &order, plan.to_stable)
+        updater.send_after(&self.program, &order, plan.to_stable, backup)
     }
 
     pub fn choose(&self, body: &Value) -> io::Result<Value> {
@@ -127,6 +140,7 @@ impl Updates {
             to_stable,
             at: Instant::now(),
             sent: false,
+            waiting: None,
         });
         Ok(json!({
             "planId": id,
@@ -145,7 +159,7 @@ impl Updates {
         let mut held = crate::files::locked(&self.plan);
         let plan = Self::reviewed(&mut held, id)?;
         if !plan.sent {
-            self.send(plan, false)?;
+            self.send(plan, false, None)?;
             plan.sent = true;
         }
         let job = update::job(&self.place.state).filter(|job| job.id == plan.id);
@@ -161,17 +175,34 @@ impl Updates {
         Ok(json!({ "state": state, "download": job.map(|job| job.progress()) }))
     }
 
-    pub fn apply(&self, id: &str) -> io::Result<Value> {
+    pub fn apply(&self, id: &str, backups: Option<&Backups>) -> Result<Value, ApplyError> {
         let mut held = crate::files::locked(&self.plan);
         let plan = Self::reviewed(&mut held, id)?;
         if let Some(change) = change::read(&self.place.state)?
             && launch::at_work(&*self.units, &change)?
         {
-            return Err(refuse("Another update is running."));
+            return Err(refuse("Another update is running.").into());
         }
-        let sent = self.send(plan, true);
+        if let Some(waiting) = &plan.waiting
+            && !update::job(&self.place.state).is_some_and(|job| {
+                job.id == id && !job.cancelled && job.state == State::Failed && job.backup.as_ref() == Some(waiting)
+            })
+        {
+            return Err(refuse("This update has already started.").into());
+        }
+        if let Some(backups) = backups {
+            let run = backups.before_update().map_err(ApplyError::Backup)?;
+            if let Err(error) = self.send(plan, true, Some(&run.id)) {
+                let _ = backups.cancel(&run.id);
+                return Err(error.into());
+            }
+            plan.waiting = Some(run.id);
+            return Ok(json!({"jobId": id, "state": "running", "phase": "backing-up", "backupId": plan.waiting}));
+        }
+        let result = self.send(plan, true, None);
         *held = None;
-        sent.map(|()| json!({ "jobId": id, "state": "running" }))
+        result?;
+        Ok(json!({ "jobId": id, "state": "running" }))
     }
 
     /// An interrupted update takes itself back. This only asks for it now.

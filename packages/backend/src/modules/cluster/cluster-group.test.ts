@@ -1,3 +1,4 @@
+import { UpdateBackupFailed } from '../host-updates/host-updates.service';
 import { CommandDecisions, decisionDigest } from '../assistant/assistant-peer-command';
 import { pairingId } from './cluster-certificate';
 import { agentTools } from '../agent-access/agent-tools';
@@ -69,7 +70,9 @@ async function server(name: string) {
   const group = new ClusterGroupService(state, users, sync, config, logger);
   const deps: unknown[] = Array.from({ length: 21 });
   deps[0] = state;
-  deps[10] = { plan: async () => ({ name }) };
+  const apply = vi.fn(async (planId: string) => ({ jobId: planId, name }));
+  const cancel = vi.fn(async (jobId: string) => ({ jobId, name }));
+  deps[10] = { plan: async () => ({ name }), apply, cancel };
   deps[20] = group;
   const api = new ClusterService(...(deps as ConstructorParameters<typeof ClusterService>));
   const mcp = new McpService(mock(), fromAny({ getTranslation: async () => ({}) }), logger);
@@ -77,7 +80,7 @@ async function server(name: string) {
   const runner = new AssistantRunner(mcp, logger, mock(), () => operations);
   const assistant = new AssistantPeer(state, users, mock(), mock(), mcp, () => operations, runner, logger, 3000);
   state.assistant = (from, pairing, body) => assistant.receive(from, pairing, body);
-  return { id, name, url, state, api, prefs, group, updates, operations };
+  return { id, name, url, state, api, prefs, group, updates, operations, apply, cancel };
 }
 let a: Awaited<ReturnType<typeof server>>;
 let b: typeof a;
@@ -115,6 +118,20 @@ afterEach(async () => {
 });
 const equal = () => a.group.change(1, { arrangement: 'equal', mainId: a.id });
 const command = (from: typeof a, to: typeof a) => from.api.command(to.id, 'plan-orbis');
+
+it('lets the paired server apply its own backup policy and only forwards an explicit override', async () => {
+  const planId = randomUUID();
+  b.apply.mockRejectedValueOnce(new UpdateBackupFailed('Connect the backup disk.'));
+  await expect(a.api.command(b.id, 'apply-orbis', { planId })).rejects.toMatchObject({ status: 422, message: 'Connect the backup disk.' });
+  await a.api.command(b.id, 'apply-orbis', { planId, withoutBackup: true });
+  await a.api.command(b.id, 'cancel-orbis', { jobId: planId });
+  expect(b.apply.mock.calls).toEqual([
+    [planId, false, false, false],
+    [planId, false, false, true],
+  ]);
+  expect(b.cancel).toHaveBeenCalledExactlyOnceWith(planId);
+  expect(a.apply).not.toHaveBeenCalled();
+});
 
 it('uses direct links, settles concurrent changes, catches up, switches main and recovers from loss', async () => {
   await expect(command(b, c)).rejects.toThrow();

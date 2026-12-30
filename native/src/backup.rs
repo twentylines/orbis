@@ -1051,6 +1051,11 @@ impl Backups {
         Ok(backup)
     }
 
+    pub fn before_update(&self) -> io::Result<Backup> {
+        keeper::check_update(&self.store.root, &self.state)?;
+        self.remember(self.store.last_run().map_or(1, |run| run.owner), "update")
+    }
+
     /// Adds the present state to the history. `why` is `hand`, `schedule` or `update`.
     pub fn remember(&self, owner: u64, why: &str) -> io::Result<Backup> {
         self.tidy();
@@ -1575,8 +1580,24 @@ impl Backups {
         crate::restore::cancel(&self.state, id)
     }
 
+    pub fn cancel_update(&self, job: &str) -> io::Result<bool> {
+        let _admission = hold::admit(&self.state, hold::SOON)?;
+        let Some(id) = crate::update::cancel_backup(&self.state, &*self.units, job)? else {
+            return Ok(false);
+        };
+        self.stop_backup(&id)?;
+        Ok(true)
+    }
+
     pub fn cancel(&self, id: &str) -> io::Result<Backup> {
         let _admission = hold::admit(&self.state, hold::SOON)?;
+        if let Some(job) = crate::update::job(&self.state).filter(|job| job.backup.as_deref() == Some(id)) {
+            crate::update::cancel_backup(&self.state, &*self.units, &job.id)?;
+        }
+        self.stop_backup(id)
+    }
+
+    fn stop_backup(&self, id: &str) -> io::Result<Backup> {
         let mut backup = self.store.read(id)?;
         if backup.state == State::Working {
             let own = unit(id);

@@ -3,7 +3,7 @@ import http from 'node:http';
 import { notifyClientStatusChanged } from '@/common/restoration-status';
 import { followUpdate } from '@/common/update-gate';
 import path from 'node:path';
-import { BadRequestException, HttpException, Inject, Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, UnprocessableEntityException, HttpException, Inject, Injectable, ServiceUnavailableException } from '@nestjs/common';
 import { gt, valid } from 'semver';
 import {
   isPublishedOrbisReleaseTag,
@@ -13,7 +13,7 @@ import {
   type OrbisReleaseChannel,
 } from '@runtipi/common/schemas/orbis-release-channel';
 import { isRecord } from '@/common/values';
-import type { NetworkSettings } from '@/core/config/configuration.service';
+import { ConfigurationService, type NetworkSettings } from '@/core/config/configuration.service';
 import { OrbisReleaseChannelsService } from '../system/orbis-release-channels.service';
 import { DriveHealthService } from '../system/drive-health.service';
 
@@ -30,7 +30,7 @@ const startsJob = /\/(?:apply|recover)$|^\/v1\/packages\/(?:setup|refresh)$/;
 
 const requestTimeout = (endpoint: string) => {
   if (endpoint === '/v1/plan') return 90_000;
-  if (endpoint === '/v1/apply') return CORE_APPLY_TIMEOUT_MS;
+  if (endpoint === '/v1/apply' || endpoint.startsWith('/v1/update-backup/')) return CORE_APPLY_TIMEOUT_MS;
   // PackageKit reads every repository first, which takes a small server long.
   if (endpoint === '/v1/packages/plan') return 300_000;
   if (endpoint === '/v1/packages') return 200_000;
@@ -52,6 +52,19 @@ const responseLimit = (endpoint: string) => {
 };
 
 class HostFailure extends Error {}
+
+export class UpdateBackupFailed extends UnprocessableEntityException {}
+
+export function withoutBackup(body: Record<string, unknown>, stable = false) {
+  if (
+    !isRecord(body) ||
+    typeof body.planId !== 'string' ||
+    Object.keys(body).some((key) => key !== 'planId' && key !== 'withoutBackup' && !(stable && key === 'force')) ||
+    ('withoutBackup' in body && typeof body.withoutBackup !== 'boolean')
+  )
+    throw new BadRequestException('Choose one update plan and whether to skip the backup.');
+  return body.withoutBackup === true;
+}
 
 export type SshAccess = { available: false } | { available: true; enabled: boolean; user: string | null; address: string | null };
 const sshAccess = (answer: unknown): SshAccess => {
@@ -103,6 +116,8 @@ export type HostUpdateStatus = {
     finishedAt?: number;
     message?: string;
     phase?: string | null;
+    backupId?: string;
+    backupPercent?: number | null;
     download?: HostDownloadProgress;
     component?: { completed: number; total: number };
   } | null;
@@ -235,11 +250,12 @@ export type HostRestartPlan = { planId: string; expiresAt: number; rebootRequire
 @Injectable()
 export class HostUpdatesService {
   private readonly socketPath = process.env.ORBIS_HOST_SOCKET;
-  private readonly plans = new Map<string, { downgrade: boolean; returnToStable: boolean; revision: string; expiresAt: number }>();
+  private readonly plans = new Map<string, { downgrade: boolean; returnToStable: boolean; revision: string; expiresAt: number; waiting?: string }>();
 
   constructor(
     private readonly channels: OrbisReleaseChannelsService,
     @Inject(DriveHealthService) private readonly drives: DriveHealthService,
+    @Inject(ConfigurationService) private readonly config?: ConfigurationService,
   ) {}
 
   private requireSocket(): string {
@@ -256,6 +272,8 @@ export class HostUpdatesService {
       | '/v1/plan'
       | '/v1/download'
       | '/v1/apply'
+      | '/v1/update-backup/apply'
+      | '/v1/update-backup/cancel'
       | '/v1/recover'
       | '/v1/packages'
       | '/v1/packages/job'
@@ -650,6 +668,11 @@ export class HostUpdatesService {
     ) {
       throw new BadRequestException('Create a new update or downgrade review before continuing.');
     }
+    if (plan.waiting) {
+      const { job } = await this.status();
+      if (job?.id !== planId || job.backupId !== plan.waiting || job.phase !== 'backup-failed' || job.state !== 'failed')
+        throw new BadRequestException('This update was already requested.');
+    }
     return planId;
   }
 
@@ -658,12 +681,34 @@ export class HostUpdatesService {
     return this.call('/v1/download', { planId });
   }
 
-  async apply(id: unknown, reviewedDowngrade = false, returnToStable = false): Promise<{ jobId: string; state: string }> {
+  async apply(id: unknown, reviewedDowngrade = false, returnToStable = false, skipBackup = false) {
     const planId = await this.reviewedPlanId(id, reviewedDowngrade, returnToStable);
+    const backup = !skipBackup && this.config?.get('userSettings').backupBeforeOrbisUpdate === true;
+    const plan = this.plans.get(planId);
+    if (!plan) throw new BadRequestException('This update was already requested.');
     this.plans.delete(planId);
-    const accepted = await this.call<{ jobId: string; state: string }>('/v1/apply', { planId });
-    void followUpdate(notifyClientStatusChanged).then(notifyClientStatusChanged);
-    return accepted;
+    try {
+      const accepted = await this.call<{ jobId: string; state: string; phase?: string; backupId?: string }>(
+        backup ? '/v1/update-backup/apply' : '/v1/apply',
+        { planId },
+      );
+      if (accepted.backupId) this.plans.set(planId, { ...plan, waiting: accepted.backupId });
+      void followUpdate(notifyClientStatusChanged).then(notifyClientStatusChanged);
+      return accepted;
+    } catch (error) {
+      if (backup && error instanceof HttpException && [404, 422].includes(error.getStatus())) {
+        this.plans.set(planId, plan);
+        throw new UpdateBackupFailed(
+          error.getStatus() === 404 ? 'This server cannot back up before updating Orbis. Update its host service first.' : error.message,
+        );
+      }
+      throw error;
+    }
+  }
+
+  cancel(jobId: unknown) {
+    if (typeof jobId !== 'string' || !PLAN_ID.test(jobId)) throw new BadRequestException('Choose the update that is backing up.');
+    return this.call<{ jobId: string; state: 'cancelled' }>('/v1/update-backup/cancel', { jobId });
   }
 
   recover(jobId: unknown): Promise<{ jobId: string; state: string }> {

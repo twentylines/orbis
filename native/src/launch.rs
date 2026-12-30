@@ -424,13 +424,30 @@ pub fn job(state: &Path, units: &dyn Units, recent: u64) -> Option<Value> {
     .filter(|change| {
         !crate::restore::is_restore(change) && !crate::network::is_network(change) && !crate::relocate::is_move(change)
     });
-    let download = crate::update::job(state)
-        .filter(|job| job.install && job.state != update::State::Ready && job.changed.saturating_add(recent) > now());
+    let download = crate::update::job(state).filter(|job| {
+        job.install
+            && job.state != update::State::Ready
+            && (job.state == update::State::Downloading || job.changed.saturating_add(recent) > now())
+    });
     match (change, download) {
         // Whatever happened last counts.
         (Some(change), Some(download)) if download.started < change.until => Some(told(&change, units)),
         (_, Some(download)) => {
             let failed = download.state == update::State::Failed;
+            if let Some(id) = download.backup {
+                return Some(json!({
+                    "id": download.id,
+                    "state": if failed { "failed" } else { "running" },
+                    "phase": if download.cancelled { "backup-cancelled" } else if failed { "backup-failed" } else { "backing-up" },
+                    "backupId": id,
+                    "backupPercent": download.percent,
+                    "targetTag": download.tag,
+                    "startedAt": download.started,
+                    "finishedAt": failed.then_some(download.changed),
+                    "message": download.reason.unwrap_or_else(|| "Backing up apps and settings in Memory Lane.".to_owned()),
+                    "backupPolicy": "automatic",
+                }));
+            }
             Some(json!({
                 "id": download.id,
                 "state": if failed { "failed" } else { "running" },

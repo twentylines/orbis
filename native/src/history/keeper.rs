@@ -382,6 +382,23 @@ pub fn unlock(root: &Path, state: &Path, key: &str) -> io::Result<()> {
     mark_saved(state, &key)
 }
 
+pub fn check_update(root: &Path, state: &Path) -> io::Result<()> {
+    if find(root)?.is_none() {
+        return Err(refuse(
+            "Set up Memory Lane and make a first backup before updating Orbis.",
+        ));
+    }
+    if condition(root)? == Condition::Full {
+        return Err(refuse(
+            "The Memory Lane disk is full. Free some space before updating Orbis.",
+        ));
+    }
+    if is_locked(root, state)? {
+        return Err(refuse(NEEDS_KEY));
+    }
+    Ok(())
+}
+
 /// Whether there is a history that the key of this server does not open.
 pub fn is_locked(root: &Path, state: &Path) -> io::Result<bool> {
     let Some(at) = find(root)? else { return Ok(false) };

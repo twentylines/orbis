@@ -12,7 +12,12 @@ import dotenv from 'dotenv';
 import isIP from 'validator/lib/isIP.js';
 import isIPRange from 'validator/lib/isIPRange.js';
 import { validationDiagnostic } from '@/common/helpers/validation-diagnostics';
-import { appDataBase, backupBeforeAppUpdateAtStartup, hasPreparedStartupEnvironment } from '@/common/helpers/env-helpers';
+import {
+  appDataBase,
+  backupBeforeAppUpdateAtStartup,
+  backupBeforeOrbisUpdateAtStartup,
+  hasPreparedStartupEnvironment,
+} from '@/common/helpers/env-helpers';
 import { readCliSecret } from '@/common/helpers/permissions-helpers';
 import { LOG_LEVEL_ENUM, type LogLevel, LoggerService } from '../logger/logger.service';
 
@@ -185,6 +190,7 @@ export class ConfigurationService {
         logLevel,
         maxBackups: env.MAX_BACKUPS,
         backupBeforeAppUpdate: backupBeforeAppUpdateAtStartup(),
+        backupBeforeOrbisUpdate: backupBeforeOrbisUpdateAtStartup(),
         themeBase: env.THEME_BASE,
         themeColor: env.THEME_COLOR,
         experimental: {
@@ -293,6 +299,7 @@ export class ConfigurationService {
         // Settings from another server do not move the apps' data of this one.
         appDataPath: this.config.userSettings.appDataPath,
         backupBeforeAppUpdate: parsed.backupBeforeAppUpdate !== false,
+        backupBeforeOrbisUpdate: parsed.backupBeforeOrbisUpdate === true,
         themeBase: parsed.themeBase ?? 'light',
         themeColor: parsed.themeColor ?? 'blue',
         ...this.networkSettings(),

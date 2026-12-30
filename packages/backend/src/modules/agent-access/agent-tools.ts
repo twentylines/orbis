@@ -102,6 +102,7 @@ export const generalSettings: ToolInput = {
   timeZone: { type: 'string', maxLength: 64, description: 'Such as Europe/Paris' },
   guestDashboard: { type: 'boolean', description: 'Shows chosen apps to visitors who are not signed in' },
   backupBeforeAppUpdate: { type: 'boolean' },
+  backupBeforeOrbisUpdate: { type: 'boolean' },
   maxBackups: { type: 'integer', minimum: 0, maximum: 100, description: 'How many backups to keep for each app' },
   eventsTimeout: { type: 'integer', minimum: 1, maximum: 120, description: 'Minutes an app task may take' },
   advancedSettings: { type: 'boolean', description: 'Shows the advanced options of apps' },
@@ -1283,7 +1284,7 @@ export const agentTools: Record<string, Tool> = {
     access: 'full',
     title: 'Install an Orbis update',
     description:
-      'Install the reviewed Orbis update. Apps keep running, but Orbis and this connection are away for a few minutes. Ask the user first.',
+      'Install the reviewed Orbis update. Orbis and this connection are away for a few minutes. If enabled, Memory Lane briefly stops each app to back it up first. Ask the user first.',
     input: { plan },
     required: ['plan'],
     destructive: true,

@@ -5,7 +5,7 @@ import { lt, valid } from 'semver';
 import isEmail from 'validator/lib/isEmail.js';
 import { isPublishedOrbisReleaseTag, isStableOrbisReleaseTag } from '@runtipi/common/schemas/orbis-release-channel';
 import { DatabaseService } from '@/core/database/database.service';
-import { HostUpdatesService, type HostUpdatePlan } from './host-updates.service';
+import { HostUpdatesService, UpdateBackupFailed, type HostUpdatePlan } from './host-updates.service';
 import { fetchPublishedReleaseManifest, type PublishedReleaseManifest } from './published-release-manifest';
 import { OrbisReleaseChannelsService } from '../system/orbis-release-channels.service';
 import { OrbisReleaseService } from '../system/orbis-release.service';
@@ -189,7 +189,7 @@ export class OrbisDowngradeService {
     return review;
   }
 
-  async apply(planId: unknown, forced = false) {
+  async apply(planId: unknown, forced = false, skipBackup = false) {
     if (typeof forced !== 'boolean') throw new BadRequestException('Confirm whether to force this downgrade.');
     const review = typeof planId === 'string' ? this.reviews.get(planId) : undefined;
     if (!review || review.expiresAt < Date.now()) throw new BadRequestException('Create a new downgrade review before continuing.');
@@ -206,6 +206,13 @@ export class OrbisDowngradeService {
     }
     if (this.reviews.get(review.planId) !== review || review.expiresAt <= Date.now()) throw new BadRequestException('Review this version again.');
     this.reviews.delete(review.planId);
-    return this.host.apply(review.planId, review.operation === 'downgrade', true);
+    try {
+      const result = await this.host.apply(review.planId, review.operation === 'downgrade', true, skipBackup);
+      if (result.backupId) this.reviews.set(review.planId, review);
+      return result;
+    } catch (error) {
+      if (error instanceof UpdateBackupFailed) this.reviews.set(review.planId, review);
+      throw error;
+    }
   }
 }

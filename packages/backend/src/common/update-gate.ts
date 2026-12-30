@@ -4,6 +4,7 @@ import { readHostSocket } from '@/modules/system/host-socket';
 import { isRecord } from './values';
 
 const stages = {
+  'backing-up': 'preparing',
   preparing: 'preparing',
   downloading: 'downloading',
   stopping: 'applying',

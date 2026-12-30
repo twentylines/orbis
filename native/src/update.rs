@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::backup::{self, Store};
 use crate::change::now;
 use crate::docker::Docker;
 use crate::docker::found;
@@ -47,9 +48,32 @@ pub struct Job {
     pub started: u64,
     pub changed: u64,
     pub reason: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backup: Option<String>,
+    #[serde(default)]
+    pub percent: Option<u8>,
+    #[serde(default)]
+    pub cancelled: bool,
 }
 
 impl Job {
+    fn new(order: &Order, backup: Option<&str>) -> Self {
+        Self {
+            id: order.id.to_owned(),
+            tag: order.tag.to_owned(),
+            install: order.install,
+            state: State::Downloading,
+            done: 0,
+            all: None,
+            started: now(),
+            changed: 0,
+            reason: None,
+            backup: backup.map(str::to_owned),
+            percent: None,
+            cancelled: false,
+        }
+    }
+
     fn save(&mut self, state: &Path) -> io::Result<()> {
         self.changed = now();
         files::save(&state.join(FILE), self)
@@ -84,7 +108,14 @@ pub fn job(state: &Path) -> Option<Job> {
             .unwrap_or(false)
     {
         job.state = State::Failed;
-        job.reason = Some("The download was interrupted.".to_owned());
+        job.reason = Some(
+            if job.backup.is_some() {
+                "The backup before updating was interrupted."
+            } else {
+                "The download was interrupted."
+            }
+            .to_owned(),
+        );
     }
     Some(job)
 }
@@ -96,6 +127,21 @@ pub fn end_download(state: &Path) -> io::Result<()> {
         return Ok(());
     }
     Err(refuse(STUCK))
+}
+
+pub fn cancel_backup(state: &Path, units: &dyn Units, id: &str) -> io::Result<Option<String>> {
+    let Some(mut job) = job(state).filter(|job| job.id == id && job.state == State::Downloading) else {
+        return Ok(None);
+    };
+    let Some(backup) = job.backup.clone() else {
+        return Ok(None);
+    };
+    units.end(&[format!("orbis-update-fetch-{id}.service")])?;
+    job.state = State::Failed;
+    job.cancelled = true;
+    job.reason = Some("The backup and update were cancelled.".to_owned());
+    job.save(state)?;
+    Ok(Some(backup))
 }
 
 pub struct Order<'a> {
@@ -188,22 +234,54 @@ impl Updater<'_> {
 
     /// Downloads a release, and installs it if that was asked for.
     pub fn run(&self, order: &Order, show: impl FnMut(&Job)) -> io::Result<()> {
+        self.run_after(order, None, show)
+    }
+
+    fn wait_for_backup(&self, job: &mut Job, root: &Path, id: &str) -> io::Result<()> {
+        let store = Store::new(root);
+        loop {
+            let run = store.read(id)?;
+            if run.origin != backup::Origin::History || run.label.as_deref() != Some("update") {
+                return Err(refuse("The backup for this update could not be verified."));
+            }
+            match run.state {
+                backup::State::Ready if run.resume.is_empty() => {
+                    job.backup = None;
+                    job.percent = None;
+                    return job.save(&self.place.state);
+                }
+                backup::State::Ready => return Err(refuse("An app did not restart after the backup.")),
+                backup::State::Working if self.units.active(backup::UNITS)?.contains(&backup::unit(id)) => {
+                    let percent = run.percent.or_else(|| {
+                        let total = run.total.filter(|total| *total > 0)?;
+                        Some((run.done.saturating_mul(100) / total).min(99) as u8)
+                    });
+                    if job.percent != percent {
+                        job.percent = percent;
+                        job.save(&self.place.state)?;
+                    }
+                }
+                backup::State::Working if store.read(id)?.state != backup::State::Working => continue,
+                _ => {
+                    job.cancelled = run.state == backup::State::Cancelled;
+                    return Err(refuse(
+                        run.reason.unwrap_or_else(|| "The backup was interrupted.".to_owned()),
+                    ));
+                }
+            }
+            std::thread::sleep(Duration::from_millis(if cfg!(test) { 10 } else { 500 }));
+        }
+    }
+
+    pub fn run_after(&self, order: &Order, backup: Option<(&Path, &str)>, show: impl FnMut(&Job)) -> io::Result<()> {
         let state = &self.place.state;
-        let mut job = Job {
-            id: order.id.to_owned(),
-            tag: order.tag.to_owned(),
-            install: order.install,
-            state: State::Downloading,
-            done: 0,
-            all: None,
-            started: now(),
-            changed: 0,
-            reason: None,
-        };
+        let mut job = Job::new(order, backup.map(|(_, id)| id));
         // Somebody may be waiting for this very job, so it always says how it went.
         let held = self.claim().and_then(|held| job.save(state).map(|()| held));
         let package = match &held {
-            Ok(_) => self.download(&mut job, order.identity, show),
+            Ok(_) => backup
+                .map_or(Ok(()), |(root, id)| self.wait_for_backup(&mut job, root, id))
+                .and_then(|()| self.download(&mut job, order.identity, show)),
             Err(error) => Err(refuse(error.to_string())),
         };
         let result = package.and_then(|package| {
@@ -225,9 +303,19 @@ impl Updater<'_> {
 
     /// Hands the work to its own unit, so it goes on when the dashboard or this service stops.
     pub fn send(&self, program: &Path, order: &Order, stable: bool) -> io::Result<()> {
+        self.send_after(program, order, stable, None)
+    }
+
+    pub fn send_after(&self, program: &Path, order: &Order, stable: bool, backup: Option<&str>) -> io::Result<()> {
         // The newest request counts. One that is just handing its release over does so first.
         let _admission = hold::admit(&self.place.state, hold::LONGEST)?;
         let running = self.units.active("orbis-update-fetch-*.service")?;
+        let previous = job(&self.place.state).filter(|job| job.backup.is_some());
+        if previous.as_ref().is_some_and(|job| {
+            job.state == State::Downloading && running.contains(&format!("orbis-update-fetch-{}.service", job.id))
+        }) {
+            return Err(refuse("Wait for the backup before the Orbis update to finish."));
+        }
         let _ = self.units.end(&running);
         let mut arguments: Vec<String> = [&*program.to_string_lossy(), "fetch", order.tag, "--id", order.id]
             .map(str::to_owned)
@@ -241,8 +329,23 @@ impl Updater<'_> {
         if stable {
             arguments.push("--return-to-stable".to_owned());
         }
+        if let Some(id) = backup {
+            arguments.extend(["--after-backup", id].map(str::to_owned));
+        }
+        let announce = backup.is_some() || previous.is_some_and(|job| job.id == order.id);
+        if announce {
+            Job::new(order, backup).save(&self.place.state)?;
+        }
         self.units
             .detach(&format!("orbis-update-fetch-{}.service", order.id), &arguments)
+            .inspect_err(|error| {
+                if announce {
+                    let mut job = Job::new(order, backup);
+                    job.state = State::Failed;
+                    job.reason = Some(error.to_string());
+                    let _ = job.save(&self.place.state);
+                }
+            })
     }
 }
 
@@ -250,6 +353,101 @@ impl Updater<'_> {
 mod tests {
     use super::*;
     use crate::fake::{Fake, FakeUnits, Folder, release, serve};
+
+    #[test]
+    fn the_installer_waits_for_its_own_successful_memory_lane_run() {
+        let server = crate::whole::Server::new("before-update");
+        let backups = server.backups();
+        let store = Store::new(&server.root);
+        let state = &server.place.state;
+        let units = &server.units;
+        let status = || crate::launch::job(state, units, u64::MAX).unwrap();
+        assert!(
+            backups
+                .before_update()
+                .unwrap_err()
+                .to_string()
+                .contains("Set up Memory Lane")
+        );
+        let first = crate::whole::remember(&server, |id| server.worker().run("history", id));
+        assert_eq!(first.state, backup::State::Ready);
+        let (signed, keys) = release(&server.folder, "9.9.9", "one");
+        let identity = crate::package::peek(&signed[..], &keys).unwrap().1;
+        let path = "/releases/download/v9.9.9/orbis.orbis";
+        let mut releases = Releases::new(Some(serve(&[(path, &signed)])));
+        releases.keys = keys;
+        let updater = Updater {
+            place: &server.place,
+            docker: &server.docker,
+            units,
+            releases: &releases,
+        };
+        let order = Order {
+            id: "a",
+            tag: "v9.9.9",
+            identity: Some(&identity),
+            install: true,
+            extra: &[],
+        };
+        let send = |id: &str| {
+            updater
+                .send_after(Path::new("/orbis"), &order, false, Some(id))
+                .unwrap()
+        };
+
+        let cancelled = backups.before_update().unwrap();
+        send(&cancelled.id);
+        assert!(updater.send(Path::new("/orbis"), &order, false).is_err());
+        assert!(!backups.cancel_update("other").unwrap());
+        assert!(server.backups().cancel_update(order.id).unwrap());
+        assert!(!units.runs("orbis-update-fetch-a.service"));
+        assert!(!units.runs(&backup::unit(&cancelled.id)));
+        assert_eq!(status()["phase"], "backup-cancelled");
+        assert_eq!(store.read(&cancelled.id).unwrap().state, backup::State::Cancelled);
+
+        let stopped = backups.before_update().unwrap();
+        send(&stopped.id);
+        backups.cancel(&stopped.id).unwrap();
+        assert!(!units.runs("orbis-update-fetch-a.service"));
+        assert_eq!(status()["phase"], "backup-cancelled");
+
+        let mut failed = backups.before_update().unwrap();
+        send(&failed.id);
+        failed.state = backup::State::Failed;
+        failed.reason = Some("The disk is full.".into());
+        store.save(&mut failed).unwrap();
+        units.stop(&[backup::unit(&failed.id)]).unwrap();
+        let run = |id: &str| updater.run_after(&order, Some((&server.root, id)), |_| {});
+        assert_eq!(run(&failed.id).unwrap_err().to_string(), "The disk is full.");
+        assert_eq!(status()["phase"], "backup-failed");
+        assert!(!units.runs("orbis-update-a.service"));
+        assert!(files::try_lock(&files::lock_file(&state.join(LOCK)).unwrap()).unwrap());
+        units.stop(&["orbis-update-fetch-a.service".into()]).unwrap();
+
+        updater.send(Path::new("/orbis"), &order, false).unwrap();
+        assert_eq!(status()["phase"], "downloading");
+        units.stop(&["orbis-update-fetch-a.service".into()]).unwrap();
+
+        let mut good = backups.before_update().unwrap();
+        good.percent = Some(47);
+        store.save(&mut good).unwrap();
+        send(&good.id);
+        std::thread::scope(|scope| {
+            let worker = scope.spawn(|| run(&good.id));
+            let progress = files::wait_for(Duration::from_secs(3), 10, || {
+                let job = status();
+                job["phase"] == "backing-up" && job["backupPercent"] == 47 && job["backupId"] == good.id
+            });
+            let early = units.runs("orbis-update-a.service");
+            let result = server.worker().run("history", &good.id);
+            units.stop(&[backup::unit(&good.id)]).unwrap();
+            result.unwrap();
+            worker.join().unwrap().unwrap();
+            assert!(progress && !early);
+        });
+        assert!(units.runs("orbis-update-a.service"));
+        assert!(job(state).unwrap().backup.is_none());
+    }
 
     #[test]
     fn what_was_downloaded_and_reviewed_is_what_gets_installed() {

@@ -54,6 +54,14 @@ it('stays closed until the installer is done with this version', async () => {
   expect(await code('get', '/api/apps/installed')).toBe(200);
 });
 
+it('keeps the dashboard and cancellation available until Memory Lane finishes', async () => {
+  job = running('backing-up');
+  await followUpdate(() => undefined);
+  expect(await status()).toMatchObject({ state: 'updating', stage: 'preparing' });
+  expect(await code('post', '/api/host-updates/cancel')).toBe(200);
+  expect(await code('get', '/api/host-updates/status')).toBe(200);
+});
+
 it('shows the update everywhere while it downloads, and keeps working until then', async () => {
   job = { ...running('downloading'), targetTag: 'v0.9.15-beta.0' };
   await followUpdate(() => undefined);

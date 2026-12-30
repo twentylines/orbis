@@ -99,7 +99,7 @@ describe('reviewed Orbis downgrades', () => {
     expect(await service.apply(id)).toEqual({ jobId: id, state: 'running' });
     expect(execute).toHaveBeenCalledTimes(2);
     expect(host.apply).toHaveBeenCalledTimes(1);
-    expect(host.apply).toHaveBeenCalledWith(id, true, true);
+    expect(host.apply).toHaveBeenCalledWith(id, true, true, false);
     await expect(service.apply(id)).rejects.toThrow('new downgrade review');
   });
   it('rejects changed database state before contacting host apply', async () => {
@@ -192,7 +192,7 @@ describe('reviewed Orbis downgrades', () => {
     expect(host.apply).not.toHaveBeenCalled();
     await expect(service.apply(id, true)).resolves.toEqual({ jobId: id, state: 'running' });
     expect(host.plan).toHaveBeenCalledWith(tag, true, true);
-    expect(host.apply).toHaveBeenCalledWith(id, true, true);
+    expect(host.apply).toHaveBeenCalledWith(id, true, true, false);
     await expect(service.apply(id, true)).rejects.toThrow('new downgrade review');
   });
 

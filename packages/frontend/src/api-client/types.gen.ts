@@ -77,6 +77,7 @@ export type AppContextDto = {
         sslPort: number;
         timeZone: string;
         backupBeforeAppUpdate?: boolean;
+        backupBeforeOrbisUpdate?: boolean;
         experimental_insecureCookie?: boolean;
         themeBase?: string;
         themeColor?: string;
@@ -100,6 +101,7 @@ export type UserSettingsBody = {
     appDataPath?: string;
     appsRepoUrl?: string;
     backupBeforeAppUpdate?: boolean;
+    backupBeforeOrbisUpdate?: boolean;
     demoMode?: boolean;
     dnsIp?: string;
     domain?: string;
@@ -2885,7 +2887,11 @@ export type HostUpdatesStableChannelPlanResponses = {
 };
 
 export type HostUpdatesStableChannelApplyData = {
-    body?: never;
+    body: {
+        planId: string;
+        withoutBackup?: boolean;
+        force?: boolean;
+    };
     path?: never;
     query?: never;
     url: '/api/host-updates/channel/stable/apply';
@@ -3195,13 +3201,29 @@ export type HostUpdatesDownloadResponses = {
 };
 
 export type HostUpdatesApplyData = {
-    body?: never;
+    body: {
+        planId: string;
+        withoutBackup?: boolean;
+    };
     path?: never;
     query?: never;
     url: '/api/host-updates/apply';
 };
 
 export type HostUpdatesApplyResponses = {
+    202: unknown;
+};
+
+export type HostUpdatesCancelData = {
+    body: {
+        jobId: string;
+    };
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/cancel';
+};
+
+export type HostUpdatesCancelResponses = {
     202: unknown;
 };
 

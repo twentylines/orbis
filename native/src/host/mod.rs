@@ -169,6 +169,7 @@ impl Host {
                     | "/v1/packages/apply"
                     | "/v1/download"
                     | "/v1/apply"
+                    | "/v1/update-backup/apply"
                     | "/v1/recover"
             )
         {
@@ -251,7 +252,29 @@ impl Host {
             ("POST", "/v1/channel") => answered(200, self.updates.choose(&body)),
             ("POST", "/v1/plan") => answered(200, self.updates.review(field("tag"), body["returnToStable"] == true)),
             ("POST", "/v1/download") => answered(200, self.updates.download(field("planId"))),
-            ("POST", "/v1/apply") => answered(202, self.updates.apply(field("planId"))),
+            ("POST", path @ ("/v1/apply" | "/v1/update-backup/apply")) => {
+                let backups = (path == "/v1/update-backup/apply")
+                    .then(|| self.known_backups())
+                    .transpose();
+                match backups
+                    .map_err(updates::ApplyError::Backup)
+                    .and_then(|backups| self.updates.apply(field("planId"), backups))
+                {
+                    Ok(value) => Response::json(202, &value),
+                    Err(updates::ApplyError::Backup(error)) => Response::json(422, &json!({ "error": reason(&error) })),
+                    Err(updates::ApplyError::Update(error)) => answered(202, Err(error)),
+                }
+            }
+            ("POST", "/v1/update-backup/cancel") => answered(
+                202,
+                self.known_backups().and_then(|backups| {
+                    let id = field("jobId");
+                    if !backups.cancel_update(id)? {
+                        return Err(packages::refuse("This update is no longer backing up."));
+                    }
+                    Ok(json!({ "jobId": id, "state": "cancelled" }))
+                }),
+            ),
             ("POST", "/v1/recover") => answered(202, self.updates.recover(field("jobId"))),
             ("GET", "/v1/assistant") => answer(self.assistant.programs()),
             ("POST", "/v1/assistant/identify") => answered(200, self.assistant.identify(&body)),

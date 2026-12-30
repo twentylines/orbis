@@ -25,7 +25,7 @@ afterEach(async () => {
 it('round trips real validated settings and dashboard parts through the encrypted bundle', async () => {
   const prefs = splitSettingsPreferences({ ...structuredClone(DEFAULT_DESKTOP_PREFERENCES), serverName: 'Saved display name' });
   const values = {
-    settings: { version: 1, server: { timeZone: 'UTC', allowAutoThemes: true }, desktop: prefs.settings },
+    settings: { version: 1, server: { timeZone: 'UTC', allowAutoThemes: true, backupBeforeOrbisUpdate: true }, desktop: prefs.settings },
     dashboard: { version: 1, desktop: prefs.dashboard },
   };
   const parts = [];

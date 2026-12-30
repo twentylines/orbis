@@ -60,9 +60,14 @@ it('persists the app backup preference without changing unrelated settings', asy
   const read = vi.spyOn(fs.promises, 'readFile').mockResolvedValue(JSON.stringify({ guestDashboard: false }));
   write.mockClear();
   try {
-    await service.setUserSettings({ backupBeforeAppUpdate: false });
-    expect(JSON.parse(String(write.mock.calls[0]?.[1]))).toEqual({ guestDashboard: false, backupBeforeAppUpdate: false });
+    await service.setUserSettings({ backupBeforeAppUpdate: false, backupBeforeOrbisUpdate: true });
+    expect(JSON.parse(String(write.mock.calls[0]?.[1]))).toEqual({
+      guestDashboard: false,
+      backupBeforeAppUpdate: false,
+      backupBeforeOrbisUpdate: true,
+    });
     expect(service.get('userSettings').backupBeforeAppUpdate).toBe(false);
+    expect(service.get('userSettings').backupBeforeOrbisUpdate).toBe(true);
   } finally {
     read.mockRestore();
   }

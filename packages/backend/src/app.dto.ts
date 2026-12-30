@@ -12,6 +12,7 @@ export const settingsSchema = type({
   appDataPath: 'string.trim',
   appsRepoUrl: 'string.url',
   backupBeforeAppUpdate: 'boolean?',
+  backupBeforeOrbisUpdate: 'boolean?',
   demoMode: 'boolean',
   dnsIp: 'string.ip.v4',
   domain: 'string.trim',

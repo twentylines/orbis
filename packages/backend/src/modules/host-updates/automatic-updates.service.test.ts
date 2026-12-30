@@ -1,3 +1,4 @@
+import { UpdateBackupFailed } from './host-updates.service';
 import { AppAccessRequired } from '../app-lifecycle/handlers/update-app.handler';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -367,6 +368,40 @@ describe('server automatic update scheduling', () => {
     await running;
     expect((await automatic.read()).settings.orbis.enabled).toBe(false);
     expect(host.apply).not.toHaveBeenCalled();
+  });
+
+  it('skips an unavailable backup for one slot and tries again without bypassing it', async () => {
+    host.apply.mockRejectedValueOnce(new UpdateBackupFailed('The backup disk is away.'));
+    await automatic.update(settings());
+    quiet();
+    await automatic.tick();
+    expect((await automatic.read()).lastAttempt).toMatchObject({ state: 'failed', message: expect.stringContaining('disk is away') });
+    await automatic.tick();
+    expect(host.apply).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 86400000);
+    await automatic.tick();
+    expect(host.apply.mock.calls).toEqual([['reviewed'], ['reviewed']]);
+  });
+
+  it.each(['backup-failed', 'backup-cancelled'])('follows a backup across a dashboard restart and reschedules after %s', async (phase) => {
+    host.apply.mockResolvedValueOnce({ jobId: plan.planId, state: 'running', backupId: 'moment' });
+    await automatic.update(settings());
+    quiet();
+    await automatic.tick();
+    const job = { id: plan.planId, targetTag: plan.targetTag, state: 'running', phase: 'backing-up', backupId: 'moment', backupPercent: 46 };
+    host.status.mockResolvedValue({ ...healthy, job });
+    automatic.onModuleDestroy();
+    automatic = create();
+    await automatic.onModuleInit();
+    expect((await automatic.read()).lastAttempt).toMatchObject({ state: 'accepted', backupId: 'moment' });
+    host.status.mockResolvedValue({ ...healthy, job: { ...job, state: 'failed', phase, message: 'The backup did not finish.' } });
+    expect((await automatic.read()).lastAttempt).toMatchObject({ state: 'failed', message: expect.stringContaining('did not finish') });
+    quiet();
+    await automatic.tick();
+    expect(host.apply).toHaveBeenCalledTimes(1);
+    vi.setSystemTime(Date.now() + 86400000);
+    await automatic.tick();
+    expect(host.apply.mock.calls).toEqual([['reviewed'], ['reviewed']]);
   });
 
   it('never replays an unconfirmed or failed apply, including after restart', async () => {

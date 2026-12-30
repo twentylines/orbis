@@ -13,6 +13,7 @@ const version = { current: '4.12.0', latest: '4.12.0', body: '', releases: [], s
 const settings = {
   advancedSettings: false,
   backupBeforeAppUpdate: true,
+  backupBeforeOrbisUpdate: false,
   allowAutoThemes: false,
   appDataPath: '/fixture',
   appsRepoUrl: 'https://example.com/catalogue',

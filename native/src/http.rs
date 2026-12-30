@@ -211,6 +211,7 @@ impl Response {
             404 => "Not Found",
             405 => "Method Not Allowed",
             409 => "Conflict",
+            422 => "Unprocessable Content",
             423 => "Locked",
             429 => "Too Many Requests",
             _ => "Service Unavailable",

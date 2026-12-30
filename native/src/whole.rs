@@ -2172,6 +2172,13 @@ fn the_history_can_live_on_another_disk() {
     fs::rename(&disk, &away).unwrap();
     fs::create_dir_all(&disk).unwrap();
     assert!(backups.move_history(Some(chosen), true).is_err());
+    assert!(
+        backups
+            .before_update()
+            .unwrap_err()
+            .to_string()
+            .contains("Connect the disk")
+    );
     let refused = remember(&server, run);
     assert_eq!(refused.state, crate::backup::State::Failed);
     assert!(refused.reason.unwrap().starts_with("The history is not in"));
@@ -2915,6 +2922,13 @@ fn cached_history_notices_a_lost_key() {
     assert_eq!(backups.history()["moments"].each().count(), 1);
     fs::remove_file(server.place.state.join("history.key")).unwrap();
     assert_eq!(backups.history()["locked"], true);
+    assert!(
+        backups
+            .before_update()
+            .unwrap_err()
+            .to_string()
+            .contains("recovery key")
+    );
 }
 
 #[test]

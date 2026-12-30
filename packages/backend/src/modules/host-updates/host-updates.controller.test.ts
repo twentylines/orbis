@@ -12,7 +12,7 @@ import path from 'node:path';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { HostUpdatesController } from './host-updates.controller';
-import { HostUpdatesService } from './host-updates.service';
+import { HostUpdatesService, UpdateBackupFailed } from './host-updates.service';
 import { HostUpdatesGuard } from './host-updates.guard';
 import { OrbisDowngradeService } from './orbis-downgrade.service';
 
@@ -319,7 +319,7 @@ describe('host update authorization', () => {
     await request(server).post('/host-updates/channel/stable/plan').set(headers).send({ force: true }).expect(200);
     await request(server).post('/host-updates/channel/stable/apply').set(headers).send({ planId: 'reviewed' }).expect(202);
     expect(downgrades.planStable).toHaveBeenCalledExactlyOnceWith(true);
-    expect(downgrades.apply).toHaveBeenCalledExactlyOnceWith('reviewed', false);
+    expect(downgrades.apply).toHaveBeenCalledExactlyOnceWith('reviewed', false, false);
   });
 
   it('restricts release compatibility metadata to an operator session and one exact tag query', async () => {
@@ -535,5 +535,15 @@ describe('host update authorization', () => {
     const accepted = await base.post('/host-updates/apply').set(headers).send({ planId: '00000000-0000-4000-8000-000000000000' });
     expect(accepted.status).toBe(202);
     expect(hostUpdates.apply).toHaveBeenCalledTimes(1);
+    for (const withoutBackup of [null, 'true', 1, {}])
+      await base.post('/host-updates/apply').set(headers).send({ planId: 'reviewed', withoutBackup }).expect(400);
+    hostUpdates.apply.mockRejectedValueOnce(new UpdateBackupFailed('The backup disk is away.'));
+    const refused = await base.post('/host-updates/apply').set(headers).send({ planId: 'reviewed' }).expect(422);
+    expect(refused.body.message).toBe('The backup disk is away.');
+    await base.post('/host-updates/apply').set(headers).send({ planId: 'reviewed', withoutBackup: true }).expect(202);
+    expect(hostUpdates.apply).toHaveBeenLastCalledWith('reviewed', false, false, true);
+    await base.post('/host-updates/cancel').set(headers).send({ jobId: 'reviewed', extra: 1 }).expect(400);
+    await base.post('/host-updates/cancel').set(headers).send({ jobId: 'reviewed' }).expect(202);
+    expect(hostUpdates.cancel).toHaveBeenCalledExactlyOnceWith('reviewed');
   });
 });

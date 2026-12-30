@@ -1,3 +1,4 @@
+import { ApiBody } from '@nestjs/swagger';
 import type { Request } from 'express';
 import { sha256Hex, isRecord } from '@/common/values';
 import fs from 'node:fs/promises';
@@ -9,8 +10,18 @@ import { AuthService } from '@/modules/auth/auth.service';
 import { backupCredentials, backupOperator } from '../system-backups/backup-access';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { HostUpdatesGuard } from './host-updates.guard';
-import { HostUpdatesService, type HostAppDataReview, type HostAppDataStatus } from './host-updates.service';
+import { HostUpdatesService, withoutBackup, type HostAppDataReview, type HostAppDataStatus } from './host-updates.service';
 import { OrbisDowngradeService } from './orbis-downgrade.service';
+
+const applyBody = (stable = false) =>
+  ApiBody({
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      required: ['planId'],
+      properties: { planId: { type: 'string' }, withoutBackup: { type: 'boolean' }, ...(stable ? { force: { type: 'boolean' } } : {}) },
+    },
+  });
 
 function only(body: unknown, field: string, problem: string) {
   const value = isRecord(body) && Object.keys(body).length === 1 ? body[field] : undefined;
@@ -55,18 +66,13 @@ export class HostUpdatesController {
     return this.downgrades.planStable(body.force === true);
   }
 
+  @applyBody(true)
   @Post('channel/stable/apply')
   @HttpCode(202)
   stableChannelApply(@Body() body: Record<string, unknown>) {
-    if (
-      !body ||
-      Array.isArray(body) ||
-      typeof body.planId !== 'string' ||
-      Object.keys(body).some((key) => !['planId', 'force'].includes(key)) ||
-      ('force' in body && typeof body.force !== 'boolean')
-    )
+    if (!body || Array.isArray(body) || typeof body.planId !== 'string' || ('force' in body && typeof body.force !== 'boolean'))
       throw new BadRequestException('Confirm one reviewed Stable installation.');
-    return this.downgrades.apply(body.planId, body.force === true);
+    return this.downgrades.apply(body.planId, body.force === true, withoutBackup(body, true));
   }
 
   @Get('release-compatibility')
@@ -326,11 +332,19 @@ export class HostUpdatesController {
     return this.hostUpdates.download(body.planId);
   }
 
+  @applyBody()
   @Post('apply')
   @HttpCode(202)
   apply(@Body() body: Record<string, unknown>) {
-    if (!body || Object.keys(body).length !== 1) throw new BadRequestException('Choose one update plan.');
-    return this.hostUpdates.apply(body.planId);
+    const skip = withoutBackup(body);
+    return this.hostUpdates.apply(body.planId, false, false, skip);
+  }
+
+  @ApiBody({ schema: { type: 'object', additionalProperties: false, required: ['jobId'], properties: { jobId: { type: 'string' } } } })
+  @Post('cancel')
+  @HttpCode(202)
+  cancel(@Body() body: Record<string, unknown>) {
+    return this.hostUpdates.cancel(only(body, 'jobId', 'Choose the update that is backing up.').jobId);
   }
 
   @Post('recover')

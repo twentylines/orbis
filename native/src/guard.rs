@@ -334,7 +334,14 @@ impl Guard {
                 let Some(id) = text("jobId").filter(|id| is_identifier(id)) else {
                     return (problem(400, "Choose the update to stop."), None);
                 };
-                match launch::interrupt(&self.setup.place, &*self.setup.units, id) {
+                let stop = self.setup.backups.cancel_update(id).and_then(|stopped| {
+                    if stopped {
+                        Ok(())
+                    } else {
+                        launch::interrupt(&self.setup.place, &*self.setup.units, id)
+                    }
+                });
+                match stop {
                     Ok(()) => (accept("accepted", id), None),
                     Err(error) => (problem(409, &error.to_string()), None),
                 }

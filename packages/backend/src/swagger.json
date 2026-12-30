@@ -3416,6 +3416,31 @@
       "post": {
         "operationId": "hostUpdatesStableChannelApply",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "planId"
+                ],
+                "properties": {
+                  "planId": {
+                    "type": "string"
+                  },
+                  "withoutBackup": {
+                    "type": "boolean"
+                  },
+                  "force": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "description": ""
@@ -3815,6 +3840,61 @@
       "post": {
         "operationId": "hostUpdatesApply",
         "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "planId"
+                ],
+                "properties": {
+                  "planId": {
+                    "type": "string"
+                  },
+                  "withoutBackup": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/cancel": {
+      "post": {
+        "operationId": "hostUpdatesCancel",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "jobId"
+                ],
+                "properties": {
+                  "jobId": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "202": {
             "description": ""
@@ -7602,6 +7682,9 @@
               "backupBeforeAppUpdate": {
                 "type": "boolean"
               },
+              "backupBeforeOrbisUpdate": {
+                "type": "boolean"
+              },
               "experimental_insecureCookie": {
                 "type": "boolean"
               },
@@ -7706,6 +7789,9 @@
             "format": "uri"
           },
           "backupBeforeAppUpdate": {
+            "type": "boolean"
+          },
+          "backupBeforeOrbisUpdate": {
             "type": "boolean"
           },
           "demoMode": {

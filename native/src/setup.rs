@@ -32,6 +32,7 @@ struct Options {
     id: Option<String>,
     /// The package somebody reviewed. Nothing else is installed under its name.
     identity: Option<String>,
+    after_backup: Option<String>,
     data: Option<PathBuf>,
     address: Option<String>,
     http: Option<u16>,
@@ -87,6 +88,7 @@ fn parse(arguments: &[String]) -> io::Result<Options> {
         match name.as_str() {
             "--package" => options.package = Some(value.into()),
             "--id" => options.id = Some(value.clone()),
+            "--after-backup" => options.after_backup = Some(value.clone()),
             "--identity" => options.identity = Some(value.clone()),
             "--key" => options.key = Some(value.into()),
             "--output" => options.output = Some(value.into()),
@@ -363,7 +365,17 @@ fn in_the_background(updater: &Updater, config: &Config, tag: &str, id: &str, op
         install: options.install,
         extra: &[],
     };
-    updater.run(&order, |_| {})?;
+    let backup = match options.after_backup.as_deref() {
+        Some(id) => Some((
+            config
+                .root
+                .as_deref()
+                .ok_or_else(|| refuse("Memory Lane is unavailable."))?,
+            id,
+        )),
+        None => None,
+    };
+    updater.run_after(&order, backup, |_| {})?;
     if let (true, true, Some(root)) = (options.install, options.to_stable, &config.root)
         && follow(updater.place, updater.docker, updater.units, id)?.state == State::Complete
     {

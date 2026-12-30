@@ -111,6 +111,7 @@ export const dashboardActions: Record<string, Action> = {
   app_data_remove_old: send('/host-updates/app-data/old/remove', { path: text }, loss),
   tailscale_status: get('/host-updates/tailscale/setup'),
   tailscale_setup: send('/host-updates/tailscale/setup'),
+  cancel_orbis_update_backup: send('/host-updates/cancel', { jobId: text }, dashboard),
   completion_notice: send('/host-updates/completion-notice', { id: text }),
   upload_wallpaper: send('/desktop-preferences/wallpaper', media, image),
   custom_app_image: send('/custom-apps/:urn/image', { ...media, name: { ...media.name, description: 'JPEG image filename.' } }, { upload: 'jpeg' }),

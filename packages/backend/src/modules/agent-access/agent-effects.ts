@@ -120,6 +120,7 @@ const settingLabels: Record<string, string> = {
   timeZone: 'Time zone',
   guestDashboard: 'Dashboard for visitors who are not signed in',
   backupBeforeAppUpdate: 'Backup before app updates',
+  backupBeforeOrbisUpdate: 'Backup before Orbis updates',
   maxBackups: 'Backups that are kept for each app',
   eventsTimeout: 'Minutes an app task may take',
   advancedSettings: 'Advanced app options',
@@ -396,7 +397,10 @@ export const agentEffects: Record<string, Effects> = {
   remove_docker_app: () => [],
   install_system_updates: () => [row('Installed', 'Right after you confirm')],
   restart_server: () => [row('This server', 'Everything on it stops for a few minutes')],
-  install_orbis_update: () => [row('Orbis', 'Is away for a few minutes'), row('Apps', 'Keep running')],
+  install_orbis_update: async (_, api) => [
+    row('Orbis', 'Is away for a few minutes'),
+    row('Apps', (await readSettings(api)).backupBeforeOrbisUpdate === true ? 'Each stops briefly for a Memory Lane backup first' : 'Keep running'),
+  ],
 };
 
 const targetOf = ({ app, info, metadata }: InstalledApp, performBackup?: boolean): Target[] =>

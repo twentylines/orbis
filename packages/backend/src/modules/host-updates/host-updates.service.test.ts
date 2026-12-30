@@ -90,6 +90,7 @@ describe('host update Unix socket transport', () => {
     read: vi.fn(async () => selectedChannel),
     status: vi.fn(),
   };
+  let backupResponse = 202;
   let restartSupported = true;
   let updateJob: Record<string, unknown> | null = null;
   let packageReview: Record<string, unknown> = {
@@ -111,6 +112,22 @@ describe('host update Unix socket transport', () => {
         const body = chunks.length ? JSON.parse(Buffer.concat(chunks).toString()) : null;
         requests.push({ method: request.method || '', path: request.url || '', body });
         response.setHeader('Content-Type', 'application/json');
+        if (request.url === '/v1/update-backup/apply') {
+          response.statusCode = backupResponse;
+          response.end(
+            JSON.stringify(
+              backupResponse === 202
+                ? { jobId: body.planId, state: 'running', phase: 'backing-up', backupId: 'moment' }
+                : { error: 'The Memory Lane disk is full.' },
+            ),
+          );
+          return;
+        }
+        if (request.url === '/v1/update-backup/cancel') {
+          response.statusCode = 202;
+          response.end(JSON.stringify({ jobId: body.jobId, state: 'cancelled' }));
+          return;
+        }
         if (request.url === '/v1/drives/test') {
           response.statusCode = driveResponse === 'failed' ? 503 : 202;
           response.end(JSON.stringify({ accepted: driveResponse === 'accepted', message: 'Self-test request result.' }));
@@ -214,6 +231,49 @@ describe('host update Unix socket transport', () => {
     await service.apply(id, true);
     expect(requests.at(-1)).toEqual({ method: 'POST', path: '/v1/apply', body: { planId: id } });
     await expect(service.apply(id, true)).rejects.toThrow('new update or downgrade review');
+  });
+
+  const withBackups = () => new HostUpdatesService(channels as never, drives, { get: () => ({ backupBeforeOrbisUpdate: true }) } as never);
+  it('delegates the whole operation to the host and can follow and cancel it from a fresh dashboard', async () => {
+    const dashboard = withBackups();
+    const { planId } = await dashboard.plan('v0.1.0-beta.8');
+    const accepted = await dashboard.apply(planId);
+    expect(accepted).toEqual({ jobId: planId, state: 'running', phase: 'backing-up', backupId: 'moment' });
+    expect(requests).toContainEqual({ method: 'POST', path: '/v1/update-backup/apply', body: { planId } });
+    updateJob = { ...accepted, id: planId, backupPercent: 43 };
+    const restarted = withBackups();
+    expect((await restarted.status()).job).toMatchObject({ phase: 'backing-up', backupPercent: 43 });
+    await expect(dashboard.apply(planId, false, false, true)).rejects.toThrow('already requested');
+    await expect(restarted.cancel(planId)).resolves.toEqual({ jobId: planId, state: 'cancelled' });
+    expect(requests.at(-1)).toMatchObject({ path: '/v1/update-backup/cancel', body: { jobId: planId } });
+    updateJob = null;
+  });
+  it.each([422, 404])('fails closed on a refused backup (%i) and permits only an explicit bypass', async (status) => {
+    const dashboard = withBackups();
+    const { planId } = await dashboard.plan('v0.1.0-beta.8');
+    backupResponse = status;
+    try {
+      await expect(dashboard.apply(planId)).rejects.toMatchObject({
+        response: {
+          statusCode: 422,
+          message: status === 422 ? 'The Memory Lane disk is full.' : expect.stringContaining('cannot back up'),
+        },
+      });
+      expect(requests.at(-1)?.path).toBe('/v1/update-backup/apply');
+      await dashboard.apply(planId, false, false, true);
+      expect(requests.at(-1)).toMatchObject({ path: '/v1/apply', body: { planId } });
+    } finally {
+      backupResponse = 202;
+    }
+  });
+  it('allows the same review to proceed after its own backup fails later', async () => {
+    const dashboard = withBackups();
+    const { planId } = await dashboard.plan('v0.1.0-beta.8');
+    const { backupId } = await dashboard.apply(planId);
+    updateJob = { id: planId, backupId, state: 'failed', phase: 'backup-failed' };
+    await dashboard.apply(planId, false, false, true);
+    expect(requests.at(-1)).toMatchObject({ path: '/v1/apply', body: { planId } });
+    updateJob = null;
   });
 
   it('keeps a single Apply request open while Host verifies its maintenance responder', async () => {

@@ -46,6 +46,7 @@ export class ClusterNotCarriedOutException extends ServiceUnavailableException {
     readonly kind: 'unreachable' | 'signature' | 'refused',
     /** What the paired server itself gave as the reason. */
     readonly detail?: string,
+    readonly peerStatus?: number,
   ) {
     super(message);
   }
@@ -65,7 +66,7 @@ export function peerRefusal(status: number, reason: unknown) {
       : undefined;
   const message = detail ? `Paired server: ${detail}` : `The paired server refused the request (${status ?? 'no response'}).`;
   return status && status >= 400 && status < 500
-    ? new ClusterNotCarriedOutException(message, status === 401 ? 'signature' : 'refused', detail)
+    ? new ClusterNotCarriedOutException(message, status === 401 ? 'signature' : 'refused', detail, status)
     : new ServiceUnavailableException(message);
 }
 

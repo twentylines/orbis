@@ -215,7 +215,9 @@ it.each([
 
 it('never promises a backup that the server skips', async () => {
   const saved = answers['/api/app-context'];
-  answers['/api/app-context'] = { userSettings: { maxBackups: 3, backupBeforeAppUpdate: false } };
+  answers['/api/app-context'] = { userSettings: { maxBackups: 3, backupBeforeAppUpdate: false, backupBeforeOrbisUpdate: true } };
+  expect(await effects('change_settings', { backupBeforeOrbisUpdate: false })).toEqual(['Backup before Orbis updates: Yes → No']);
+  expect(await effects('install_orbis_update', {})).toContain('Apps: Each stops briefly for a Memory Lane backup first');
   const no = 'Backup first: No, this is switched off in the settings';
   expect(await effects('update_app', { app: urn })).toEqual([`App: ${urn}`, 'Version: 1.0 → 1.1', no]);
   expect((await effects('update_all_apps', {}))?.slice(1)).toEqual([no]);

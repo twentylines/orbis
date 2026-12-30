@@ -18,6 +18,8 @@ export const DEFAULT_REPO_URL = 'https://github.com/runtipi/runtipi-appstore';
 // Dashboard-only preferences do not belong in the host-bound .env file.
 let startupBackupBeforeAppUpdate = true;
 export const backupBeforeAppUpdateAtStartup = () => startupBackupBeforeAppUpdate;
+let startupBackupBeforeOrbisUpdate = false;
+export const backupBeforeOrbisUpdateAtStartup = () => startupBackupBeforeOrbisUpdate;
 let startupEnvironmentPrepared = false;
 export const hasPreparedStartupEnvironment = () => startupEnvironmentPrepared;
 
@@ -190,6 +192,7 @@ export const generateSystemEnvFile = async (): Promise<Map<string, string>> => {
   dotenv.config({ path: envFilePath, override: true, quiet: true });
 
   startupBackupBeforeAppUpdate = settings.backupBeforeAppUpdate !== false;
+  startupBackupBeforeOrbisUpdate = settings.backupBeforeOrbisUpdate === true;
   startupEnvironmentPrepared = true;
   return envMap;
 };

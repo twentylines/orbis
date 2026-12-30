@@ -30,7 +30,7 @@ import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { OrbisReleaseService } from '../system/orbis-release.service';
 import { OrbisReleaseChannelsService } from '../system/orbis-release-channels.service';
 import { busyHost, isSettled } from './host-settled';
-import { HostUpdatesService, MAX_PACKAGES, type HostUpdateStatus } from './host-updates.service';
+import { HostUpdatesService, UpdateBackupFailed, MAX_PACKAGES, type HostUpdateStatus } from './host-updates.service';
 import {
   automaticUpdateStateSchema,
   automaticScheduleRequestSchema,
@@ -57,6 +57,9 @@ import {
 import { writePrivateFile } from '@/common/write-private-file';
 import { syncExactDirectory } from '@/common/sync-directory';
 
+const backupStopped = (job: HostUpdateStatus['job']) =>
+  job?.state === 'failed' && (job.phase === 'backup-failed' || job.phase === 'backup-cancelled');
+const skippedBackup = (reason: string) => `Orbis was not updated. ${spoken(reason)} Orbis will try again at the next scheduled check.`;
 const QUIET_MS = 10 * 60_000;
 const SYSTEM_WAIT_MS = 60 * 60_000;
 const normalApp = new Set(['running', 'stopped']);
@@ -243,6 +246,34 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       this.logger.warn(this.storageError);
     }
   }
+  private async followBackup(startup = false) {
+    const previous = this.state.orbis;
+    if (!previous?.jobId || (!previous.backupId && !(startup && previous.state === 'applying')) || !['applying', 'accepted'].includes(previous.state))
+      return false;
+    const status = await this.host.status();
+    if (!status.available) return !!previous.backupId;
+    const job = status.job;
+    if (job?.id !== previous.jobId || (previous.backupId && job.backupId && previous.backupId !== job.backupId)) return false;
+    if (backupStopped(job)) {
+      await this.change((next) => {
+        if (next.orbis?.jobId !== job.id || next.orbis.state !== previous.state) return;
+        next.orbis.state = 'failed';
+        next.orbis.message = skippedBackup(job.message || 'The backup could not finish.');
+      }, !startup);
+      return true;
+    }
+    if (job.state !== 'running') return false;
+    if (job.backupId !== previous.backupId) {
+      await this.change((next) => {
+        if (next.orbis?.jobId !== job.id || next.orbis.state !== previous.state) return;
+        next.orbis.state = 'accepted';
+        next.orbis.message = job.backupId ? 'Backing up apps and settings in Memory Lane.' : 'The host accepted the Orbis update.';
+        if (job.backupId) next.orbis.backupId = job.backupId;
+        else delete next.orbis.backupId;
+      }, !startup);
+    }
+    return true;
+  }
   private async readStored() {
     try {
       const { bytes } = await readPrivateFile(this.file(), { maximum: 256 * 1024 });
@@ -254,6 +285,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       const interrupted = previous && ['checking', 'planning', 'applying', 'accepted'].includes(previous.state);
       if (interrupted) {
         const done = previous?.targetTag === process.env.ORBIS_VERSION && ['applying', 'accepted'].includes(previous.state);
+        if (!done && (await this.followBackup(true))) return;
         await this.change((next) => {
           if (!next.orbis) return;
           next.orbis.state = done ? 'complete' : 'interrupted';
@@ -419,6 +451,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
   }
   async read() {
     await this.load();
+    await this.followBackup();
     const schedule = this.effectiveSchedule();
     return {
       settings: { ...structuredClone(this.state.settings), schedule },
@@ -1016,9 +1049,17 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
   private async runCore(slot: string, revision: number) {
     let stage: AutomaticUpdateAttempt['state'] = 'checking';
     let targetTag = this.state.orbis?.slot === slot && this.state.orbis.state === 'deferred' ? this.state.orbis.targetTag : undefined;
-    const record = (state: AutomaticUpdateAttempt['state'], message: string, options: { jobId?: string; pause?: boolean } = {}) =>
+    const record = (state: AutomaticUpdateAttempt['state'], message: string, options: { jobId?: string; backupId?: string; pause?: boolean } = {}) =>
       this.recordCore(
-        { slot, state, ...(targetTag ? { targetTag } : {}), at: Date.now(), ...(options.jobId ? { jobId: options.jobId } : {}), message },
+        {
+          slot,
+          state,
+          ...(targetTag ? { targetTag } : {}),
+          at: Date.now(),
+          ...(options.jobId ? { jobId: options.jobId } : {}),
+          ...(options.backupId ? { backupId: options.backupId } : {}),
+          message,
+        },
         options.pause,
         revision,
       );
@@ -1045,11 +1086,15 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       if (!this.quiet(revision) || !isSettled(status) || !appsStable || plan.currentTag !== process.env.ORBIS_VERSION || plan.targetTag !== targetTag)
         return await record('deferred', 'Waiting until Orbis is idle and other operations have finished.');
       stage = 'applying';
-      await record(stage, 'Starting the Orbis update.');
+      await record(stage, 'Starting the Orbis update.', { jobId: plan.planId });
       if (!this.quiet(revision)) return await record('deferred', 'A browser became active. The update will wait.');
-      const { jobId } = await this.host.apply(plan.planId);
-      await record('accepted', 'The host accepted the Orbis update.', { jobId });
-    } catch {
+      const { jobId, backupId } = await this.host.apply(plan.planId);
+      await record('accepted', backupId ? 'Backing up apps and settings in Memory Lane.' : 'The host accepted the Orbis update.', {
+        jobId,
+        backupId,
+      });
+    } catch (error) {
+      if (error instanceof UpdateBackupFailed) return await record('failed', skippedBackup(error.message));
       const checking = stage === 'checking';
       await record(
         'failed',
@@ -1063,6 +1108,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
   private async run() {
     await this.load();
     if (this.stopped || this.storageError || this.config.get('demoMode') || Date.now() - this.startedAt < QUIET_MS) return;
+    await this.followBackup();
     if (await this.continueSystem()) return;
     const installed = this.state.settings.apps?.enabled || Object.keys(this.state.apps).length ? await this.storeAppUrns() : new Set<string>();
     await this.reconcileAppCapacity(installed);
@@ -1088,7 +1134,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
     if (!dueCore && !dueSystem && !dueApps.length) return;
     const status = await this.host.status();
     if (this.state.revision !== state.revision || this.stopped) return;
-    if (dueCore && isSettled(status) && status.job?.state !== 'failed' && (await this.appsStable())) {
+    if (dueCore && isSettled(status) && (status.job?.state !== 'failed' || backupStopped(status.job)) && (await this.appsStable())) {
       await this.runCore(slot.key, state.revision);
       return;
     }

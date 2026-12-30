@@ -14,7 +14,8 @@ import { DriveHealthService } from '../system/drive-health.service';
 import { HostDeviceHistoryService } from '../system/host-device-history.service';
 import { parseHostHistorySelection } from '../system/host-device-history.model';
 import { metricHistoryRanges, type MetricHistoryRange } from '@runtipi/common/schemas';
-import { HostUpdatesService } from '../host-updates/host-updates.service';
+import { ClusterNotCarriedOutException } from './cluster-transport';
+import { HostUpdatesService, UpdateBackupFailed, withoutBackup } from '../host-updates/host-updates.service';
 import { DockerAppsService } from '../docker-apps/docker-apps.service';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { castAppUrn } from '@/common/helpers/app-helpers';
@@ -134,7 +135,13 @@ export class ClusterService {
       return { lines: await colorizeLogs(lines), truncated };
     }
     if (action === 'app-results' || action === looksCommand || action === laneCommand) throw new BadRequestException(UNSUPPORTED_COMMAND);
-    return this.state.send(id, { action: 'command', command: action, payload });
+    try {
+      return await this.state.send(id, { action: 'command', command: action, payload });
+    } catch (error) {
+      if (action === 'apply-orbis' && error instanceof ClusterNotCarriedOutException && error.peerStatus === 422)
+        throw new UpdateBackupFailed(error.detail ?? error.message);
+      throw error;
+    }
   }
 
   async peer(identity: Partial<PeerIdentity>, body: Record<string, unknown>) {
@@ -276,7 +283,9 @@ export class ClusterService {
       case 'plan-orbis':
         return this.updates.plan(payload.tag);
       case 'apply-orbis':
-        return this.updates.apply(payload.planId);
+        return this.updates.apply(payload.planId, false, false, withoutBackup(payload));
+      case 'cancel-orbis':
+        return this.updates.cancel(payload.jobId);
       case 'smart-tools-plan':
       case 'smart-tools-status':
         if (Object.keys(payload).length) throw new BadRequestException('SMART tools requests do not accept options.');
