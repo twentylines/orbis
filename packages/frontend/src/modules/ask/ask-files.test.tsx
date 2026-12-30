@@ -114,7 +114,7 @@ const download = (over: Partial<AssistantDownload> = {}): AssistantDownload => (
   state: 'ready',
   files: 41,
   subject: { name: 'Crafty', app: 'crafty:store' },
-  server: { id: 'h', name: 'Hades' },
+  server: { id: 'h', name: 'Harbor' },
   at: 0,
   ...over,
 });
@@ -126,7 +126,7 @@ it('offers a finished file with one button, through an address fetched when it i
     pressed.push({ href: this.href, download: this.download });
   });
   render(<Download part={download()} />, { wrapper });
-  expect(screen.getByText('41 files · 212 MB · Crafty on Hades')).toBeVisible();
+  expect(screen.getByText('41 files · 212 MB · Crafty on Harbor')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Download Survival mods.zip' }));
   await waitFor(() =>
     expect(pressed).toEqual([{ href: `${window.location.origin}/api/assistant/files/d1/get?ticket=t`, download: 'Survival mods.zip' }]),
@@ -147,8 +147,8 @@ it('never follows an address of another site', async () => {
 it('shows a file that is packed, one that failed and one that is gone without a button to download it', () => {
   const { rerender } = render(<Download part={download({ state: 'making', progress: 0.384 })} />, { wrapper });
   expect(screen.getByRole('status')).toHaveTextContent('38 %');
-  rerender(<Download part={download({ state: 'failed', problem: 'The disk of Hades is full.' })} />);
-  expect(screen.getByText('The disk of Hades is full.')).toBeVisible();
+  rerender(<Download part={download({ state: 'failed', problem: 'The disk of Harbor is full.' })} />);
+  expect(screen.getByText('The disk of Harbor is full.')).toBeVisible();
   rerender(<Download part={download({ state: 'gone' })} />);
   expect(screen.getByText('Deleted')).toBeVisible();
   expect(screen.queryByRole('button', { name: /^Download/ })).toBeNull();
