@@ -149,6 +149,8 @@ export class AppFrames {
   ) {}
 
   async reset() {
+    await this.writing;
+    this.routes.clear();
     const { directories } = this.config.getConfig();
     if (directories) await rm(routeFile(directories.dataDir), { force: true });
   }
@@ -166,12 +168,17 @@ export class AppFrames {
         const match = hosts.map((host) => `Host(\`${host}\`)`).join(' || ');
         const rule = `(${match}) && (Header(\`Sec-Fetch-Dest\`, \`iframe\`) || (Method(\`HEAD\`) && Path(\`${this.probePath}\`)))`;
         const name = 'orbis-app-frames';
-        const router = { rule, entryPoints: ['websecure'], service: 'dashboard@docker', tls: {}, middlewares: [name] };
+        const router = { rule, entryPoints: ['websecure'], service: name, tls: {}, middlewares: [name] };
         const middleware = { headers: { customRequestHeaders: { [marker]: this.key } } };
+        const service = { loadBalancer: { servers: [{ url: 'http://runtipi:3000' }] } };
         const file = routeFile(directories.dataDir);
-        await writeFile(`${file}.new`, JSON.stringify({ http: { routers: { [name]: router }, middlewares: { [name]: middleware } } }), {
-          mode: 0o644,
-        });
+        await writeFile(
+          `${file}.new`,
+          JSON.stringify({ http: { routers: { [name]: router }, services: { [name]: service }, middlewares: { [name]: middleware } } }),
+          {
+            mode: 0o644,
+          },
+        );
         await rename(`${file}.new`, file);
       }
       this.routes.set(hostname, { urn, target, parents: allowed });

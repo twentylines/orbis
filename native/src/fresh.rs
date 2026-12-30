@@ -19,6 +19,8 @@ use crate::package::hex;
 use crate::power::{DATABASE, PROXY};
 use crate::units::Ports;
 
+pub const EARLY_CHECK: &str = "pg_isready -h 127.0.0.1 -U tipi -d tipi";
+pub const DATABASE_CHECK: &str = r#"[ -z "$PGDATA" ] || grep -q '^ready' "$PGDATA/postmaster.pid" || exit 1; exec pg_isready -h 127.0.0.1 -U tipi -d tipi"#;
 pub const NETWORK: &str = "runtipi_tipi_main_network";
 pub const PRIVATE_NETWORK: &str = "runtipi_tipi_core_network";
 const FOLDERS: [&str; 9] = [
@@ -155,7 +157,7 @@ pub fn definition(service: &str, image: &str, root: &Path, state: &Path, socket:
                 "POSTGRES_DB=tipi".to_owned(),
                 format!("POSTGRES_PASSWORD={}", files::setting(&root.join(".env"), "POSTGRES_PASSWORD").unwrap_or_default()),
             ],
-            "Healthcheck": check(json!(["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tipi -d tipi"]), 0),
+            "Healthcheck": check(json!(["CMD-SHELL", DATABASE_CHECK]), 0),
             "StopTimeout": 60,
             "HostConfig": host(PRIVATE_NETWORK, vec![bind("data/postgres", "/var/lib/postgresql/data")], json!({})),
         }),
@@ -274,6 +276,21 @@ pub fn networks(docker: &Docker) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn waits_for_postgres_before_connecting() {
+        let root = crate::fake::Folder::new("database");
+        let check = DATABASE_CHECK.replace(EARLY_CHECK, "true");
+        for (status, ready) in [("starting", false), ("ready   ", true), ("stopping", false)] {
+            fs::write(root.join("postmaster.pid"), format!("1\n/data\n{status}\n")).unwrap();
+            let result = std::process::Command::new("sh")
+                .env("PGDATA", root.as_os_str())
+                .args(["-c", &check])
+                .status()
+                .unwrap();
+            assert_eq!(result.success(), ready);
+        }
+    }
 
     #[test]
     fn only_the_media_folder_is_open_to_other_users() {

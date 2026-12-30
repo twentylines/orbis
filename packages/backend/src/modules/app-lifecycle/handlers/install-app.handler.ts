@@ -353,6 +353,7 @@ export class InstallAppHandler {
             return { ...reserved, preserveExisting: true as const };
           });
         }
+        this.validationService.validateDomainSettings(parsedForm);
         const { port, exposed, exposedLocal, openPort, domain, isVisibleOnGuestDashboard, enableAuth, localSubdomain, maxBackups } = parsedForm;
         await this.appRepository.updateAppById(app.id, {
           config: parsedForm,

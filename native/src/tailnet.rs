@@ -57,14 +57,18 @@ pub struct Names {
     pub key: String,
 }
 
+pub fn adopted_file(proxy: &Value, state: &Path, root: &Path) -> Option<PathBuf> {
+    let target = entrance::read_by_proxy(proxy, root, ADOPTED);
+    (target == execution(state, root).join(ADOPTED)).then_some(target)
+}
+
 impl Names {
     pub fn publish(&self, proxy: &Value, state: &Path, root: &Path) -> io::Result<()> {
         let text = self.text();
         publish(&root.join(FILE), &text, false)?;
-        let target = entrance::read_by_proxy(proxy, root, ADOPTED);
-        if target != execution(state, root).join(ADOPTED) {
+        let Some(target) = adopted_file(proxy, state, root) else {
             return Ok(());
-        }
+        };
         // Pin the managed directory before placing private material outside the server root.
         let parent = target.parent().unwrap();
         let directory = fs::File::open(parent)?;
@@ -82,14 +86,7 @@ impl Names {
     /// The proxy accepts nothing it does not know in this file, so the names go into a comment.
     pub fn text(&self) -> String {
         let pair = json!({ "certFile": self.cert, "keyFile": self.key });
-        // Installations that began as Runtipi only answer to the names in their settings.
-        let router = json!({
-            "rule": format!("Host(`{}`)", self.host), "entryPoints": ["websecure"],
-            "service": "dashboard@docker", "tls": {},
-        });
-        let settings = json!({
-            "tls": { "certificates": [pair] }, "http": { "routers": { "orbis-tailnet": router } },
-        });
+        let settings = json!({ "tls": { "certificates": [pair] } });
         let kind = if self.apps { "apps" } else { "dashboard" };
         let forward = self.forward.map(|port| format!(" {port}")).unwrap_or_default();
         format!("# {} {kind}{forward}\n{settings}\n", self.host)
@@ -143,6 +140,22 @@ mod tests {
         fs::write(&routes, "old routes").unwrap();
         let mut pair = names();
         let proxy = mounted(&config);
+        let old = format!(
+            "# {} dashboard 8443\n{}",
+            pair.host,
+            json!({
+                "tls": {"certificates": [{"certFile": "first", "keyFile": "test"}]},
+                "http": {"routers": {"orbis-tailnet": {"service":"dashboard@docker"}}}
+            })
+        );
+        fs::write(root.join(FILE), &old).unwrap();
+        fs::write(&active, format!("{HEADER}{old}")).unwrap();
+        let saved = Names::read(&root).unwrap();
+        saved.publish(&proxy, &state, &root).unwrap();
+        for path in [root.join(FILE), active.clone()] {
+            assert!(!fs::read_to_string(path).unwrap().contains("@docker"));
+        }
+        fs::remove_file(&active).unwrap();
         pair.publish(&mounted(&root.join("traefik")), &state, &root).unwrap();
         assert!(!active.exists());
         pair.publish(&proxy, &state, &root).unwrap();

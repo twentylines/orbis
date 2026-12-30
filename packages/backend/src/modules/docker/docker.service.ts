@@ -769,7 +769,10 @@ export class DockerService {
     if (options?.requiredImages && (!retained || canonicalJson(retained.pins.services) !== canonicalJson(options.requiredImages)))
       throw new Error('The images from before the update could not be verified.');
     if (retained) args.push('--file', retained.path);
-    const checkTls = appUrn.endsWith(':migrated') || (userConfigEnabled && /\.tls\.certresolver/i.test(userComposeFile.content ?? ''));
+    const checkTls =
+      appUrn.endsWith(':migrated') ||
+      /\.tls\.certresolver/i.test(composeFile.content ?? '') ||
+      (userConfigEnabled && /\.tls\.certresolver/i.test(userComposeFile.content ?? ''));
     const redact = info?.catalog_format === 'umbrel' ? umbrelRedactor(dotenv.parse(appEnv.content), userEnvFile.content) : undefined;
     return { args, isCustomConfig, checkTls, redact, retainedImages: Boolean(retained), projectDirectory: path.dirname(composeFile.path) };
   };

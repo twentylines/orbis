@@ -233,7 +233,7 @@ pub fn routes(domain: Option<&str>, local: Option<&str>, tailnet: Option<&str>) 
     let mut routers = String::new();
     let mut add = |name: &str, rule: &str, priority: u32, entry: &str, extra: &str| {
         let service = if name.ends_with("-dashboard") {
-            "dashboard@docker"
+            "orbis-dashboard"
         } else {
             "orbis-sentinel"
         };
@@ -257,17 +257,36 @@ pub fn routes(domain: Option<&str>, local: Option<&str>, tailnet: Option<&str>) 
         let page = format!("Host(`{host}`) && (PathPrefix(`/recovery/`) || Path(`/recovery`))");
         add(&format!("{name}-page"), &page, 1000, "websecure", tls);
         let any = format!("Host(`{host}`)");
-        add(&format!("{name}-standby"), &any, 2, "websecure", tls);
-        if name != "tailnet" {
-            add(&format!("{name}-dashboard"), &any, 4, "websecure", tls);
-        }
+        let priority = if name == "tailnet" { any.len() as u32 } else { 4 };
+        add(&format!("{name}-dashboard"), &any, priority, "websecure", tls);
         let upgrade = "      middlewares: [orbis-sentinel-https]\n";
         add(&format!("{name}-upgrade"), &any, 3, "web", upgrade);
     }
     format!(
-        "http:\n  services:\n    orbis-sentinel:\n      loadBalancer:\n        servers:\n          \
-         - url: http://127.0.0.1:{PORT}\n  middlewares:\n    orbis-sentinel-https:\n      redirectScheme:\n        \
-         scheme: https\n  routers:\n{routers}"
+        "http:
+  services:
+    orbis-sentinel:
+      loadBalancer:
+        servers:
+          - url: http://127.0.0.1:{PORT}
+    orbis-core:
+      loadBalancer:
+        servers:
+          - url: http://runtipi:3000
+        healthCheck:
+          path: /api/health
+          interval: 3s
+          timeout: 2s
+    orbis-dashboard:
+      failover:
+        service: orbis-core
+        fallback: orbis-sentinel
+  middlewares:
+    orbis-sentinel-https:
+      redirectScheme:
+        scheme: https
+  routers:
+{routers}"
     )
 }
 
@@ -373,11 +392,33 @@ mod tests {
     }
 
     #[test]
+    fn every_dashboard_name_falls_back_to_sentinel_while_the_dashboard_is_away() {
+        let text = routes(Some("home.orbis.dev"), Some("home.lan"), Some("home.tail.ts.net"));
+        assert!(!text.contains("@docker"));
+        assert!(text.contains("url: http://runtipi:3000"));
+        assert!(text.contains("path: /api/health"));
+        assert!(text.contains("failover:\n        service: orbis-core\n        fallback: orbis-sentinel"));
+        for name in ["domain", "local", "tailnet"] {
+            let route = |kind| {
+                text.split_once(&format!("orbis-sentinel-{name}-{kind}:"))
+                    .unwrap()
+                    .1
+                    .split("\n    orbis-")
+                    .next()
+                    .unwrap()
+            };
+            assert!(route("dashboard").contains("service: orbis-dashboard"));
+            assert!(route("page").contains("service: orbis-sentinel"));
+            assert!(route("page").contains("priority: 1000"));
+        }
+    }
+
+    #[test]
     fn ignores_names_that_are_not_hosts() {
         let text = routes(Some("home.orbis.dev"), Some("x`) || PathPrefix(`/"), None);
-        assert_eq!(text.matches("Host(`home.orbis.dev`)").count(), 4);
-        assert_eq!(text.matches("Host(").count(), 4);
-        assert_eq!(text.matches("dashboard@docker").count(), 1);
+        assert_eq!(text.matches("Host(`home.orbis.dev`)").count(), 3);
+        assert_eq!(text.matches("Host(").count(), 3);
+        assert_eq!(text.matches("service: orbis-dashboard").count(), 1);
         assert!(!routes(Some("orbis.invalid"), None, None).contains("myresolver"));
     }
 }

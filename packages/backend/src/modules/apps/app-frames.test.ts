@@ -69,7 +69,7 @@ it('only accepts marked frame documents for the existing host while the app rema
   const router = routes.routers['orbis-app-frames'];
   expect(router.rule).toContain('Host(`notes.home.lan`)');
   expect(router.rule).toContain(probe);
-  expect(router.service).toBe('dashboard@docker');
+  expect(routes.services[router.service].loadBalancer.servers).toEqual([{ url: 'http://runtipi:3000' }]);
   const marker = routes.middlewares['orbis-app-frames'].headers.customRequestHeaders;
   const server = createServer((req, res) => void frames.handle(req, res, () => res.end('original')));
   const load = (host = target.host) => testRequest(server).get('/').set('Host', host);

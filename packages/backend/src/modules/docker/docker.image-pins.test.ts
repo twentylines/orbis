@@ -12,7 +12,7 @@ import { MarketplaceService } from '../marketplace/marketplace.service';
 import { SubnetManagerService } from '../network/subnet-manager.service';
 import { AppLifecycleCommandFactory } from '../app-lifecycle/app-lifecycle-command.factory';
 import { UpdateAppCommand } from '../app-lifecycle/commands/update-app-command';
-import { StartAppCommand } from '../app-lifecycle/commands/power-app-commands';
+import { RestartAppCommand, StartAppCommand } from '../app-lifecycle/commands/power-app-commands';
 import type { ModuleRef } from '@nestjs/core';
 import type Dockerode from 'dockerode';
 import { fromPartial } from '@total-typescript/shoehorn';
@@ -727,6 +727,41 @@ describe('retained update with actual metadata, pin validation and normal start'
   });
 });
 
+it.each(['jellyfin:migrated', 'jellyfin:store'])('recreates %s on dashboard Restart with its old resolver removed', async (name) => {
+  class Restart extends RestartAppCommand {
+    protected override ensureAppDir = async () => undefined;
+  }
+  const providers = new Map<unknown, unknown>([
+    [DockerService, service],
+    [AppFilesManager, files],
+    [AppHelpers, mock<AppHelpers>()],
+    [LoggerService, mock<LoggerService>()],
+  ]);
+  files.getInstalledAppInfo.mockResolvedValue(fromPartial({ name: 'Jellyfin' }));
+  const resolver = 'traefik.http.routers.jellyfin.tls.certresolver';
+  files.getGeneratedDockerComposeYaml.mockResolvedValue({ path: '/generated.yml', content: `${resolver}: myresolver` });
+  readEffectiveAppCompose.mockResolvedValue({
+    name: name.replace(':', '_'),
+    services: {
+      web: {
+        labels: {
+          'runtipi.appurn': name,
+          'runtipi.managed': 'true',
+          'traefik.http.routers.jellyfin.rule': 'Host(`192.168.0.10:8091`)',
+          [resolver]: 'myresolver',
+        },
+      },
+    },
+  });
+  const command = new Restart(fromPartial<ModuleRef>({ get: (key: unknown) => providers.get(key) }), fromPartial({}));
+  expect(await command.execute(name as AppUrn, {})).toMatchObject({ success: true });
+  expect(spawn.mock.calls[0]?.[1]).toContain('down');
+  expect(spawn.mock.lastCall?.[1]).toEqual(expect.arrayContaining(['/proc/self/fd/3', 'up', '--force-recreate']));
+  const labels = prepareFrozenUpdateInvocation.mock.lastCall?.[0].effective.services.web.labels;
+  expect(labels[resolver]).toBeUndefined();
+  expect(labels['traefik.http.routers.jellyfin.tls']).toBe('true');
+});
+
 describe('exact activation reconstruction after a restart', () => {
   let stage: AppUpdateStage | undefined;
   afterEach(async () => {
@@ -862,6 +897,12 @@ describe('exact activation reconstruction after a restart', () => {
       expect(labels['traefik.http.routers.app.tls.certresolver']).toBe(legacy === true ? 'myresolver' : undefined);
       expect(labels['traefik.http.routers.extra.tls.certresolver']).toBe(legacy ? 'myresolver' : undefined);
       expect(labels['traefik.http.routers.app.tls']).toBe(legacy === true ? undefined : 'true');
+      if (!legacy) {
+        await stage.publishTarget();
+        await stage.activationAttempted();
+        await resumed.activate();
+        expect(spawn.mock.lastCall?.[1]).toEqual(expect.arrayContaining(['/proc/self/fd/3', 'up', '--force-recreate']));
+      }
     } finally {
       await resumed.release();
     }

@@ -5,6 +5,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { ConflictException, Injectable } from '@nestjs/common';
 import type { AppInfo } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
+import { isIP } from 'node:net';
 import isFQDN from 'validator/lib/isFQDN.js';
 import { assertUmbrelRuntimeAccess, UMBREL_CHANGED } from '../../app-stores/umbrel-catalog';
 import { AppsRepository } from '../../apps/apps.repository';
@@ -31,7 +32,7 @@ export class AppValidationService {
     }
   }
 
-  private validateDomainSettings(form: ParsedForm) {
+  public validateDomainSettings(form: ParsedForm, existing?: string | null) {
     const { exposed, domain } = form;
 
     if (exposed && !domain) {
@@ -39,6 +40,8 @@ export class AppValidationService {
     }
 
     if (domain && !isFQDN(domain)) {
+      const host = domain.replace(/:\d+$/, '').replace(/^\[(.+)\]$/, '$1');
+      if (domain === existing && (isIP(domain) || isIP(host) || isFQDN(host))) return;
       throw new TranslatableError('APP_ERROR_DOMAIN_NOT_VALID', { domain });
     }
   }
@@ -146,10 +149,16 @@ export class AppValidationService {
     await this.validateClaims(form, excludeAppId);
   }
 
-  public async validateUpdateConfigSettings(appUrn: AppUrn, appInfo: AppInfo, form: ParsedForm, excludeAppId: number) {
+  public async validateUpdateConfigSettings(
+    appUrn: AppUrn,
+    appInfo: AppInfo,
+    form: ParsedForm,
+    excludeAppId: number,
+    existingDomain?: string | null,
+  ) {
     assertUmbrelRuntimeAccess(appInfo, form);
     this.validateFieldValues(appInfo, form);
-    this.validateDomainSettings(form);
+    this.validateDomainSettings(form, existingDomain);
     this.validateExposability(appUrn, appInfo, form);
     this.validateForceExpose(appUrn, appInfo, form.exposed);
     await this.validateClaims(form, excludeAppId);

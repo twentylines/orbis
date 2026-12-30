@@ -110,7 +110,9 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         await this.moduleRef
           .get(AppPorts, { strict: false })
           .choose(appUrn, targetInfo, targetForm, 'update', this.requestId, update.targetDirectory);
-      await this.moduleRef.get(AppValidationService, { strict: false }).validateUpdateConfigSettings(appUrn, targetInfo, targetForm, installed.id);
+      await this.moduleRef
+        .get(AppValidationService, { strict: false })
+        .validateUpdateConfigSettings(appUrn, targetInfo, targetForm, installed.id, installed.domain);
       const settings = appUpdateSettings(targetInfo, form, targetForm);
       const environment = await appHelpers.renderAppEnv(appUrn, targetInfo, targetForm);
       const architecture = config.get('architecture');

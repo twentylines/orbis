@@ -652,8 +652,12 @@ impl Installer<'_> {
         let security = old.as_ref().and_then(|old| service_security(old, selinux));
         let (pile, usual) = containers::PROXY_PILE;
         let piles_up = |old: &Value| name == PROXY && !containers::has_setting(old, pile);
+        let early = |body: &Value| {
+            name == DATABASE && body["Healthcheck"]["Test"] == serde_json::json!(["CMD-SHELL", fresh::EARLY_CHECK])
+        };
         let as_wanted = |old: &Value| {
             old["Image"] == image["Id"]
+                && !early(&old["Config"])
                 && !containers::logs_forever(old)
                 && !(containers::is_restless(old) && self.docker.checks_slow_down())
         };
@@ -688,6 +692,9 @@ impl Installer<'_> {
                 new
             }
         };
+        if early(&new.body) {
+            new.body["Healthcheck"]["Test"][1] = fresh::DATABASE_CHECK.into();
+        }
         if let Some(options) = security {
             new.body["HostConfig"]["SecurityOpt"] = options;
         }
@@ -944,6 +951,15 @@ impl Installer<'_> {
         })?;
 
         let _ = self.units.stop(&active);
+        if let Some(old) = proxy.and_then(|part| part.old.as_ref())
+            && let Some(names) = crate::tailnet::Names::read(&plan.root)
+        {
+            record.keep(&plan.root.join(crate::tailnet::FILE))?;
+            if let Some(file) = crate::tailnet::adopted_file(old, &self.place.state, &plan.root) {
+                record.keep(&file)?;
+            }
+            names.publish(old, &self.place.state, &plan.root)?;
+        }
         for (path, text) in [(&users, units::USERS), (&directories, units::DIRECTORIES)] {
             fs::create_dir_all(path.parent().unwrap_or(path))?;
             files::replace(path, text.as_bytes(), 0o644)?;

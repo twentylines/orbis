@@ -69,6 +69,26 @@ const createFixture = () => {
   return { jobs, handler, appRepository, appStoreRepository, appEventsQueue, statusManager, validationService, appInfo, mutex, appState };
 };
 
+it.each(['192.168.0.10', '192.168.0.10:8091', '[::1]', 'media.example.org:8091'])(
+  'rejects %s before writing a new app but lets it update in place',
+  async (domain) => {
+    const f = createFixture();
+    const config = mock<ConfigurationService>();
+    config.getConfig.mockReturnValue(fromAny({ demoMode: false }));
+    f.appRepository.getApps.mockResolvedValue([]);
+    f.appRepository.getAppsByDomain.mockResolvedValue([]);
+    const validator = new AppValidationService(f.appRepository, config, mock<LoggerService>());
+    f.validationService.validateInstallSettings.mockImplementation((...args) => validator.validateInstallSettings(...args));
+    const form = { domain, exposed: true, openPort: false };
+    await expect(f.handler.execute(appUrn, { form })).rejects.toThrow('APP_ERROR_DOMAIN_NOT_VALID');
+    expect(f.appRepository.createApp).not.toHaveBeenCalled();
+    expect(f.appEventsQueue.publish).not.toHaveBeenCalled();
+    const app = createMockAppInfo({ exposable: true });
+    await expect(validator.validateUpdateConfigSettings(appUrn, app, fromAny(form), 1)).rejects.toThrow('APP_ERROR_DOMAIN_NOT_VALID');
+    await validator.validateUpdateConfigSettings(appUrn, app, fromAny(form), 1, domain);
+  },
+);
+
 describe('InstallAppHandler backup retention', () => {
   it.each([
     ['installing', 'Wait for the current app install to finish.'],
