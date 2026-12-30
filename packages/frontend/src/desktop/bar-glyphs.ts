@@ -1,3 +1,5 @@
+import type { Sky } from '@runtipi/common/schemas/weather';
+
 /** Five by seven, one row per byte. */
 const letters: Record<string, string> = {
   0: '0E11111111110E',
@@ -41,6 +43,8 @@ const letters: Record<string, string> = {
 
 const glyph = (letter: string): string[] | undefined => {
   if (letter === ':') return ['.', '.', '#', '.', '#', '.', '.'];
+  if (letter === '-') return ['...', '...', '...', '###', '...', '...', '...'];
+  if (letter === '°') return ['###', '#.#', '###', '...', '...', '...', '...'];
   if (letter === ' ') return Array(7).fill('...');
   return letters[letter]?.match(/../g)?.map((row) => [4, 3, 2, 1, 0].map((bit) => ((Number.parseInt(row, 16) >> bit) & 1 ? '#' : '.')).join(''));
 };
@@ -65,3 +69,22 @@ export const dotSigns = {
   line: ['.', '.', '.', '#', '.', '.', '.'].map((row) => row.repeat(21)),
   point: ['.', '.', '.', '#', '.', '.', '.'],
 } satisfies Record<string, string[]>;
+
+/** `a` and `b` shine in turns, `r` and `s` fall as rain and snow, `z` strikes, `w` drifts by. */
+const weatherSigns: Record<string, string[]> = {
+  day: ['....a....', '.b.....b.', '...###...', 'a..###..a', '...###...', '.b.....b.', '....a....'],
+  night: ['..###...a', '.##......', '##....b..', '##.......', '##......a', '.##..##..', '..####...'],
+  partly: ['......a....', '...b.....b.', '.....###...', '..###.###.a', '.####.###..', '#########..', '#########..'],
+  partlyNight: ['......####.', '.....##....', '..###.##...', '.#####.##..', '########.#.', '#########..', '...........'],
+  cloudy: ['...........', '....###....', '..######...', '.########..', '###########', '###########', '...........'],
+  fog: ['.wwwwwww...', '...........', '...wwwwwwww', '...........', 'wwwwwwww...', '...........', '..wwwwwww..'],
+  rain: ['...###.....', '.######....', '##########.', '##########.', '..r..r..r..', '..r..r..r..', '..r..r..r..'],
+  snow: ['...###.....', '.######....', '##########.', '##########.', '.s...s...s.', '...s...s...', '.s...s...s.'],
+  storm: ['...###.....', '.######....', '##########.', '##########.', 'r...zz...r.', 'r..zz....r.', 'r...z....r.'],
+};
+
+export function dotWeather(sky: Sky, day: boolean, text: string) {
+  const sign = weatherSigns[sky === 'clear' ? (day ? 'day' : 'night') : sky === 'partly' && !day ? 'partlyNight' : sky] ?? [];
+  const letters = dotText(text);
+  return letters && sign.map((row, index) => `${row}....${letters[index]}`);
+}

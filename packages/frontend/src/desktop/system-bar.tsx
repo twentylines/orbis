@@ -6,10 +6,11 @@ import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import { useDecided } from '@/modules/themes/active-look';
 import { AskBar } from './ask-bar';
-import { BarContext, type Bar, type BarPart, useBar, useMedia, type Words } from './bar-context';
+import { barArrivalEvent, BarContext, type Bar, type BarPart, useBar, useMedia, type Words } from './bar-context';
 import { DotDisplay, type DotPicture } from './bar-dots';
 import { type BarMotion, createBarMotion } from './bar-motion';
 import { BarPower } from './bar-power';
+import { clockOf } from './bar-still';
 import { BarTasks } from './bar-tasks';
 import { BarTile } from './bar-tile';
 import { BarLine, Say } from './bar-words';
@@ -22,10 +23,8 @@ import { TailscaleAccessControl } from './tailscale-control';
 import { useTaskPill } from './task-pill';
 import { pillWords } from './task-pill-state';
 import { useTaskAttention } from './use-task-attention';
+import { degrees, skyNames, useWeather } from './weather';
 import './system-bar.css';
-
-/** The mark of the setup has landed in the bar. */
-export const barArrivalEvent = 'orbis-bar-arrival';
 
 function useMinute() {
   const [now, setNow] = useState(() => new Date());
@@ -42,28 +41,52 @@ function useMinute() {
   return now;
 }
 
-const clockOf = (now: Date, hour12: boolean) =>
-  new Intl.DateTimeFormat('en-GB', { hour: hour12 ? 'numeric' : '2-digit', minute: '2-digit', hour12 })
-    .formatToParts(now)
-    .filter(({ type }) => type === 'hour' || type === 'minute')
-    .map(({ value }) => value)
-    .join(':');
 const dayOf = (now: Date) => {
   const part = (options: Intl.DateTimeFormatOptions) => now.toLocaleDateString('en-GB', options);
   const date = `${now.getDate()} ${part({ month: 'short' })}`;
   return [`${part({ weekday: 'short' })} ${date}`, date];
 };
 
+/** Now and then the weather takes the place of the time, soon after its place was chosen. */
+function useWeatherTurn(place: string | undefined, free: boolean) {
+  const [turn, setTurn] = useState(false);
+  const known = useRef<string>(undefined);
+  useEffect(() => {
+    if (!place || !free) return;
+    let timer = 0;
+    const later = (wait: number) => {
+      timer = window.setTimeout(() => {
+        if (document.hidden) return later(5000);
+        setTurn(true);
+        timer = window.setTimeout(() => {
+          setTurn(false);
+          later(40_000 + Math.random() * 50_000);
+        }, 8000);
+      }, wait);
+    };
+    later(known.current === place ? 20_000 + Math.random() * 40_000 : 2500);
+    known.current = place;
+    return () => {
+      window.clearTimeout(timer);
+      setTurn(false);
+    };
+  }, [place, free]);
+  return turn;
+}
+
 /** The dots of the bar: the time, how far a task is, or the sign of what is held. */
 function BarDots({ picture, onPress, label, gone }: { picture: DotPicture | null; onPress: () => void; label: string; gone: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const { dots, open } = useBar();
-  const { appearance } = useDesktopPreferences().preferences;
+  const { appearance, weather: place } = useDesktopPreferences().preferences;
   const now = useMinute();
   const hour12 = appearance.timeFormat === '12h';
   const time = clockOf(now, hour12);
   const texts = open === 'clock' ? [...dayOf(now).map((day) => `${day}  ${time}`), time] : [time];
-  const shown = picture ?? { texts };
+  const weather = useWeather(place);
+  const turn = useWeatherTurn(weather && place ? `${place.latitude},${place.longitude}` : undefined, !picture && open === null && !gone);
+  const heat = weather && place ? degrees(weather.celsius, place.unit) : '';
+  const shown: DotPicture = picture ?? (turn && weather ? { texts, weather: { sky: weather.sky, day: weather.day, text: heat } } : { texts });
   const key = JSON.stringify(shown);
   const drawn = useRef(shown);
   drawn.current = shown;
@@ -93,7 +116,13 @@ function BarDots({ picture, onPress, label, gone }: { picture: DotPicture | null
         className="bar-clock"
         data-gone={gone || undefined}
         aria-label={
-          label || now.toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12 })
+          label ||
+          [
+            now.toLocaleString(undefined, { weekday: 'long', day: 'numeric', month: 'long', hour: 'numeric', minute: '2-digit', hour12 }),
+            weather && place && `${heat} and ${skyNames[weather.sky]} in ${place.name}`,
+          ]
+            .filter(Boolean)
+            .join(', ')
         }
         aria-expanded={open === 'clock'}
         onClick={onPress}
@@ -264,7 +293,7 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
             tasks: <BarTasks attention={attention} pill={pill} />,
             battery: battery ? (
               <BarTile
-                part="battery"
+                name="battery"
                 label={`Server battery ${battery.percent}%, ${batteryStateLabel(battery).toLowerCase()}`}
                 icon={<BatteryGlyph battery={battery} />}
               >

@@ -128,7 +128,11 @@ it('wallpaper', () => {
 });
 
 it('tray', () => {
-  render(<SystemToolbar actions={{} as never}>Update</SystemToolbar>);
+  render(
+    <SystemToolbar actions={{} as never} parts={{}}>
+      Update
+    </SystemToolbar>,
+  );
   expect(part('tray').textContent).toBe('Update');
 });
 

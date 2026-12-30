@@ -241,7 +241,7 @@ it('opens and closes immediately with reduced motion', () => {
   state.tall = 220;
   const { rerender } = render(layer(undefined, true));
   const bar = document.querySelector('#trigger')?.parentElement;
-  expect(bar).toHaveAttribute('data-ask', '');
+  expect(bar).toHaveAttribute('data-ask', 'bar');
   settle();
   expect(height()).toBe(220);
   rerender(layer(undefined, false));

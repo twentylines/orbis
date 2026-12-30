@@ -1,4 +1,5 @@
 import { render } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
 import { expect, test, vi } from 'vitest';
 import { DockBack, DockContent, DockGlass, DockMain, DockScrollReveal } from './dock';
 import { createDockMotion } from './dock-motion';
@@ -11,12 +12,21 @@ test('resizing the hidden page controls during a fold does not finish the spring
     </span>
   );
   const view = render(
-    <nav className="desktop-dock">
-      <DockGlass />
-      <DockBack />
-      <DockMain links={links} inert={false} sections={null} open={false} onChoose={vi.fn()} />
-      <DockScrollReveal collapsed={false} canScrollToTop={false} expand={vi.fn()} scrollToTop={vi.fn()} />
-    </nav>,
+    <MemoryRouter>
+      <nav className="desktop-dock">
+        <DockGlass />
+        <DockBack />
+        <DockMain
+          action={{ action: null, count: 0, asks: false, ask: vi.fn() }}
+          links={links}
+          inert={false}
+          sections={null}
+          open={false}
+          onChoose={vi.fn()}
+        />
+        <DockScrollReveal collapsed={false} canScrollToTop={false} expand={vi.fn()} scrollToTop={vi.fn()} />
+      </nav>
+    </MemoryRouter>,
   );
   const dock = view.getByRole('navigation');
   const ring = dock.querySelector<SVGElement>('.desktop-dock-scroll-ring');

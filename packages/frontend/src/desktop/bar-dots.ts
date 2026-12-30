@@ -1,4 +1,6 @@
-import { dotSigns, dotText } from './bar-glyphs';
+import type { Sky } from '@runtipi/common/schemas/weather';
+import { dotSigns, dotText, dotWeather } from './bar-glyphs';
+import { fallsHere, moves } from './bar-weather';
 import { prefersReducedMotion } from './motion-setting';
 import { clamp, frameSeconds, mix } from './spring';
 
@@ -6,6 +8,7 @@ export type DotPicture = {
   /** The first one that has room is shown. */
   texts?: string[];
   sign?: keyof typeof dotSigns;
+  weather?: { sky: Sky; day: boolean; text: string };
   /** How far the display is filled from the left, 0 to 1. */
   fill?: number;
   /** Work without a known end passes through the dots. */
@@ -36,6 +39,12 @@ export class DotDisplay {
   private speed = new Float32Array(0);
   private target = new Float32Array(0);
   private wait = new Float32Array(0);
+  /** The letter of each dot of the weather that moves by itself. */
+  private alive = new Uint8Array(0);
+  /** How much of the weather is seen around its sign, and which one. */
+  private air = 0;
+  private sky: { sky: Sky; day: boolean; from: number; to: number } | undefined;
+  private clock = 0;
   private left = 0;
   private right = 0;
   private aim = { left: 0, right: 0 };
@@ -66,6 +75,7 @@ export class DotDisplay {
       Float32Array<ArrayBuffer>,
       Float32Array<ArrayBuffer>,
     ];
+    this.alive = new Uint8Array(count);
     this.shown = '';
     this.show(this.picture, true);
   }
@@ -88,7 +98,9 @@ export class DotDisplay {
     const room = this.aim.right - this.aim.left;
     const drawn = picture.sign
       ? dotSigns[picture.sign]
-      : picture.texts?.map(dotText).find((text) => text && (text[0]?.length ?? 0) * pitch <= room - 20);
+      : [picture.weather && dotWeather(picture.weather.sky, picture.weather.day, picture.weather.text), ...(picture.texts?.map(dotText) ?? [])].find(
+          (text) => text && (text[0]?.length ?? 0) * pitch <= room - 20,
+        );
     const across = drawn?.[0]?.length ?? 0;
     const first = Math.round(((this.aim.left + this.aim.right) / 2 - this.start) / pitch - (across - 1) / 2);
     const { fill = 0, part = 1 } = picture;
@@ -96,16 +108,21 @@ export class DotDisplay {
     if (key === this.shown && !now) return;
     const same = this.shown.split(',')[0]?.length === drawn?.join('').length && (part < 1 || fill > 0);
     this.shown = key;
+    if (picture.weather) this.sky = { ...picture.weather, from: first - 2, to: first + across + 2 };
     const end = mix(this.aim.left, this.aim.right, fill);
     for (let row = 0; row < rows; row++)
       for (let column = 0; column < this.columns; column++) {
         const at = row * this.columns + column;
         const inside = column - first;
+        let kind = '.';
         let light = fill > 0 && this.start + column * pitch < end ? filled : 0;
         if (across && inside >= -2 && inside < across + 2) {
           light = 0;
-          if (drawn?.[row]?.[inside] === '#') light = part < 1 && this.angle(inside, row, across) > part ? 0.3 : 1;
+          kind = drawn?.[row]?.[inside] ?? '.';
+          if (kind !== '.') light = part < 1 && this.angle(inside, row, across) > part ? 0.3 : 1;
         }
+        // A dot that goes dark keeps moving the way it did.
+        if (light) this.alive[at] = picture.weather && kind !== '#' ? kind.charCodeAt(0) : 0;
         if (this.target[at] === light) continue;
         this.target[at] = light;
         const away = picture.drawn ? inside * 0.028 : Math.abs(inside - across / 2) * 0.007;
@@ -164,7 +181,10 @@ export class DotDisplay {
   private step(seconds: number) {
     const { value, speed, target, wait } = this;
     const flows = Boolean(this.picture.flows) && !prefersReducedMotion();
-    let busy = flows || this.flight !== undefined;
+    const airy = this.picture.weather ? 1 : 0;
+    this.air += Math.max(-seconds / 0.5, Math.min(seconds / 0.9, airy - this.air));
+    this.clock += seconds;
+    let busy = flows || this.flight !== undefined || (!prefersReducedMotion() && (airy > 0 || this.air > 0.001));
     if (flows) this.flow = (this.flow + seconds / 2.6) % 1;
     const slices = Math.max(1, Math.ceil(seconds / 0.006));
     const slice = seconds / slices;
@@ -209,6 +229,8 @@ export class DotDisplay {
     let flying = false;
     const quiet = new Path2D();
     let any = false;
+    const still = prefersReducedMotion();
+    const around = this.sky && this.air > 0.001 && !still ? { ...this.sky, air: this.air } : undefined;
     for (let column = 0; column < columns; column++) {
       const x = start + column * pitch;
       const seen = Math.min(clamp((x - left) / half), clamp((right - x) / half));
@@ -217,7 +239,13 @@ export class DotDisplay {
       for (let row = 0; row < rows; row++) {
         const at = row * columns + column;
         let light = clamp(this.value[at] ?? 0, 0, 1.25);
+        const kind = this.alive[at];
+        if (kind && light > 0) light *= still ? 1 : moves(kind, column, row, this.clock);
         if (passes > light) light = passes;
+        if (around) {
+          const falls = around.air * fallsHere(around.sky, around.day, column, row, this.clock, columns);
+          if (falls > light && (column < around.from || column >= around.to)) light = falls;
+        }
         const y = middle + (row - 3) * pitch;
         const radius = 1.05 + 1.2 * light;
         if (flight) {

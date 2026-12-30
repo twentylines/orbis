@@ -89,19 +89,17 @@ function pastClient(live: QueryClient, { at, apps, widgets }: HomeJob, { appName
 }
 
 /** The bar, dock and wallpaper around an empty Home. */
-function emptyDesktop(live: HTMLElement, serverName: string) {
+function emptyDesktop(live: HTMLElement) {
   const desktop = live.cloneNode(true) as HTMLElement;
   stripCopy(desktop);
   for (const node of desktop.querySelectorAll(
     '.orbis-app-tray > *, .desktop > :not(.desktop-wallpaper-layer, .desktop-system-bar, .desktop-main, .desktop-dock)',
   ))
     node.remove();
-  const text = (selector: string, value: string) => {
-    const element = desktop.querySelector(selector);
-    if (element) element.textContent = value;
-  };
-  text('.desktop-current-label', desktop.querySelector('.desktop-dock-item[href="/dashboard"]')?.getAttribute('aria-label') ?? 'Workspace');
-  text('.desktop-server-name', serverName);
+  const name = desktop.querySelector('.desktop-dock-item[href="/dashboard"]')?.getAttribute('aria-label') ?? 'Workspace';
+  const label = document.createElement('b');
+  label.textContent = name;
+  desktop.querySelector('.desktop-current-label > .bar-line')?.replaceChildren(label);
   desktop.setAttribute('data-page-scroll', '');
   const home = document.createElement('div');
   home.className = 'desktop-view desktop-view-home';
@@ -156,7 +154,8 @@ function Past({ job, shots, source, onDone }: { job: HomeJob; shots: HomeShots; 
     const now = liveDesktop();
     const element = host.current;
     if (!now || !element) return begun.done();
-    const made = emptyDesktop(now, job.preferences.serverName);
+    const made = emptyDesktop(now);
+    made.desktop.dataset.timeFormat = job.preferences.appearance.timeFormat;
     surroundLike(now, element, mode);
     element.replaceChildren(made.desktop);
     let current = true;

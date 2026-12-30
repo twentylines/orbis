@@ -232,14 +232,14 @@ export function BarPower({
   const holds = operator ? <HoldButtons key={visit} hint={phone ? 'Hold' : 'Hold to'} /> : null;
   if (!phone)
     return (
-      <BarTile part="power" label="Power and log out" icon={<IconPower size={22} aria-hidden="true" />}>
+      <BarTile name="power" label="Power and log out" icon={<IconPower size={22} aria-hidden="true" />}>
         {holds}
         {logout}
       </BarTile>
     );
   return (
     <>
-      <BarTile part="power" label="Power and log out" icon={<IconPower size={22} aria-hidden="true" />}>
+      <BarTile name="power" label="Power and log out" icon={<IconPower size={22} aria-hidden="true" />}>
         {address}
         {battery}
       </BarTile>

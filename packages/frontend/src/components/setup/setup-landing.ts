@@ -1,3 +1,4 @@
+import { barArrivalEvent } from '@/desktop/bar-context';
 import { bouncy, gentle, swoop, trail } from './setup-motion';
 
 const find = (selector: string) => document.querySelector<HTMLElement>(selector);
@@ -40,6 +41,8 @@ export function enterHome(logo: Element) {
       fill: 'backwards',
     });
     bar.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 });
+    // The dots of the setup made the mark. They run on into the bar and become the time.
+    window.dispatchEvent(new CustomEvent(barArrivalEvent, { detail: start / 2 }));
     const parts = bar.querySelectorAll('.desktop-brand > :not(svg, .orbis-logo), .desktop-current, .desktop-system-actions > *');
     parts.forEach((part, index) => {
       part.animate([{ opacity: 0, translate: '-18px 0' }, { opacity: 1, offset: 0.4 }, { translate: '0 0' }], {

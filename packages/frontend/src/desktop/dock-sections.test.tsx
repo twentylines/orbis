@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import { useRef } from 'react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { DockMain } from './dock';
 import { useDockBackHost } from './dock-back';
@@ -35,6 +36,7 @@ function Bar({ path = '/updates', collapsed = false }: { path?: string; collapse
             Page
           </button>
         }
+        action={{ action: null, count: 0, asks: false, ask: vi.fn() }}
         sections={sections}
         open={open}
         onChoose={() => setOpen(false)}
@@ -56,10 +58,10 @@ function Page({ choose }: { choose: (id: string) => void }) {
   return <p>Content</p>;
 }
 const view = (choose = vi.fn(), path?: string, collapsed = false) => (
-  <>
+  <MemoryRouter>
     <Page choose={choose} />
     <Bar path={path} collapsed={collapsed} />
-  </>
+  </MemoryRouter>
 );
 const expanded = () => document.querySelector('.desktop-dock-item')?.getAttribute('aria-expanded');
 
@@ -104,7 +106,13 @@ test('another page never shows them', async () => {
   expect(expanded()).toBeNull();
   screen.rerender(view());
   expect(expanded()).toBe('false');
-  await act(async () => screen.rerender(<Bar />));
+  await act(async () =>
+    screen.rerender(
+      <MemoryRouter>
+        <Bar />
+      </MemoryRouter>,
+    ),
+  );
   expect(expanded()).toBeNull();
 });
 

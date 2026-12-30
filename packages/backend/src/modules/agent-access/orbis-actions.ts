@@ -51,6 +51,8 @@ export const actions: Record<string, Action> = {
   widget_source: read('/widgets/sources/:name'),
   widget_data: read('/widgets/own/:id/data'),
   exchange_rates: read('/system/exchange-rates'),
+  weather: read('/system/weather', 'latitude', 'longitude'),
+  weather_places: read('/system/weather/places', 'name', 'zone'),
   guest_apps: read('/apps/guest'),
   guest_links: read('/links/guest'),
   enabled_stores: read('/marketplace/enabled'),

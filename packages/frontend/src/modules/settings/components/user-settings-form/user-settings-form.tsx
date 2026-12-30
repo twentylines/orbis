@@ -15,6 +15,7 @@ import { isNetworkField } from '../../helpers/network-change';
 import { WaitingApps } from '../waiting-apps/waiting-apps';
 import { AppDataFolder } from '../app-data-folder/app-data-folder';
 import { TimeFormat } from '../time-format/time-format';
+import { WeatherSetting } from '../weather-setting/weather-setting';
 import { ServerName } from '../server-name/server-name';
 import { SettingCard, SettingField, SettingRow, SettingToggleRow } from '../setting-rows/setting-rows';
 
@@ -263,6 +264,7 @@ export const UserSettingsForm = (props: IProps) => {
           />
         </SettingRow>
         <TimeFormat />
+        <WeatherSetting />
         <SettingToggleRow
           id="setting-advancedSettings"
           toggle={toggles['advanced-settings']}

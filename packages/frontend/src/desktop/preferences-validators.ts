@@ -1,11 +1,28 @@
 import type { AppLaunchPreferences } from '@runtipi/common/schemas/app-launch';
 import type { DesktopAppearance, DesktopMaterial } from '@runtipi/common/schemas/desktop-appearance';
+import type { WeatherPlace } from '@runtipi/common/schemas/weather';
 import type { DesktopWindows } from '@runtipi/common/schemas/desktop-windows';
 
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object';
 const isIntIn = (v: unknown, min: number, max: number): v is number => typeof v === 'number' && Number.isInteger(v) && v >= min && v <= max;
 const hasOnlyKeys = (obj: Record<string, unknown>, allowed: Set<string>) => Object.keys(obj).every((k) => allowed.has(k));
 const opt = (obj: Record<string, unknown>, key: string, check: (v: unknown) => boolean) => !Object.hasOwn(obj, key) || check(obj[key]);
+
+const WEATHER_KEYS = new Set(['name', 'region', 'latitude', 'longitude', 'unit']);
+const isShortText = (v: unknown) => typeof v === 'string' && v.length >= 1 && v.length <= 80;
+const isWithin = (v: unknown, most: number) => typeof v === 'number' && Math.abs(v) <= most;
+
+export function isWeatherPlace(v: unknown): v is WeatherPlace {
+  return (
+    isRecord(v) &&
+    hasOnlyKeys(v, WEATHER_KEYS) &&
+    isShortText(v.name) &&
+    opt(v, 'region', isShortText) &&
+    isWithin(v.latitude, 90) &&
+    isWithin(v.longitude, 180) &&
+    (v.unit === 'celsius' || v.unit === 'fahrenheit')
+  );
+}
 
 const BOUNDS_KEYS = new Set(['x', 'y', 'width', 'height']);
 const WINDOW_KEYS = new Set(['mode', 'bounds', 'restoreMode']);

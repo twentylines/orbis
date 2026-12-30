@@ -1,6 +1,8 @@
 import { Module, type OnModuleInit, Optional } from '@nestjs/common';
 import { ExchangeRatesController } from './exchange-rates.controller';
 import { ExchangeRatesService } from './exchange-rates.service';
+import { WeatherController } from './weather.controller';
+import { WeatherService } from './weather.service';
 import { SystemController } from './system.controller';
 import { HostMemoryService } from './host-memory.service';
 import { SystemService } from './system.service';
@@ -39,8 +41,8 @@ const shared = [
 
 @Module({
   imports: [DockerModule, AppsModule, MonitoringActivityModule, SSEModule],
-  controllers: [SystemController, ExchangeRatesController, AppReleaseNotesController],
-  providers: [...shared, ExchangeRatesService, HostMemoryService, InstalledSoftwareService, AppReleaseNotesService],
+  controllers: [SystemController, ExchangeRatesController, WeatherController, AppReleaseNotesController],
+  providers: [...shared, ExchangeRatesService, WeatherService, HostMemoryService, InstalledSoftwareService, AppReleaseNotesService],
   exports: shared,
 })
 export class SystemModule implements OnModuleInit {

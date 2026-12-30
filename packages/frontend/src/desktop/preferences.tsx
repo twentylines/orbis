@@ -20,6 +20,7 @@ import { useLocation } from 'react-router';
 import toast from 'react-hot-toast';
 import { NoticeAction } from '@/components/notifications/notice-action';
 import type { DesktopWindows, DesktopWindowId, DesktopWindowState } from '@runtipi/common/schemas/desktop-windows';
+import type { WeatherPlace } from '@runtipi/common/schemas/weather';
 import type { AppLaunchPreferences } from '@runtipi/common/schemas/app-launch';
 import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
 import {
@@ -28,6 +29,7 @@ import {
   isDesktopAppearance,
   isDesktopWindows,
   normaliseDesktopAppearance,
+  isWeatherPlace,
 } from './preferences-validators';
 import { useResolvedColourMode, readSystemColourMode, type ColourMode, type ResolvedColourMode } from './colour-mode';
 import {
@@ -97,6 +99,8 @@ export type DesktopPreferences = {
   powerControl?: 'orbis' | 'server';
   appearance: DesktopAppearance;
   colours: OwnColours;
+  /** Where the weather in the top bar is from. Without a place there is none. */
+  weather: WeatherPlace | null;
   showStoreRecommendations: boolean;
   hiddenStoreRecommendationCategories: StoreRecommendationCategory[];
 };
@@ -114,6 +118,7 @@ export const defaultDesktopPreferences: DesktopPreferences = {
   showLogicalProcessors: true,
   appearance: normaliseDesktopAppearance(),
   colours: noOwnColours,
+  weather: null,
   showStoreRecommendations: true,
   hiddenStoreRecommendationCategories: [],
   workspace: { order: [...widgetIds], hidden: [], wide: ['applications'], pinnedApps: [], showAllApps: false },
@@ -172,6 +177,7 @@ export const isPreferences = (value: unknown): value is StoredDesktopPreferences
     (candidate.hiddenStoreRecommendationCategories === undefined ||
       validHiddenRecommendationCategories(candidate.hiddenStoreRecommendationCategories)) &&
     (candidate.colours === undefined || isOwnColours(candidate.colours)) &&
+    (candidate.weather === undefined || candidate.weather === null || isWeatherPlace(candidate.weather)) &&
     (candidate.appearance === undefined || isDesktopAppearance(candidate.appearance))
   );
 };
@@ -208,6 +214,7 @@ export const normalisePreferences = (value: StoredDesktopPreferences): DesktopPr
   hiddenStoreRecommendationCategories: value.hiddenStoreRecommendationCategories ?? [],
   appearance: normaliseDesktopAppearance(value.appearance),
   colours: value.colours ?? noOwnColours,
+  weather: value.weather ?? null,
   mode: value.mode ?? (value.preset === 'graphite' ? 'dark' : 'system'),
   workspace: normaliseWorkspace(value.workspace),
 });

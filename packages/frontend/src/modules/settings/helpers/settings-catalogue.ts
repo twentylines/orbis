@@ -86,6 +86,14 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     aliases: 'clock 12 hour 24 hour am pm',
   },
   {
+    id: 'weather',
+    look: 'every',
+    label: 'Weather',
+    section: 'general',
+    anchor: 'setting-weather',
+    aliases: 'location place city temperature celsius fahrenheit forecast menu bar dots',
+  },
+  {
     id: 'colour-mode',
     look: 'mode',
     label: 'Colour mode',

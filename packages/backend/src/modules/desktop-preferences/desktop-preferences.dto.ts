@@ -5,6 +5,7 @@ import { appLaunchSchema, desktopAppearanceSchema, desktopWindowsSchema } from '
 import { furthestDesktopWidget, maximumDesktopWidgets } from '@runtipi/common/schemas/desktop-widgets';
 import { deskSizes } from '@runtipi/common/schemas/theme/basics';
 import { ownColoursSchema } from './own-colours.schema';
+import { weatherPlaceSchema } from '@runtipi/common/schemas/weather';
 import { desktopColourPresetSchema, desktopWallpaperPresetSchema } from '@runtipi/common/schemas/desktop-appearance';
 
 const widgetId = type.enumerated('applications', 'activity', 'storage', 'attention');
@@ -69,6 +70,7 @@ export const desktopPreferencesSchema = type({
     .narrow((categories) => new Set(categories).size === categories.length),
   'appearance?': desktopAppearanceSchema,
   'colours?': ownColoursSchema,
+  'weather?': weatherPlaceSchema.or('null'),
 }).onUndeclaredKey('delete');
 
 export class DesktopPreferencesDto extends createArkDto(desktopPreferencesSchema, { name: 'DesktopPreferencesDto', input: true }) {}

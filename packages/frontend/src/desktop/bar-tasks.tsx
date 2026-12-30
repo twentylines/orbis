@@ -63,7 +63,7 @@ export function BarTasks({ attention, pill }: { attention: ReturnType<typeof use
   const share = pill?.tone === 'running' && pill.percentage !== undefined ? Math.round(pill.percentage) : undefined;
   return (
     <BarTile
-      part="tasks"
+      name="tasks"
       label={`Tasks, ${activeTasks} active operation${activeTasks === 1 ? '' : 's'}${pendingRequests ? `, ${pendingRequests} pending restore request${pendingRequests === 1 ? '' : 's'}` : ''}${alerts ? `, ${alerts} new alert${alerts === 1 ? '' : 's'}` : ''}${attentionStatus ? `, ${attentionStatus}` : ''}`}
       icon={
         attentionState === 'unavailable' || tasks.isError ? (

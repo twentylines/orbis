@@ -3,24 +3,24 @@ import { useBar, type BarPart } from './bar-context';
 
 /** A button of the bar that opens in its place. What it shows then stands beside it, and never below the bar. */
 export function BarTile({
-  part,
+  name,
   label,
   icon,
   badge,
   children,
 }: {
-  part: BarPart;
+  name: BarPart;
   label: string;
   icon: ReactNode;
   badge?: ReactNode;
   children: ReactNode;
 }) {
   const { open, setOpen } = useBar();
-  const wide = open === part;
+  const wide = open === name;
   return (
     <>
       <div className="bar-tile" data-wide={wide || undefined}>
-        <button type="button" className="bar-tile-button" aria-label={label} aria-expanded={wide} onClick={() => setOpen(wide ? null : part)}>
+        <button type="button" className="bar-tile-button" aria-label={label} aria-expanded={wide} onClick={() => setOpen(wide ? null : name)}>
           {icon}
         </button>
         <div className="bar-room" inert={!wide || undefined}>

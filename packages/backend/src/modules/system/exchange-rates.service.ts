@@ -1,4 +1,5 @@
 import { Injectable, ServiceUnavailableException } from '@nestjs/common';
+import { readBoundedBody } from './bounded-body';
 
 const feed = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
 const sourceUrl = 'https://www.ecb.europa.eu/stats/policy_and_exchange_rates/euro_reference_exchange_rates/html/index.en.html';
@@ -29,26 +30,6 @@ export function parseExchangeRates(xml: string, now = Date.now()): Rates {
     rates[code] = rate;
   }
   return { base: 'EUR', asOf, source: 'ECB', sourceUrl, rates };
-}
-async function readBoundedBody(response: Response) {
-  if (Number(response.headers.get('content-length')) > bodyLimit || !response.body) throw new Error('Invalid rate response');
-  const reader = response.body.getReader();
-  const decoder = new TextDecoder('utf-8', { fatal: true });
-  let bytes = 0;
-  let text = '';
-  try {
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      bytes += value.byteLength;
-      if (bytes > bodyLimit) throw new Error('Rate response too large');
-      text += decoder.decode(value, { stream: true });
-    }
-    return text + decoder.decode();
-  } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-  }
 }
 @Injectable()
 export class ExchangeRatesService {
@@ -83,7 +64,7 @@ export class ExchangeRatesService {
         await response.body?.cancel();
         throw new Error('Rate service unavailable');
       }
-      const rates = parseExchangeRates(await readBoundedBody(response));
+      const rates = parseExchangeRates(await readBoundedBody(response, bodyLimit));
       this.cache = { rates, fetchedAt: Date.now() };
       this.nextAttempt = Date.now() + refreshAfter;
     } catch {

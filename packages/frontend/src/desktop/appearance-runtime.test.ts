@@ -140,8 +140,9 @@ describe('saved appearance applied before hydration and to live materials', () =
     expect(properties.get('--orbis-chrome')).toBe('rgba(8, 8, 8, 0.67)');
     expect(properties.get('--orbis-dock-surface')).toBe('rgba(8, 8, 8, 0)');
     const reset = apply({ ...changed, dockOpacity: null }, { dark: true });
-    expect(reset.properties.get('--orbis-dock-surface')).toBe('rgba(8, 8, 8, 1)');
-    expect(reset.properties.get('--orbis-dock-filter')).toBe('none');
+    expect(reset.properties.get('--orbis-dock-surface')).toBe('rgba(8, 8, 8, 0.3)');
+    expect(reset.properties.has('--orbis-dock-filter')).toBe(false);
+    expect(apply({ ...changed, dockOpacity: 100 }, { dark: true }).properties.get('--orbis-dock-filter')).toBe('none');
     const glass = apply({ ...changed, dockOpacity: 60 }, { dark: true });
     expect(glass.properties.has('--orbis-dock-filter')).toBe(false);
     for (const chromeOpacity of [0, 47, 100]) {
@@ -195,8 +196,7 @@ describe('saved appearance applied before hydration and to live materials', () =
       '--orbis-chrome-negative',
       '--orbis-chrome-warning',
       '--orbis-control-transition-duration',
-      '--orbis-dock-filter',
-      '--orbis-dock-surface',
+      '--orbis-dock-backdrop-brightness',
       '--orbis-focus',
       '--orbis-home-surface',
       '--orbis-info',
@@ -387,10 +387,22 @@ describe('saved appearance applied before hydration and to live materials', () =
         const menu = rgb(properties.get('--orbis-menu-surface') ?? '');
         const chrome = rgb(properties.get('--orbis-chrome') ?? tokens['--desktop-base-chrome'] ?? '');
         expect(menu[3]).toBe(0.78);
-        expect(chrome[3]).toBe(0.47);
-        expect(rgb(properties.get('--orbis-dock-surface') ?? '')[3]).toBe(1);
+        expect(chrome[3]).toBe(0.3);
+        const dock = rgb(properties.get('--orbis-dock-surface') ?? properties.get('--orbis-chrome') ?? '');
+        expect(dock[3]).toBe(0.3);
+        const [saturate, pull, dim] = (properties.get('--orbis-dock-backdrop-brightness')?.match(/[\d.]+/g) ?? []).map(Number);
+        expect(saturate).toBe(1.5);
         expect(rgb(properties.get('--orbis-pane-surface') ?? '')[3]).toBe(0.9);
         for (const wallpaper of [0, 255]) {
+          const seen = ((wallpaper - 127.5) * (pull ?? 1) + 127.5) * (dim ?? 1);
+          for (const bar of [chrome, dock])
+            for (const tile of [0, 0.095])
+              expect(
+                contrast(
+                  rgb(tokens['--desktop-chrome-ink'] ?? ''),
+                  composite(bar, seen).map((channel) => channel * (1 - tile) + 255 * tile),
+                ),
+              ).toBeGreaterThanOrEqual(4.5);
           const behind = composite(menu, wallpaper);
           expect(contrast(rgb(tokens['--desktop-ink'] ?? ''), behind)).toBeGreaterThanOrEqual(4.5);
           expect(contrast(rgb(properties.get('--orbis-menu-muted') ?? ''), behind)).toBeGreaterThanOrEqual(4.5);
@@ -406,7 +418,7 @@ describe('saved appearance applied before hydration and to live materials', () =
     const options = { dark: true, tokens: actualPalette('stone', true) };
     const defaults = apply({}, options).properties;
     const reference = apply(
-      { materialMode: 'custom', transparency: 'glass', surfaceOpacity: 90, chromeOpacity: 47, chromeBlur: 24, glassTint: 0 },
+      { materialMode: 'custom', transparency: 'glass', surfaceOpacity: 90, chromeOpacity: 30, chromeBlur: 24, glassTint: 0 },
       options,
     ).properties;
     for (const token of ['pane-surface', 'chrome', 'chrome-backdrop-brightness', 'chrome-muted', 'chrome-focus']) {
@@ -455,7 +467,7 @@ describe('saved appearance applied before hydration and to live materials', () =
     for (const preset of themePresets) {
       const options = { dark: true, tokens: actualPalette(preset, true) };
       const normal = apply({}, options).properties;
-      expect(rgb(normal.get('--orbis-chrome') ?? '')).toEqual([8, 8, 8, 0.47]);
+      expect(rgb(normal.get('--orbis-chrome') ?? '')).toEqual([8, 8, 8, 0.3]);
       expect(normal.get('--orbis-chrome-filter')).toBe('blur(24px) saturate(1.2)');
       for (const chromeOpacity of [10, 28, 76, 100]) {
         const custom = apply({ materialMode: 'custom', chromeOpacity, glassTint: 30, themeColour: '#ed6929', accent: '#df4e09' }, options).properties;

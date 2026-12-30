@@ -10,6 +10,8 @@ export type Bar = {
   dots: RefObject<DotDisplay | null>;
   motion: RefObject<BarMotion | null>;
 };
+/** The mark of the setup has landed in the bar. */
+export const barArrivalEvent = 'orbis-bar-arrival';
 export const BarContext = createContext<Bar | null>(null);
 
 /** The top bar around this part. Themes put the same parts into bars of their own, which have none. */

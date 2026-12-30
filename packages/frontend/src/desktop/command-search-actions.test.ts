@@ -84,16 +84,9 @@ test('input and native result activation share the launcher action without inter
 
 test('the toolbar supplies mode, tasks, battery, search, address and logoff to its ordered action slots', async () => {
   expect(toolbarActionIds).toEqual(['mode', 'tasks', 'battery', 'search', 'connection', 'logout']);
-  const source = await Bun.file(new URL('../components/layouts/dashboard/layout.tsx', import.meta.url)).text();
+  const source = await Bun.file(new URL('./system-bar.tsx', import.meta.url)).text();
   const bar = source.slice(source.indexOf('<SystemToolbar'), source.indexOf('</SystemToolbar>'));
-  const controls = [
-    'className="desktop-mode-toggle"',
-    '<DesktopTaskLink',
-    '<HostBatteryIndicator',
-    '<AskBar',
-    '<ClusterConnection',
-    '<DesktopLogoutButton',
-  ];
+  const controls = ['className="desktop-mode-toggle"', '<BarTasks', '<BatteryGlyph', '<AskBar', '<TailscaleAccessControl', '<BarPower'];
   const positions = controls.map((control) => bar.indexOf(control));
   expect(positions.every((position) => position >= 0)).toBe(true);
   expect(positions).toEqual([...positions].sort((a, b) => a - b));

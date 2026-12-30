@@ -120,17 +120,20 @@ function useUpdateEverywhere(close: () => void, { here = true, servers = [] }: P
   };
 }
 
-/** The same question outside of the Updates page, where the servers with an update are not known yet. */
-export function UpdateAllDialog(props: UpdateAll) {
+/** The question outside of the Updates page, where the servers with an update are not known yet. */
+export function useUpdateAllQuestion({ isOpen, onClose }: Pick<UpdateAll, 'isOpen' | 'onClose'>) {
   const own = useQuery(getInstalledAppsOptions()).data?.installed;
   // A server that was named in the question stays in it, so that a yes never means another one.
   const named = useRef(new Map<string, ClusterServer>());
-  const paired = useClusterApps(usePairedServers(), { needed: props.isOpen, health: false });
+  const paired = useClusterApps(usePairedServers(), { needed: isOpen, health: false });
   for (const { server, inventory, stale, apps } of paired)
     if (!stale && inventory?.actions?.includes('update') && apps.some(({ updateAvailable }) => updateAvailable)) named.current.set(server.id, server);
   const servers = [...named.current.values()];
-  const everywhere = useUpdateEverywhere(props.onClose, { here: !servers.length || Boolean(own?.some(isAppUpdateAvailable)), servers });
-  return <UpdateAllQuestion {...props} {...everywhere} />;
+  return useUpdateEverywhere(onClose, { here: !servers.length || Boolean(own?.some(isAppUpdateAvailable)), servers });
+}
+
+export function UpdateAllDialog(props: UpdateAll) {
+  return <UpdateAllQuestion {...props} {...useUpdateAllQuestion(props)} />;
 }
 
 type Waiting = { id: string; name: string; local: boolean };

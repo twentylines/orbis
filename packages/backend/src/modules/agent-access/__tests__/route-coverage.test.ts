@@ -309,6 +309,7 @@ const desktopAndMemoryLane = {
   save_desktop_preferences: [
     'server-name',
     'time-format',
+    'weather',
     'text-size',
     'transparency',
     'panel-opacity',

@@ -6,7 +6,7 @@ import { Spring } from '@/desktop/spring';
 import { showKeptPictures } from '@/lib/private-files';
 import type { HistoryMoment } from '../history/history-api';
 import { liveDesktop, pictured, surroundLike } from './desktop-copy';
-import { dressHome } from './home-dress';
+import { dressClock, dressHome } from './home-dress';
 import { HomeShots } from './home-shots';
 import { shapeOf, type Stop } from './lane-model';
 import type { LaneSource } from './lane-source';
@@ -109,6 +109,10 @@ export function HomePicture({ source, moment, view, active }: Props) {
     pictured.set(frame, desktop);
     void fill(page, desktop).then(() => {
       if (!current) return;
+      const drawn = dressClock(page, at);
+      const kept = desktop.querySelector<HTMLElement>('.bar-dots');
+      // A canvas loses its picture when it is copied, a background does not.
+      if (drawn?.width && kept) kept.style.background = `url(${drawn.toDataURL()}) 0 0 / 100% 100%`;
       frame.dataset.ready = '';
       const fade = frame.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: 320, easing: 'ease-out' });
       const clear = () => {

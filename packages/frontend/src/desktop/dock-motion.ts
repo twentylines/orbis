@@ -37,6 +37,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   const reveal = find<HTMLElement>('.desktop-dock-reveal');
   const tools = find<HTMLElement>('.desktop-dock-tools');
   const action = find<HTMLElement>('.desktop-dock-action');
+  const ask = find<HTMLElement>('.desktop-dock-ask');
   const read = (node: HTMLElement): Item[] => {
     const icon = node.querySelector<HTMLElement>('.desktop-dock-icon');
     const label = node.querySelector<HTMLElement>('.desktop-dock-label');
@@ -72,6 +73,10 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   const lent = new Spring(0, 420, 33);
   const lentWidth = new Spring(0, 420, 34);
   const acts = new Spring(0, 320, 24);
+  const asking = new Spring(0, 300, 26);
+  /** The other pages leave when the question needs all of the bar. */
+  const alone = new Spring(0, 300, 28);
+  const apart = new Spring(wideGap, 300, 30);
   const trayOut = new Spring(0, 260, 27);
   const trayWidth = new Spring(dockHeight.open, 260, 27);
   const trayPitch = new Spring(8, 260, 26);
@@ -91,18 +96,20 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     lent,
     lentWidth,
     acts,
+    asking,
+    alone,
+    apart,
     trayOut,
     trayWidth,
     trayPitch,
     trayTile,
   ];
 
-  const gap = () => (narrow ? 0 : wideGap);
   const whole = ({ name }: Item) => page.padding * 2 + page.icon + page.gap + name;
 
   const place = (key: 'value' | 'target') => {
     const folded = clamp(fold[key]);
-    const wide = dockInset.open * 2 + items.reduce((sum, { width }) => sum + width[key], 0) + gap() * Math.max(0, items.length - 1);
+    const wide = dockInset.open * 2 + items.reduce((sum, { width }) => sum + width[key], 0) + apart[key] * Math.max(0, items.length - 1);
     const total = mix(mix(wide, small[key], clamp(fold[key], -0.04, 1.04)), lentWidth[key], lent[key]);
     const tall = mix(dockHeight.open, dockHeight.compact, folded);
     const beside = (out: Spring, size: number) => mix(-size, dockGap, out[key]);
@@ -155,7 +162,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     for (const path of rings) path.setAttribute('d', track);
 
     const widths = items.map(({ width }) => width.value);
-    const starts = dockStarts(widths, gap()).map((start) => start + dockInset.open);
+    const starts = dockStarts(widths, apart.value).map((start) => start + dockInset.open);
     const middle = height - (tall + grow) / 2;
     const current = state.selected;
     // The row slides so the current page stays whole and lands in the middle.
@@ -175,7 +182,13 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     tools.style.height = `${height}px`;
     tile.style.transform = `translate3d(${from}px, ${middle - button / 2}px, 0)`;
 
-    const does = clamp(acts.value) * clamp(1 - lending * 2.5);
+    const wants = clamp(asking.value);
+    const does = clamp(acts.value) * clamp(1 - lending * 2.5) * clamp(1 - wants * 3);
+    ask.style.width = `${Math.max(0, to - from)}px`;
+    ask.style.height = `${button}px`;
+    ask.style.transform = tile.style.transform;
+    ask.style.opacity = smooth(0.3, 0.9, wants).toFixed(3);
+    ask.style.visibility = wants < 0.02 ? 'hidden' : 'visible';
     const side = (button - dockAction.size) / 2;
     action.style.opacity = does.toFixed(3);
     action.style.visibility = does < 0.01 ? 'hidden' : 'visible';
@@ -197,7 +210,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     };
     for (const [index, item] of items.entries()) {
       const bright = smooth(0.25, 0.75, clamp(1 - Math.abs(index - spot))) * clamp(shown.value);
-      show(item, (starts[index] ?? 0) + drift, index === current ? 1 : lit, bright);
+      show(item, (starts[index] ?? 0) + drift, index === current ? clamp(1 - wants * 3) : lit * clamp(1 - alone.value * 1.6), bright);
     }
     for (const item of menu) show(item, (total - item.width.value) / 2, current < 0 ? smooth(0.5, 1, folded) : 0, 0);
 
@@ -243,6 +256,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     const room = dock.clientWidth - edge * 2 - (state.back ? dockHeight.open + dockGap : 0);
     traySize = dockTray(apps.size, collapsed, room * 0.42);
     const lone = items[selected] ?? menu[0];
+    const asks = state.asks && selected >= 0 && !collapsed && !state.tools;
     let acting = state.action && hot < 0 && selected >= 0 && !state.tools;
     if (narrow) {
       // Every page can be named without the row changing its length.
@@ -254,6 +268,28 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
       cell = cells.rest;
       for (const [index, item] of items.entries()) item.width.target = index === selected ? (collapsed ? whole(item) : cells.current) : cells.rest;
     } else for (const item of items) item.width.target = whole(item) + (acting && !collapsed && item === lone ? dockAction.room : 0);
+    const most = room - dockInset.open * 2;
+    const wide = () => items.reduce((sum, { width }) => sum + width.target, 0) + wideGap * (items.length - 1);
+    if (!narrow && acting && !collapsed && lone && wide() > most) {
+      lone.width.target = whole(lone);
+      acting = false;
+    }
+    let covers = false;
+    if (asks && lone) {
+      const [text, answers] = ask.children;
+      const wanted = page.padding + (text?.scrollWidth ?? 0) + page.gap + (answers instanceof HTMLElement ? answers.offsetWidth : 0) + 7;
+      const own = lone.width.target;
+      lone.width.target = wanted;
+      covers = narrow || wide() > most;
+      if (covers) {
+        for (const item of items) item.width.target = 0;
+        lone.width.target = Math.min(narrow ? most : wanted, most);
+      }
+      lone.width.target = Math.max(lone.width.target, covers ? 0 : own);
+    }
+    asking.target = asks ? 1 : 0;
+    alone.target = covers ? 1 : 0;
+    apart.target = narrow || covers ? 0 : wideGap;
     dock.closest('.desktop')?.toggleAttribute('data-dock-action', acting);
     acts.target = acting && !collapsed ? 1 : 0;
     const compact = dockHeight.compact - dockInset.compact * 2;
@@ -373,7 +409,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     drag.item.pop.target = 1;
     const x = localX(event);
     const widths = items.map(({ width }) => width.target);
-    const starts = dockStarts(widths, gap()).map((start) => start + dockInset.open);
+    const starts = dockStarts(widths, apart.target).map((start) => start + dockInset.open);
     const width = (starts.at(-1) ?? 0) + (widths.at(-1) ?? 0) + dockInset.open;
     const over = x < 24 ? x - 24 : x > width - 24 ? x - width + 24 : 0;
     pull.target = Math.sign(over) * Math.min(8, Math.abs(over) * 0.14);

@@ -10,6 +10,7 @@ export type UserContextDto = {
     isGuestDashboardEnabled: boolean;
     isLoggedIn: boolean;
     localDomain: string;
+    setupCode?: boolean;
     sslPort: number;
     themeBase: string;
     themeColor: string;
@@ -22,7 +23,6 @@ export type UserContextDto = {
             version: string;
         }>;
     };
-    setupCode?: boolean;
 };
 
 export type AppContextDto = {
@@ -585,7 +585,6 @@ export type DesktopPreferencesDto = {
     };
     hiddenStoreRecommendationCategories?: Array<'ai' | 'automation' | 'development' | 'finance' | 'gaming' | 'media' | 'utilities'>;
     mode?: 'dark' | 'light' | 'system';
-    powerControl?: 'orbis' | 'server';
     showLogicalProcessors?: boolean;
     showStoreRecommendations?: boolean;
     toolbarOrder?: Array<'battery' | 'connection' | 'logout' | 'mode' | 'search' | 'tasks'>;
@@ -670,31 +669,6 @@ export type DesktopPreferencesDto = {
         };
         pinnedApps?: Array<string>;
         showAllApps?: boolean;
-        desktopIcons?: {
-            since: number;
-            added?: Array<string>;
-            places?: {
-                [key: string]: [number, number];
-            };
-            removed?: {
-                [key: string]: {
-                    at: number;
-                    gone?: true;
-                    made?: number;
-                };
-            };
-        };
-        desktopWidgets?: Array<{
-            key: string;
-            size: 'large' | 'medium' | 'small';
-            widget: string;
-            at?: {
-                from: 'left' | 'right';
-                x: number;
-                y: number;
-            };
-            only?: string;
-        }>;
     };
 };
 
@@ -1413,6 +1387,34 @@ export type ExchangeRatesReadData = {
 };
 
 export type ExchangeRatesReadResponses = {
+    200: unknown;
+};
+
+export type WeatherReadData = {
+    body?: never;
+    path?: never;
+    query: {
+        latitude: string;
+        longitude: string;
+    };
+    url: '/api/system/weather';
+};
+
+export type WeatherReadResponses = {
+    200: unknown;
+};
+
+export type WeatherPlacesData = {
+    body?: never;
+    path?: never;
+    query: {
+        name: string;
+        zone?: string;
+    };
+    url: '/api/system/weather/places';
+};
+
+export type WeatherPlacesResponses = {
     200: unknown;
 };
 
@@ -3696,14 +3698,58 @@ export type ClusterPlatformAccessPeerResponses = {
     201: unknown;
 };
 
-export type HostTransferCertificateFingerprintData = {
+export type SetupRestoreProgressData = {
     body?: never;
     path?: never;
     query?: never;
-    url: '/api/system-backups/transfers/certificates/fingerprint';
+    url: '/api/system-backups/setup/progress';
 };
 
-export type HostTransferCertificateFingerprintResponses = {
+export type SetupRestoreProgressResponses = {
+    200: unknown;
+};
+
+export type SetupRestoreRestoreData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system-backups/setup/restore';
+};
+
+export type SetupRestoreRestoreResponses = {
+    202: unknown;
+};
+
+export type SetupRestoreCheckData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system-backups/setup/check';
+};
+
+export type SetupRestoreCheckResponses = {
+    200: unknown;
+};
+
+export type SetupRestoreOpenData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system-backups/setup/open';
+};
+
+export type SetupRestoreOpenResponses = {
+    200: unknown;
+};
+
+export type SetupRestoreFindData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system-backups/setup/find';
+};
+
+export type SetupRestoreFindResponses = {
     200: unknown;
 };
 
@@ -3768,19 +3814,6 @@ export type ReceiverRequestCancelIncomingResponses = {
     200: unknown;
 };
 
-export type ReceiverRequestStartData = {
-    body?: never;
-    path: {
-        id: string;
-    };
-    query?: never;
-    url: '/api/system-backups/transfers/requests/outgoing/{id}/start';
-};
-
-export type ReceiverRequestStartResponses = {
-    202: unknown;
-};
-
 export type ReceiverRequestCancelOutgoingData = {
     body?: never;
     path: {
@@ -3802,6 +3835,28 @@ export type ReceiverRequestPeerCreateData = {
 };
 
 export type ReceiverRequestPeerCreateResponses = {
+    200: unknown;
+};
+
+export type ReceiverRequestPeerReceivedData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system-backups/transfers/peer/received';
+};
+
+export type ReceiverRequestPeerReceivedResponses = {
+    200: unknown;
+};
+
+export type ReceiverRequestPeerRevealData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/system-backups/transfers/peer/reveal';
+};
+
+export type ReceiverRequestPeerRevealResponses = {
     200: unknown;
 };
 

@@ -8,7 +8,7 @@ import type { DesktopPreferences } from '../desktop-preferences/desktop-preferen
 export type SettingsPreferenceSection = 'settings' | 'dashboard' | 'wallpapers' | 'themes';
 const fields = {
   settings: ['serverName', 'showLogicalProcessors', 'powerControl', 'showStoreRecommendations', 'hiddenStoreRecommendationCategories'],
-  dashboard: ['density', 'workspace', 'windows', 'appLaunch', 'toolbarOrder'],
+  dashboard: ['density', 'workspace', 'windows', 'appLaunch', 'toolbarOrder', 'weather'],
   wallpapers: ['wallpaper', 'wallpaperMode', 'wallpaperPreset'],
   themes: ['preset', 'mode', 'colours'],
 } as const;

@@ -44,7 +44,7 @@ export const changeable = once((): Values => {
 /** One value that differs. Without `before` or `after` it was not there. */
 export type ChangedValue = { path: string[]; before?: unknown; after?: unknown };
 const whole = new Set(['bounds', 'lightMaterial', 'darkMaterial']);
-const isWhole = (at: readonly string[]) => whole.has(at.at(-1) ?? '') || (at.length === 1 && at[0] === 'home');
+const isWhole = (at: readonly string[]) => whole.has(at.at(-1) ?? '') || (at.length === 1 && (at[0] === 'home' || at[0] === 'weather'));
 /** The values that differ, down to single settings. Lists, window places and the widgets of Home count as one value. */
 export function changedValues(before: unknown, after: unknown, at: string[] = []): ChangedValue[] {
   if (canonicalJson(before) === canonicalJson(after)) return [];

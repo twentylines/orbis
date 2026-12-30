@@ -148,7 +148,7 @@ export function SurfaceSettings() {
               <AppearanceRange
                 label="Top bar opacity"
                 max={100}
-                value={value.chromeOpacity ?? defaults.chrome ?? 47}
+                value={value.chromeOpacity ?? defaults.chrome ?? 30}
                 disabled={opaque}
                 onPreview={preview('chromeOpacity')}
                 onChange={(chromeOpacity) => updateMaterial({ chromeOpacity })}
@@ -156,7 +156,7 @@ export function SurfaceSettings() {
               <AppearanceRange
                 label="Dock opacity"
                 max={100}
-                value={value.dockOpacity ?? defaults.dock ?? 100}
+                value={value.dockOpacity ?? defaults.dock ?? 30}
                 disabled={opaque}
                 onPreview={preview('dockOpacity')}
                 onChange={(dockOpacity) => updateMaterial({ dockOpacity })}

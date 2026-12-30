@@ -84,6 +84,17 @@ html:has(.desktop) > body {
   inset: 0;
   background: var(--bar-tint);
 }
+:root[data-orbis-transparency="glass"]:not([data-orbis-theme]) .desktop-system-material {
+  --bar-filter: var(--desktop-glass-chrome-blur, blur(16px)) saturate(1.5) contrast(var(--orbis-bar-contrast, 0.55))
+    brightness(var(--orbis-bar-brightness, 0.55));
+}
+/* The edge of the glass catches the light. */
+:root[data-orbis-transparency="glass"]:not([data-orbis-theme]) .desktop-system-material::after {
+  border-radius: inherit;
+  box-shadow:
+    inset 0 0 0 1px rgb(255 255 255 / 9%),
+    inset 0 1px 0 rgb(255 255 255 / 12%);
+}
 .desktop-brand,
 .desktop-connection {
   display: inline-flex;

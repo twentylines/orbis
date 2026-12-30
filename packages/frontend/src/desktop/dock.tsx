@@ -108,7 +108,7 @@ export function DockMain({
     <div className="desktop-dock-main" inert={inert || undefined}>
       <span className="desktop-dock-tile" aria-hidden="true" />
       {links}
-      <DockAction action={action} />
+      <DockAction {...action} />
       <span className="desktop-dock-menu" aria-hidden="true">
         <DockContent icon={<IconApps size={20} stroke={1.8} />} label="Menu" />
       </span>
@@ -153,10 +153,10 @@ export function useDockMotion(
       controller.dispose();
     };
   }, [dock, enabled, corner]);
-  const { selected, collapsed, scrollTop, iconOnly, back, sections, open, tools, action } = state;
+  const { selected, collapsed, scrollTop, iconOnly, back, sections, open, tools, action, asks } = state;
   useLayoutEffect(() => {
-    motion.current?.update({ selected, collapsed, scrollTop, iconOnly, back, sections, open, tools, action });
-  }, [selected, collapsed, scrollTop, iconOnly, back, sections, open, tools, action]);
+    motion.current?.update({ selected, collapsed, scrollTop, iconOnly, back, sections, open, tools, action, asks });
+  }, [selected, collapsed, scrollTop, iconOnly, back, sections, open, tools, action, asks]);
 }
 
 const openGuard = 400;

@@ -18,7 +18,7 @@ import { AppLauncherProvider, MinimizedApps } from '@/desktop/app-launcher';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
 import { HostUpdateProvider } from '@/desktop/host-update-watch';
 import { ErrorBoundary } from 'react-error-boundary';
-import { useAppUpdateCount, useDockAction } from '@/desktop/dock-action';
+import { useDockAction } from '@/desktop/dock-action';
 import { DockBack, DockContent, DockGlass, DockMain, DockScrollReveal, useDockMotion } from '@/desktop/dock';
 import { useDockStartupReveal } from '@/desktop/dock-startup';
 import { dockMode, dockStyle } from '@/desktop/dock-scroll-state';
@@ -218,8 +218,8 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
   const dockSection = pendingSection ?? current;
   useDockBackHost(dock, !requiresOnboarding);
   const dockBack = useDockBackEntry() !== null;
-  const updates = useAppUpdateCount();
-  const action = useDockAction(location.pathname, user.operator === true, updates);
+  const action = useDockAction(location.pathname, user.operator === true);
+  const updates = action.count;
   const sectionMenu = useDockSectionMenu(dock, corner ? undefined : dockSection?.path, dockScroll.collapsed);
   useDockMotion(
     dock,
@@ -234,7 +234,8 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
       sections: sectionMenu.sections?.items.length ?? 0,
       open: sectionMenu.open && !tools,
       tools,
-      action: action !== null && !pendingSection,
+      action: action.action !== null && !pendingSection,
+      asks: action.asks,
     },
     {
       onHot: (index) => {

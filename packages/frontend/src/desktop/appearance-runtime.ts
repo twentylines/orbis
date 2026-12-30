@@ -74,6 +74,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string, root = docu
     'dock-filter',
     'dock-backdrop-brightness',
     'bar-brightness',
+    'bar-contrast',
     'muted',
     'accent',
     'action',
@@ -188,8 +189,8 @@ export function applyAppearanceRuntime(input: unknown, mode: string, root = docu
   const chromeInk = colour(source.getPropertyValue('--desktop-chrome-ink').trim());
   // Only a theme can have light bars. Dark text on them needs them opaque, whatever lies behind.
   const lightInk = !themed || luminance(chromeInk) > 0.4;
-  const defaultChromeOpacity = themed ? (dark ? 0.28 : 0.8) : 0.47;
-  const defaultDockOpacity = themed ? Math.min(base('chrome')[3], defaultChromeOpacity) : 1;
+  const defaultChromeOpacity = themed ? (dark ? 0.28 : 0.8) : 0.3;
+  const defaultDockOpacity = themed ? Math.min(base('chrome')[3], defaultChromeOpacity) : defaultChromeOpacity;
   const dockAlpha = solid || !lightInk ? 1 : dockOpacity === null ? defaultDockOpacity : dockOpacity / 100;
   const defaultChromeChanged = !solid && chromeOpacity === null && chrome[3] > defaultChromeOpacity;
   if (defaultChromeChanged) chrome[3] = defaultChromeOpacity;
@@ -274,7 +275,9 @@ export function applyAppearanceRuntime(input: unknown, mode: string, root = docu
   // would darken the backdrop as the user makes the dock more transparent.
   const dockBrightness = backdropBrightness([dockPaint[0], dockPaint[1], dockPaint[2], themed ? defaultDockOpacity : 0.6]);
   if (dockAlpha === 1) set('dock-filter', 'none');
-  if (dockAlpha < 1 && dockBrightness < 1) set('dock-backdrop-brightness', `brightness(${dockBrightness})`);
+  // Bright and dark places behind the glass come closer together, so it stays see-through and white words stay readable.
+  if (!themed && dockAlpha < 1) set('dock-backdrop-brightness', 'saturate(1.5) contrast(0.55) brightness(0.55)');
+  else if (dockAlpha < 1 && dockBrightness < 1) set('dock-backdrop-brightness', `brightness(${dockBrightness})`);
   if (brightness < 1) {
     set('chrome-backdrop-brightness', `brightness(${brightness})`);
     set('tray-chrome-filter', 'var(--desktop-glass-chrome-filter)');
@@ -302,7 +305,11 @@ export function applyAppearanceRuntime(input: unknown, mode: string, root = docu
   if (dockAlpha !== tintedChrome[3]) set('dock-surface', css(dockPaint));
   // Fade out the bar's smoked tint towards transparent. Inverting the
   // brightness as opacity changes would make the slider appear stuck.
-  if (tintedChrome[3] < 0.47) set('bar-brightness', String(1 - (0.54 * tintedChrome[3]) / 0.47));
+  if (themed && tintedChrome[3] < 0.47) set('bar-brightness', String(1 - (0.54 * tintedChrome[3]) / 0.47));
+  if (!themed && tintedChrome[3] < 0.3) {
+    set('bar-brightness', String(1 - (0.45 * tintedChrome[3]) / 0.3));
+    set('bar-contrast', String(1 - (0.45 * tintedChrome[3]) / 0.3));
+  }
   root.dataset.orbisHeaderGlass = String(!solid && blur !== 0);
   if (solid || blur === 0) set('glass-filter', 'none');
   else if (blur !== null) set('glass-filter', `blur(${blur}px) saturate(1.2)`);

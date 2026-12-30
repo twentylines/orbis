@@ -14,6 +14,8 @@ export type DockMotionState = {
   tools: boolean;
   /** The open page has something to do right on its tile. */
   action: boolean;
+  /** That needs a yes, and the tile asks for it. */
+  asks: boolean;
 };
 export type DockMotionOptions = { onHot: (index: number) => void; expand: () => void; onSections: (open: boolean) => void };
 export type DockBox = { left: number; top: number; width: number; height: number; radius: number; opacity: number };
@@ -30,6 +32,7 @@ export const dockAtRest: DockMotionState = {
   open: false,
   tools: false,
   action: false,
+  asks: false,
 };
 
 export const paintDock = (node: HTMLElement | undefined, box: DockBox | null) => {

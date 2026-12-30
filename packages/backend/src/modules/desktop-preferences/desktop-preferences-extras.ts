@@ -1,6 +1,7 @@
 import { revisionOf } from '@/common/revision';
 import { isRecord } from '@/common/values';
 import { homeGridSchema } from '@runtipi/common/schemas/workspace-layout';
+import { weatherPlaceSchema } from '@runtipi/common/schemas/weather';
 import { type } from 'arktype';
 import { desktopIconsSchema, desktopWidgetsSchema } from './desktop-preferences.dto';
 import { usableOwnColours } from './own-colours.schema';
@@ -15,6 +16,7 @@ const extras = [
   { within: 'workspace', key: 'desktopIcons', section: 'dashboard', schema: desktopIconsSchema },
   { within: 'workspace', key: 'desktopWidgets', section: 'dashboard', schema: desktopWidgetsSchema },
   { key: 'colours', section: 'themes', schema: usableOwnColours },
+  { key: 'weather', section: 'dashboard', schema: weatherPlaceSchema },
 ] as const satisfies readonly Extra[];
 
 type Extra = {
