@@ -49,10 +49,18 @@ export type SavedConversation = AssistantConversation & {
 };
 /** The installation that a person allowed, down to the exact file. */
 export type ChosenProgram = { id: string; sha256: string; ready?: boolean };
+/** Without a speed the field is absent, because choices are compared as a whole. */
+export const asChoice = ({ program, model, effort, speed }: AssistantChoice): AssistantChoice => ({
+  program,
+  model,
+  effort,
+  ...(speed && { speed }),
+});
 type Preferences = {
   rootAt?: number;
   windows?: Record<string, number>;
   choice?: AssistantChoice;
+  preferred?: AssistantChoice;
   favourites: AssistantFavourite[];
   mode?: AssistantMode;
   fullAt?: number;
@@ -152,17 +160,28 @@ export class AssistantStore {
       const data = file ? parsed(file.bytes.toString()) : null;
       const valid = (value: unknown): value is AssistantFavourite =>
         isRecord(value) && typeof value.program === 'string' && typeof value.model === 'string';
-      const choice =
-        isRecord(data) && valid(data.choice) && 'effort' in data.choice && typeof data.choice.effort === 'string'
-          ? { program: data.choice.program, model: data.choice.model, effort: data.choice.effort }
+      const choiceOf = (value: unknown) =>
+        valid(value) && 'effort' in value && typeof value.effort === 'string'
+          ? asChoice({ ...value, effort: value.effort, speed: 'speed' in value && typeof value.speed === 'string' ? value.speed : undefined })
           : undefined;
+      const choice = isRecord(data) ? choiceOf(data.choice) : undefined;
+      const preferred = isRecord(data) ? choiceOf(data.preferred) : undefined;
       const favourites = isRecord(data) && Array.isArray(data.favourites) ? data.favourites.filter(valid) : [];
       const mode = isRecord(data) && (data.mode === 'auto' || data.mode === 'full' || data.mode === 'unattended') ? data.mode : 'ask';
       const unattendedAt = isRecord(data) && typeof data.unattendedAt === 'number' ? data.unattendedAt : undefined;
       const fullAt = isRecord(data) && typeof data.fullAt === 'number' ? data.fullAt : undefined;
       const windows = isRecord(data) && isRecord(data.windows) ? (data.windows as Record<string, number>) : undefined;
       const rootAt = isRecord(data) && typeof data.rootAt === 'number' ? data.rootAt : undefined;
-      const saved: Preferences = { rootAt, windows, ...(choice && { choice }), favourites, mode, fullAt, unattendedAt };
+      const saved: Preferences = {
+        rootAt,
+        windows,
+        ...(choice && { choice }),
+        ...(preferred && { preferred }),
+        favourites,
+        mode,
+        fullAt,
+        unattendedAt,
+      };
       if (!edit) return saved;
       const next = edit(saved);
       const text = JSON.stringify(next);

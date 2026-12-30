@@ -5,6 +5,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { privateCommandText } from './assistant-command';
 import { isRecord } from '@/common/values';
+import { readAiLimit } from '../widgets/ai-usage';
 import type { FoundProgram } from './assistant-origin';
 
 const maximumLine = 256 * 1024;
@@ -154,8 +155,8 @@ export class Standby {
       if (!this.current(place)) stop.abort();
     }, 250);
     try {
-      const { program, sha256, model, effort, rules } = startup;
-      const body = { program, sha256, model, effort, rules, live: true, standby: id };
+      const { program, sha256, model, effort, speed, rules } = startup;
+      const body = { program, sha256, model, effort, speed, rules, live: true, standby: id };
       await whole(await open('/v1/assistant/check', body, within(10000, stop.signal)));
     } finally {
       clearInterval(watch);
@@ -238,6 +239,11 @@ export const readModels = async (program: string, sha256: string, refresh: boole
     models: AssistantModel[];
     refresh?: boolean;
   };
+
+export const readLimits = async (program: string, sha256: string, signal: AbortSignal) => {
+  const answer = await whole(await open('/v1/assistant/limits', { program, sha256 }, within(40_000, signal)));
+  return isRecord(answer) && Array.isArray(answer.limits) ? answer.limits.slice(0, 16).map(readAiLimit) : [];
+};
 
 async function* events<T>(endpoint: string, question: unknown, signal: AbortSignal, keep?: Continuation): AsyncGenerator<T> {
   const stop = new AbortController();

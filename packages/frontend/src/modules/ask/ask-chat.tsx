@@ -180,6 +180,7 @@ function Changes({ changes, children }: { changes: AssistantApproval['changes'];
 function Permission({
   action,
   isBare,
+  isNew,
   pending,
   onDecide,
   onClaim,
@@ -187,12 +188,14 @@ function Permission({
 }: {
   action: AssistantAction;
   isBare?: boolean;
+  isNew?: boolean;
   pending: boolean;
   onDecide: Decide;
   onClaim: Claim;
   onOpen?: () => void;
 }) {
   const { title, subject, details, approval, state } = action;
+  const [first] = useState(isNew ? undefined : state);
   const heading = action.server && !title.startsWith(`On ${action.server.name} · `) ? `On ${action.server.name} · ${title}` : title;
   const target = approval?.target;
   const app = subject?.app;
@@ -242,6 +245,7 @@ function Permission({
       className="ask-permission"
       data-preview={isDrawn || undefined}
       data-asks={open || undefined}
+      data-ended={state !== first && (state === 'done' || state === 'failed') ? state : undefined}
       aria-label={heading}
     >
       <Grow step="" className="ask-permission-grow">
@@ -346,6 +350,8 @@ export type DecisionProps = {
   part: AssistantAction | AssistantRequest;
   /** Something around it is the card already. */
   isBare?: boolean;
+  /** It came while somebody was looking. */
+  isNew?: boolean;
   pending: boolean;
   onDecide: Decide;
   onClaim: Claim;
@@ -357,9 +363,9 @@ export type DecisionProps = {
 };
 
 /** What the person has to allow or answer, in the conversation and wherever else Orbis asks for it. */
-export function Decision({ part, isBare, pending, onDecide, onClaim, onAnswer, onOpen, onLater }: DecisionProps) {
+export function Decision({ part, isBare, isNew, pending, onDecide, onClaim, onAnswer, onOpen, onLater }: DecisionProps) {
   return part.type === 'action' ? (
-    <Permission action={part} isBare={isBare} pending={pending} onDecide={onDecide} onClaim={onClaim} onOpen={onOpen} />
+    <Permission action={part} isBare={isBare} isNew={isNew} pending={pending} onDecide={onDecide} onClaim={onClaim} onOpen={onOpen} />
   ) : (
     <Request request={part} isBare={isBare} pending={pending} onAnswer={onAnswer} onLater={onLater} />
   );
@@ -408,6 +414,7 @@ const Answer = memo(function Answer({
   const running = state === 'running';
   // Only words that arrive while somebody looks appear one by one.
   const live = useRef(running);
+  const [known] = useState(() => new Set(parts.map((part) => ('id' in part ? part.id : ''))));
   const blocks = blocksOf(parts);
   const isElsewhere =
     parts.at(-1)?.type === 'text' ||
@@ -426,7 +433,7 @@ const Answer = memo(function Answer({
         .map((part) => currentStep({ ...message, parts: [part] }, nameOf));
   const secrets = running ? [] : secretsIn(parts.map((part) => (part.type === 'text' ? part.text : '')).join('\n'));
   return (
-    <article part="chat.answer" aria-label="Answer" aria-busy={running}>
+    <article part="chat.answer" aria-label="Answer" aria-busy={running} data-live={live.current || undefined}>
       {blocks.map((block, index) =>
         'looks' in block ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
@@ -439,6 +446,7 @@ const Answer = memo(function Answer({
           <Decision
             key={block.id}
             part={block}
+            isNew={!known.has(block.id)}
             pending={deciding.has(block.id)}
             onDecide={onDecide}
             onClaim={onClaim}

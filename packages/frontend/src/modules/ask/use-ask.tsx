@@ -9,6 +9,7 @@ import type {
   AssistantPage,
   AssistantQueued,
   AssistantReport,
+  AssistantStatus,
 } from '@runtipi/common/schemas/assistant';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -26,7 +27,7 @@ import { useAppStoreState } from '@/stores/app-store';
 import { assistantKey, assistantStatus } from '../assistant/assistant-access';
 import { useConversation } from '../assistant/use-conversation';
 import { dropConversation, keepConversation } from './ask-kept';
-import { modeWarnings, readyPrograms, saveChoice, savedChoice, savedOffer, saveOffer, usableChoice } from './ask-models';
+import { choiceOf, modeWarnings, readyPrograms, saveChoice, savedChoice, savedOffer, saveOffer, usableChoice } from './ask-models';
 import { currentStep } from './ask-activity';
 import { stepOf } from './ask-chat';
 import { waitingIn } from './ask-waiting';
@@ -36,6 +37,7 @@ import { useAskDoing } from './use-ask-doing';
 import { useAskRows, type AskScope } from './use-ask-rows';
 import { useDecisions } from './use-decisions';
 import { prepareAssistant } from './prepare';
+import { useRingPulse } from './use-ring';
 import { sureInAnyTheme } from '../themes/loader/plain-question';
 
 const listKey = [...assistantKey, 'conversations'];
@@ -94,6 +96,7 @@ export function useAsk({
   const [removing, setRemoving] = useState<KnownApp>();
   const [deleting, setDeleting] = useState<string>();
   const [local, setLocal] = useState<AssistantChoice | undefined>(() => savedChoice(user.id));
+  const [isPicked, setPicked] = useState(false);
   const [sent, setSent] = useState<{ text: string; from: number }>();
   const [wishedMode, setWishedMode] = useState<AssistantMode>();
   const seenPages = useRef<{ of?: string; ids: string[] }>(undefined);
@@ -135,7 +138,10 @@ export function useAsk({
   const doer = useAskDoing(go);
 
   const programs = readyPrograms(status.data);
-  const choice = usableChoice(programs, [local, data?.choice, status.data?.choice]);
+  /** With a default, what was picked by hand holds for one conversation only. */
+  const wishes = (from: Pick<AssistantStatus, 'choice' | 'preferred'> | undefined) =>
+    from?.preferred ? [isPicked ? local : undefined, data?.choice, from.preferred, from.choice] : [local, data?.choice, from?.choice];
+  const choice = usableChoice(programs, wishes(status.data));
   useEffect(() => {
     if (status.data) saveOffer(user.id, status.data);
   }, [status.data, user.id]);
@@ -160,9 +166,7 @@ export function useAsk({
         body: {
           ...(into ? { conversation: into } : {}),
           ...(context ? { context } : {}),
-          program: choice.program.id,
-          model: choice.model.id,
-          effort: choice.effort,
+          ...choiceOf(choice),
           mode: context ? 'ask' : mode,
           text: question,
         },
@@ -262,11 +266,18 @@ export function useAsk({
     onSettled: () => client.invalidateQueries({ queryKey: assistantStatus.queryKey }),
   });
 
-  const preparation =
-    ai && choice ? { program: choice.program.id, model: choice.model.id, effort: choice.effort, mode, conversation: id ?? undefined } : undefined;
+  const prefer = useMutation({
+    meta: { invalidates: false },
+    mutationFn: (choice: AssistantChoice | undefined) =>
+      requestJson('/api/assistant/preferred', { method: 'PUT', body: choice ? { choice } : {}, timeout: 20_000, refused }),
+    onMutate: (preferred) => client.setQueryData(assistantStatus.queryKey, (old) => old && { ...old, preferred }),
+    onSettled: () => client.invalidateQueries({ queryKey: assistantStatus.queryKey }),
+  });
+
+  const preparation = ai && choice ? { ...choiceOf(choice), mode, conversation: id ?? undefined } : undefined;
   const prepare = useRef(preparation);
   prepare.current = preparation;
-  const preparing = preparation && JSON.stringify([preparation.program, preparation.model, preparation.effort, preparation.mode]);
+  const preparing = preparation && JSON.stringify([preparation.program, preparation.model, preparation.effort, preparation.speed, preparation.mode]);
   useEffect(() => {
     if (open && preparing && prepare.current) prepareAssistant(prepare.current);
   }, [open, preparing]);
@@ -285,6 +296,7 @@ export function useAsk({
     if (id) dropConversation('unseen', user.id, id);
     setView(home);
     setId(null);
+    setPicked(false);
     setSent(undefined);
     setSelected(0);
     setDeleting(undefined);
@@ -482,6 +494,7 @@ export function useAsk({
   const latest = messages.at(-1);
   const waiting = waitingIn(latest);
   const waits = !ask.isPending && waiting.length > 0;
+  const pulse = useRingPulse({ id, isActive: busy || waits, latest, problem: ask.error?.message });
   const isRead = open && view === 'chat' && data !== undefined && !busy && !waits;
   useEffect(() => {
     if (isRead && id) dropConversation('unseen', user.id, id);
@@ -558,6 +571,7 @@ export function useAsk({
     waiting,
     step: busy && !waits ? (card && latest && currentStep(latest, nameOf)) || stepOf(latest) : undefined,
     lit: busy && !waits,
+    ring: { state: waits ? ('waits' as const) : busy ? ('works' as const) : undefined, pulse },
     sent: sent?.text ?? '',
     /** When the last question was asked. */
     since: messages.filter(({ role }) => role === 'person').at(-1)?.at,
@@ -614,13 +628,16 @@ export function useAsk({
     programs: last?.programs ?? programs,
     choice,
     /** The choice, or the last one known while nothing can be chosen. */
-    shown: choice ?? usableChoice(last?.programs ?? [], [local, data?.choice, last?.choice]),
+    shown: choice ?? usableChoice(last?.programs ?? [], wishes(last)),
     choose: (next: AssistantChoice) => {
       setLocal(next);
+      setPicked(true);
       saveChoice(user.id, next);
     },
     favourites: status.data?.favourites ?? [],
     favour: favour.mutate,
+    preferred: status.data?.preferred,
+    prefer: prefer.mutate,
     /** Closing leaves an answer running. What is over makes room for the next question. */
     closed() {
       setText('');

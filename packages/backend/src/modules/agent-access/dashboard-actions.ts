@@ -163,6 +163,15 @@ export const dashboardActions: Record<string, Action> = {
     ...dashboard,
     description: 'Assistant availability, configured programs, models, permissions and preferences.',
   }),
+  assistant_limits: get('/assistant/limits/:program', {
+    ...dashboard,
+    description: 'What is left of the plan of one connected AI program, in percent.',
+  }),
+  assistant_preferred: put(
+    '/assistant/preferred',
+    { choice: { ...object, description: '{program, model, effort, speed?} for new conversations. Leave out to use the last one again.' } },
+    { ...dashboard, required: [] },
+  ),
   assistant_favourite: put('/assistant/favourites', { program: text, model: text, favourite: flag }, dashboard),
   sign_out: send('/auth/logout', {}, human),
   set_account_security: put(

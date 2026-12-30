@@ -57,6 +57,7 @@ import type {
   AssistantRequest,
   AssistantMode,
   AssistantConversation,
+  AssistantChoice,
   AssistantMessage,
   AssistantProgram,
   AssistantReport,
@@ -76,6 +77,7 @@ import {
   HostProblem,
   askHost,
   steerHost,
+  readLimits,
   readModels,
   manageProgram,
   sendCode,
@@ -88,6 +90,7 @@ import {
 import { requireOrigin } from './assistant-origin';
 import {
   AssistantStore,
+  asChoice,
   type ChosenProgram,
   type SavedConversation,
   type Suggestion,
@@ -134,6 +137,7 @@ type Asked = {
   mode?: AssistantMode;
   model?: string;
   effort?: string;
+  speed?: string;
   conversation?: string;
   program: string;
   text: string;
@@ -259,11 +263,21 @@ export class AssistantService implements OnModuleDestroy {
     });
   }
 
+  /** What new conversations start with. Without a choice, it is again the one that was used last. */
+  async prefer(userId: number, choice?: AssistantChoice) {
+    await this.requireEnabled();
+    const { chosen } = await this.store.settings();
+    if (choice && !Object.values(chosen).some((one) => one.id === choice.program && one.ready))
+      throw new BadRequestException('Choose a connected program.');
+    await this.store.preferences(userId, ({ preferred: _old, ...saved }) => ({ ...saved, ...(choice && { preferred: asChoice(choice) }) }));
+    return { preferred: choice ?? null };
+  }
+
   private async catalogue(id: string, sha256: string, signal: AbortSignal) {
     const saved = await readModels(id, sha256, false, signal).catch(() => undefined);
     const models = saved?.models ?? [];
     for (const model of models) if (model.contextWindow) this.modelSizes.set(`${id}/${model.id}`, windowSize(model.contextWindow));
-    if (!models.some((m) => m.id === 'default')) models.unshift({ id: 'default', name: 'Default', efforts: [] });
+    if (!models.some((m) => m.id === 'default')) models.unshift({ id: 'default', name: 'Automatic', efforts: [] });
     const key = id + sha256;
     if (saved?.refresh && (this.retry.get(key) ?? 0) <= Date.now() && !this.refreshes.has(key) && !signal.aborted) {
       const stop = new AbortController();
@@ -276,6 +290,20 @@ export class AssistantService implements OnModuleDestroy {
         .finally(() => this.refreshes.delete(key));
     }
     return { models, refreshing: this.refreshes.has(key) };
+  }
+
+  /** What is not known is left out, and then the page shows nothing about it. */
+  async limits(program: string) {
+    const { era, chosen } = await this.store.settings();
+    const [kind, own] = Object.entries(chosen).find(([, { id, ready }]) => id === program && ready) ?? [];
+    if (!era || !kind || !own) throw new NotFoundException('Choose a connected program.');
+    const { signal } = this.life;
+    try {
+      return { limits: await readLimits(own.id, await this.approved(kind, own, signal), signal) };
+    } catch (error) {
+      if (!signal.aborted) this.logger.warn(`The limits of ${program} could not be read: ${String(error)}`);
+      return { limits: [] };
+    }
   }
 
   async manage(userId: number, kind: string, action: string) {
@@ -417,7 +445,7 @@ export class AssistantService implements OnModuleDestroy {
           const observed = windows?.[`${program.id}/${model.id}`];
           if (observed) model.contextWindow = observed;
         }
-      const preferred = prefs.choice && ready(prefs.choice.program) ? prefs.choice : undefined;
+      const preferred = [prefs.preferred, prefs.choice].find((one) => one && ready(one.program));
       const program = preferred?.program ?? list.find((one) => one.state === 'ready')?.id;
       const selected = Object.values(chosen).find((one) => one.id === program);
       if (sessionId && selected && revision === this.standby.revision && !this.runs.size && !signal.aborted) {
@@ -992,7 +1020,7 @@ export class AssistantService implements OnModuleDestroy {
   async prepare(
     userId: number,
     sessionId: string,
-    { conversation, program, model = 'default', effort = 'default', mode }: Pick<Asked, 'conversation' | 'program' | 'model' | 'effort' | 'mode'>,
+    { conversation, program, model = 'default', effort = 'default', speed, mode }: Omit<Asked, 'text' | 'context'>,
   ) {
     if (this.runs.size || this.starting || currentUpdate()) return;
     const revision = this.standby.revision;
@@ -1005,13 +1033,13 @@ export class AssistantService implements OnModuleDestroy {
     const access = mode ?? (saved ? await this.currentMode(saved) : (prefs.mode ?? 'ask'));
     if (isFull(access) && (!(access === 'full' ? prefs.fullAt : prefs.unattendedAt) || !(await this.owner(userId)))) return;
     if (revision !== this.standby.revision || this.runs.size || this.starting) return;
-    const startup = { program, model, effort, sha256: selected.sha256, rules: instructions(access, prefs.rootAt) };
+    const startup = { ...asChoice({ program, model, effort, speed }), sha256: selected.sha256, rules: instructions(access, prefs.rootAt) };
     void this.standby.start({ userId, sessionId, conversation }, startup, true).catch(() => undefined);
   }
 
   async ask(
     userId: number,
-    { conversation: id, program, text, mode, model = 'default', effort = 'default', context }: Asked,
+    { conversation: id, program, text, mode, model = 'default', effort = 'default', speed, context }: Asked,
     port = 3000,
     options: { dashboard?: DashboardSession; manual?: boolean; queued?: string; automatic?: boolean } = {},
   ): Promise<AssistantConversation> {
@@ -1036,7 +1064,7 @@ export class AssistantService implements OnModuleDestroy {
         const key = randomUUID();
         current.queued.push({ id: key, text: current.secrets?.capture(text) ?? text, at: Date.now() });
         current.queuedChoices ??= {};
-        current.queuedChoices[key] = { program, model, effort };
+        current.queuedChoices[key] = asChoice({ program, model, effort, speed });
         this.waiting.add(key);
         current.updatedAt = Date.now();
         await this.save(current);
@@ -1064,7 +1092,7 @@ export class AssistantService implements OnModuleDestroy {
           else if (mode !== undefined || fresh) await this.setMode(conversation, mode ?? (await this.store.preferences(userId)).mode ?? 'ask');
           text = conversation.secrets?.capture(text) ?? text;
           if (fresh) conversation.title = (context ? `${context.action} failed` : text).replace(/\s+/g, ' ').trim().slice(0, 80);
-          const choice = { program, model, effort };
+          const choice = asChoice({ program, model, effort, speed });
           const prefs = await this.store.preferences(userId, (saved) => ({ ...saved, choice }));
           if (era !== this.era || this.runs.has(conversation.id)) throw new ConflictException('This changed meanwhile. Try again.');
           if (options.queued) {
@@ -1173,12 +1201,8 @@ export class AssistantService implements OnModuleDestroy {
       stop.signal.throwIfAborted();
       const sha256 = await this.approved(kind, chosen, stop.signal);
       stop.signal.throwIfAborted();
-      const choice = {
-        program: chosen.id,
-        sha256,
-        model: conversation.choice?.model ?? 'default',
-        effort: conversation.choice?.effort ?? 'default',
-      };
+      const { model = 'default', effort = 'default', speed } = conversation.choice ?? {};
+      const choice = { program: chosen.id, sha256, model, effort, ...(speed && { speed }) };
       const snapshot = run.manual || run.resuming ? undefined : this.overview?.snapshot(conversation.userId);
       const facts = snapshot && conversation.secrets?.mask(snapshot, true);
       const promptRules = instructions(await this.currentMode(conversation), (await this.store.preferences(conversation.userId)).rootAt);

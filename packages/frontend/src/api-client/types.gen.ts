@@ -1082,6 +1082,15 @@ export type FavouriteAssistantDto = {
     program: string;
 };
 
+export type PreferAssistantDto = {
+    choice?: {
+        program: string;
+        model: string;
+        effort: string;
+        speed?: string;
+    };
+};
+
 export type ManageAssistantDto = {
     action: 'install' | 'remove' | 'update';
     program: 'claude' | 'codex';
@@ -1102,6 +1111,7 @@ export type AskAssistantDto = {
     text: string;
     conversation?: string;
     effort?: string;
+    speed?: string;
     model?: string;
 };
 
@@ -4635,6 +4645,19 @@ export type AssistantEnabledResponses = {
     200: unknown;
 };
 
+export type AssistantLimitsData = {
+    body?: never;
+    path: {
+        program: string;
+    };
+    query?: never;
+    url: '/api/assistant/limits/{program}';
+};
+
+export type AssistantLimitsResponses = {
+    200: unknown;
+};
+
 export type AssistantChooseAssistantProgramData = {
     body: ChooseAssistantProgramDto;
     path?: never;
@@ -4654,6 +4677,17 @@ export type AssistantFavouriteData = {
 };
 
 export type AssistantFavouriteResponses = {
+    200: unknown;
+};
+
+export type AssistantPreferData = {
+    body: PreferAssistantDto;
+    path?: never;
+    query?: never;
+    url: '/api/assistant/preferred';
+};
+
+export type AssistantPreferResponses = {
     200: unknown;
 };
 

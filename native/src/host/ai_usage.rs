@@ -167,11 +167,14 @@ struct Memory {
 const VERSION: u32 = 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Window {
+pub(super) struct Window {
     minutes: u64,
     used: f64,
     #[serde(rename = "resetsAt")]
     resets: i64,
+    /// Only this model counts against it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
 }
 
 impl Memory {
@@ -375,6 +378,7 @@ fn codex_windows(limits: &Value, [used, minutes, resets]: [&str; 3]) -> Vec<Wind
                 minutes: window[minutes].as_u64()?,
                 used: window[used].as_f64()?,
                 resets: window[resets].as_i64()?,
+                model: None,
             })
         })
         .collect()
@@ -462,7 +466,7 @@ fn count(home: &Path, memory: &mut Memory, now: i64, until: Instant) -> bool {
     complete
 }
 
-/// Reads "Dec 25, 12:50pm" and "2pm". The tool leaves out the year, and a limit never lies further away than a week.
+/// Reads "Dec 25, 12:50pm", "Jan 2, 2027, 2pm" and "2pm". The year is not needed: a limit never lies further away than a week.
 fn reset(text: &str, now: i64) -> Option<i64> {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
@@ -487,7 +491,7 @@ fn reset(text: &str, now: i64) -> Option<i64> {
     let Some(date) = date else {
         return [today, today + 1].map(|day| day * DAY + time).into_iter().find(near);
     };
-    let (month, date) = date.split_once(' ')?;
+    let (month, date) = date.split_once(',').map_or(date, |(date, _)| date).split_once(' ')?;
     let month = MONTHS.iter().position(|name| *name == month)? as i64 + 1;
     let date: i64 = date.parse().ok()?;
     let year = 1970 + today * 400 / 146_097;
@@ -498,14 +502,17 @@ fn reset(text: &str, now: i64) -> Option<i64> {
 }
 
 /// What `/usage` of Claude Code says about the account. A line that reads differently one day is left out.
-fn claude_windows(text: &str, now: i64) -> Vec<Window> {
+pub(super) fn claude_windows(text: &str, now: i64) -> Vec<Window> {
     text.lines()
         .filter_map(|line| {
             let (name, rest) = line.trim().split_once(": ")?;
-            let minutes = match name {
-                "Current session" => SHORT,
-                "Current week" | "Current week (all models)" => WEEK,
-                _ => return None,
+            let (minutes, model) = match name {
+                "Current session" => (SHORT, None),
+                "Current week" | "Current week (all models)" => (WEEK, None),
+                _ => {
+                    let model = name.strip_prefix("Current week (")?.strip_suffix(')')?;
+                    (WEEK, Some(model.to_owned()).filter(|name| name.len() < 40))
+                }
             };
             let used = rest.split_once("% used")?.0.trim().parse().ok()?;
             let resets = rest.split_once("resets ")?.1.strip_suffix(" (UTC)")?;
@@ -513,6 +520,7 @@ fn claude_windows(text: &str, now: i64) -> Vec<Window> {
                 minutes,
                 used,
                 resets: reset(resets, now)?,
+                model,
             })
         })
         .collect()
@@ -546,7 +554,11 @@ fn ask_claude(program: &Path, now: i64) -> Option<Vec<Window>> {
     ]);
     let answer = talk(command, None, |line| serde_json::from_slice::<Value>(line).ok())?;
     let last = answer.as_array().and_then(|list| list.last()).unwrap_or(&answer);
-    (last["num_turns"] == 0).then(|| claude_windows(last["result"].text(), now))
+    (last["num_turns"] == 0).then(|| {
+        let mut windows = claude_windows(last["result"].text(), now);
+        windows.retain(|window| window.model.is_none());
+        windows
+    })
 }
 
 fn ask_codex(program: &Path) -> Option<Vec<Window>> {
@@ -565,10 +577,14 @@ fn ask_codex(program: &Path) -> Option<Vec<Window>> {
             .ok()
             .filter(|value| value["id"] == 1)
     })?;
-    Some(codex_windows(
+    Some(codex_answer(&answer))
+}
+
+pub(super) fn codex_answer(answer: &Value) -> Vec<Window> {
+    codex_windows(
         &answer["result"]["rateLimits"],
         ["usedPercent", "windowDurationMins", "resetsAt"],
-    ))
+    )
 }
 
 /// Runs a tool until it has said what is wanted. It may take its time, but not forever.
@@ -690,7 +706,12 @@ mod tests {
     const NOW: i64 = 1_798_200_000;
 
     fn window(minutes: u64, used: f64, resets: i64) -> Window {
-        Window { minutes, used, resets }
+        Window {
+            minutes,
+            used,
+            resets,
+            model: None,
+        }
     }
 
     fn home(name: &str) -> (Folder, PathBuf, PathBuf) {
@@ -806,21 +827,26 @@ mod tests {
     #[test]
     fn reads_what_claude_says_about_limits() {
         let said = include_str!("../../tests/ai-usage/claude-usage.txt");
+        let mut fable = window(WEEK, 0.0, day_of(2026, 12, 26) * DAY + 14 * 3600);
+        fable.model = Some("Fable".to_owned());
         assert_eq!(
             claude_windows(said, NOW),
             [
                 window(SHORT, 36.0, NOW + 50 * 60),
-                window(WEEK, 5.0, day_of(2026, 12, 26) * DAY + 14 * 3600)
+                window(WEEK, 5.0, day_of(2026, 12, 26) * DAY + 14 * 3600),
+                fable
             ]
         );
         assert_eq!(
             claude_windows("Current session: soon\nCurrent week: 5% used · resets later", NOW),
             []
         );
-        assert_eq!(
-            reset("Jan 1, 2am", day_of(2026, 12, 30) * DAY),
-            Some(day_of(2027, 1, 1) * DAY + 7200)
-        );
+        for text in ["Jan 1, 2am", "Jan 1, 2027, 2am"] {
+            assert_eq!(
+                reset(text, day_of(2026, 12, 30) * DAY),
+                Some(day_of(2027, 1, 1) * DAY + 7200)
+            );
+        }
         assert_eq!(reset("12:30am", NOW), Some(day_of(2026, 12, 26) * DAY + 1800));
         assert_eq!(reset("Mar 3, 2am", NOW), None);
         assert_eq!(reset("€", NOW), None);

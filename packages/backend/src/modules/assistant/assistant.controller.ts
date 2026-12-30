@@ -28,6 +28,7 @@ const selection = {
   'conversation?': UUID_V4,
   'model?': '1 <= string <= 128',
   'effort?': '1 <= string <= 128',
+  'speed?': '1 <= string <= 128',
   program: 'string <= 80',
 } as const;
 class PrepareAssistantDto extends createArkDto(type(selection).onUndeclaredKey('reject'), { name: 'PrepareAssistantDto' }) {}
@@ -59,6 +60,13 @@ class LoginAssistantDto extends createArkDto(type({ program: kind }).onUndeclare
 class FinishAssistantDto extends createArkDto(type({ id: UUID_V4, 'code?': '1 <= string <= 4096', 'cancel?': 'boolean' }).onUndeclaredKey('reject'), {
   name: 'FinishAssistantDto',
 }) {}
+const text = '1 <= string <= 128' as const;
+class PreferAssistantDto extends createArkDto(
+  type({ 'choice?': type({ program: 'string <= 80', model: text, effort: text, 'speed?': text }).onUndeclaredKey('reject') }).onUndeclaredKey(
+    'reject',
+  ),
+  { name: 'PreferAssistantDto' },
+) {}
 class FavouriteAssistantDto extends createArkDto(
   type({ program: 'string <= 80', model: /^[a-zA-Z0-9][a-zA-Z0-9._:/[\]-]{0,127}$/, favourite: 'boolean' }).onUndeclaredKey('reject'),
   { name: 'FavouriteAssistantDto' },
@@ -110,6 +118,13 @@ export class AssistantController {
     return { enabled: await this.assistant.isEnabled() };
   }
 
+  @Get('limits/:program')
+  @Header('Cache-Control', 'private, no-store')
+  assistantLimits(@Req() request: Request, @Param('program') program: string) {
+    person(request);
+    return this.assistant.limits(program);
+  }
+
   @Put('programs')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   async chooseAssistantProgram(@Req() request: Request, @Body() body: ChooseAssistantProgramDto) {
@@ -121,6 +136,11 @@ export class AssistantController {
   @Put('favourites')
   favourite(@Req() request: Request, @Body() body: FavouriteAssistantDto) {
     return this.assistant.favourite(person(request), body);
+  }
+
+  @Put('preferred')
+  prefer(@Req() request: Request, @Body() body: PreferAssistantDto) {
+    return this.assistant.prefer(person(request), body.choice);
   }
 
   @Post('manage')

@@ -1,4 +1,11 @@
-import type { AssistantChoice, AssistantMode, AssistantModel, AssistantProgram, AssistantStatus } from '@runtipi/common/schemas/assistant';
+import type {
+  AssistantChoice,
+  AssistantMode,
+  AssistantModel,
+  AssistantProgram,
+  AssistantSpeed,
+  AssistantStatus,
+} from '@runtipi/common/schemas/assistant';
 
 export const modes: { id: AssistantMode; name: string; about: string }[] = [
   { id: 'ask', name: 'Ask', about: 'You allow every change.' },
@@ -15,7 +22,7 @@ export const providerOf = (program: string) => program.split(':')[0] ?? '';
 export const effortNames: Record<string, string> = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
 export const effortName = (effort: string) => effortNames[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1);
 export const modelsOf = (program: AssistantProgram): AssistantModel[] =>
-  program.models?.length ? program.models : [{ id: 'default', name: 'Default', efforts: [] }];
+  program.models?.length ? program.models : [{ id: 'default', name: 'Automatic', efforts: [] }];
 export const readyPrograms = (status: AssistantStatus | undefined) =>
   status?.programs.filter(({ state, chosen }) => state === 'ready' && chosen) ?? [];
 
@@ -27,7 +34,8 @@ export function savedChoice(userId: number): AssistantChoice | undefined {
     const saved: unknown = JSON.parse(localStorage.getItem(key(userId)) ?? 'null');
     if (saved && typeof saved === 'object' && 'program' in saved && 'model' in saved && 'effort' in saved) {
       const { program, model, effort } = saved;
-      if (typeof program === 'string' && typeof model === 'string' && typeof effort === 'string') return { program, model, effort };
+      const speed = 'speed' in saved && typeof saved.speed === 'string' ? { speed: saved.speed } : {};
+      if (typeof program === 'string' && typeof model === 'string' && typeof effort === 'string') return { program, model, effort, ...speed };
     }
   } catch {
     // Without storage the server still remembers what was sent last.
@@ -41,7 +49,7 @@ export function saveChoice(userId: number, choice: AssistantChoice) {
   }
 }
 
-type Offer = Pick<AssistantStatus, 'programs' | 'choice' | 'mode'>;
+type Offer = Pick<AssistantStatus, 'programs' | 'choice' | 'preferred' | 'mode'>;
 const offerKey = (userId: number) => `orbis-ask-offer:${userId}`;
 /** What could be chosen last, to name the model while the AI tools are read or cannot be read. */
 export function savedOffer(userId: number): Offer | undefined {
@@ -54,31 +62,48 @@ export function savedOffer(userId: number): Offer | undefined {
     return undefined;
   }
 }
-export function saveOffer(userId: number, { choice, mode, ...status }: AssistantStatus) {
+export function saveOffer(userId: number, { choice, preferred, mode, ...status }: AssistantStatus) {
   const programs = readyPrograms(status).map((program) => {
     const { id, name, company } = program;
     return { id, name, company, models: modelsOf(program), state: 'ready', chosen: true, hint: '' };
   });
   try {
-    if (programs.length) localStorage.setItem(offerKey(userId), JSON.stringify({ programs, choice, mode }));
+    if (programs.length) localStorage.setItem(offerKey(userId), JSON.stringify({ programs, choice, preferred, mode }));
   } catch {
     // The model then has no name until the AI tools were read.
   }
 }
 
 /** The first of these choices that is still offered, with only what its model can do. */
-export function usableChoice(programs: readonly AssistantProgram[], wishes: readonly (AssistantChoice | undefined)[]) {
+export function usableChoice(programs: readonly AssistantProgram[], wishes: readonly (AssistantChoice | undefined)[]): UsableChoice | undefined {
   for (const wish of wishes) {
     const program = programs.find(({ id }) => id === wish?.program);
     if (!wish || !program) continue;
     const model = modelsOf(program).find(({ id }) => id === wish.model) ?? modelsOf(program)[0];
-    if (model) return { program, model, effort: model.efforts.includes(wish.effort) ? wish.effort : 'default' };
+    if (!model) continue;
+    const speed = model.speeds?.find(({ id }) => id === wish.speed);
+    return { program, model, effort: model.efforts.includes(wish.effort) ? wish.effort : 'default', ...(speed && { speed }) };
   }
   const [program] = programs;
   const model = program && modelsOf(program)[0];
   return program && model ? { program, model, effort: 'default' } : undefined;
 }
-export type UsableChoice = NonNullable<ReturnType<typeof usableChoice>>;
+export type UsableChoice = { program: AssistantProgram; model: AssistantModel; effort: string; speed?: AssistantSpeed };
+/** This choice with one thing changed, as it is sent and kept. */
+export const choiceOf = ({ program, model, effort, speed }: UsableChoice, change: Partial<AssistantChoice> = {}): AssistantChoice => {
+  const next = { program: program.id, model: model.id, effort, speed: speed?.id, ...change };
+  return { program: next.program, model: next.model, effort: next.effort, ...(next.speed && { speed: next.speed }) };
+};
+/** Another model keeps the effort and the speed as far as it has them. */
+export const moved = (from: UsableChoice, program: AssistantProgram, model: AssistantModel) =>
+  choiceOf(
+    { program, model, effort: model.efforts.includes(from.effort) ? from.effort : 'default' },
+    {
+      speed: model.speeds?.find(({ id }) => id === from.speed?.id)?.id,
+    },
+  );
+export const sameChoice = (one: AssistantChoice | undefined, other: AssistantChoice) =>
+  one?.program === other.program && one.model === other.model && one.effort === other.effort && one.speed === other.speed;
 
 export const modeWarnings = {
   full: {

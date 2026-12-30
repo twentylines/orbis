@@ -140,8 +140,10 @@ export type AssistantMessage = {
   state?: 'running' | 'done' | 'stopped' | 'failed';
   problem?: string;
 };
-export type AssistantModel = { id: string; name: string; efforts: string[]; contextWindow?: number };
-export type AssistantChoice = { program: string; model: string; effort: string };
+/** A faster way to answer that the plan of this account offers, in the words of its company. */
+export type AssistantSpeed = { id: string; name: string; about: string };
+export type AssistantModel = { id: string; name: string; efforts: string[]; speeds?: AssistantSpeed[]; contextWindow?: number };
+export type AssistantChoice = { program: string; model: string; effort: string; speed?: string };
 export type AssistantFavourite = Pick<AssistantChoice, 'program' | 'model'>;
 export type AssistantConversationSummary = { id: string; title: string; updatedAt: number };
 export type AssistantConversation = AssistantConversationSummary & {
@@ -168,6 +170,8 @@ export type AssistantProgram = {
   chosen: boolean;
   hint: string;
 };
+/** What is left of one limit of a plan, in percent. With `model`, only that model counts against it. */
+export type AssistantLimit = { minutes: number; left: number; resetsAt: number; model?: string };
 export type AssistantStatus = {
   enabled: boolean;
   /** The one that was used last, if it is still ready. */
@@ -175,6 +179,8 @@ export type AssistantStatus = {
   programs: AssistantProgram[];
   unavailable?: string;
   choice?: AssistantChoice;
+  /** What a new conversation starts with. Without it, that is what was chosen last. */
+  preferred?: AssistantChoice;
   /** The mode for a new conversation. */
   mode?: AssistantMode;
   /** The person accepted what full access means. Without it `full` is refused. */

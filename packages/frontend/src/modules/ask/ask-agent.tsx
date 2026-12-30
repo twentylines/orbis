@@ -1,11 +1,12 @@
 import { IconCheck, IconCopy, IconEye, IconKey, IconMessageQuestion, IconLock, IconAlertTriangle } from '@tabler/icons-react';
 import type { AssistantRequest, AssistantSteps } from '@runtipi/common/schemas/assistant';
-import { useId, useState } from 'react';
+import { type CSSProperties, useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { PasswordInput } from '@/components/ui/PasswordInput/PasswordInput';
 import { copyText } from '@/lib/clipboard';
 import { AskSpinner } from './ask-doing';
+import { Turning } from './ask-turning';
 
 export type RequestAnswer = { values?: Record<string, string>; options?: string[]; decline?: true };
 
@@ -17,7 +18,7 @@ export function Plan({ steps, isOver }: AssistantSteps & { isOver: boolean }) {
     <ol className="ask-plan" aria-label="Steps">
       {steps.map(({ text, state }, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: A step is known by its place in the plan.
-        <li key={index} data-state={state === 'doing' && isOver ? 'left' : state}>
+        <li key={index} data-state={state === 'doing' && isOver ? 'left' : state} style={{ '--at': index } as CSSProperties}>
           <span className="ask-plan-mark" {...(state === 'doing' && isOver ? { role: 'img', 'aria-label': 'Not finished' } : {})}>
             {state === 'done' ? (
               <IconCheck size={14} stroke={3.2} aria-label="Done" />
@@ -28,7 +29,11 @@ export function Plan({ steps, isOver }: AssistantSteps & { isOver: boolean }) {
             ) : null}
           </span>
           <span>{text}</span>
-          {index === (at < 0 ? steps.length - 1 : at) ? <small>{`${done} of ${steps.length}`}</small> : null}
+          {index === (at < 0 ? steps.length - 1 : at) ? (
+            <small>
+              <Turning>{`${done} of ${steps.length}`}</Turning>
+            </small>
+          ) : null}
         </li>
       ))}
     </ol>

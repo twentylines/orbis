@@ -1,5 +1,5 @@
 import { queryOptions } from '@tanstack/react-query';
-import type { AssistantReport, AssistantStatus } from '@runtipi/common/schemas/assistant';
+import type { AssistantLimit, AssistantReport, AssistantStatus } from '@runtipi/common/schemas/assistant';
 import { readJson } from '@/lib/dashboard-json';
 
 export const assistantEvent = 'orbis-open-assistant';
@@ -39,6 +39,20 @@ export const assistantStatus = queryOptions({
   refetchInterval: (query) => (query.state.data?.programs.some((one) => one.refreshing) ? 2000 : false),
   retry: false,
 });
+/** Asking the AI tool takes it a few seconds, so the last answer stays while a new one is on its way. */
+export const assistantLimits = (program: string) =>
+  queryOptions({
+    queryKey: [...assistantKey, 'limits', program],
+    queryFn: ({ signal }) =>
+      readJson<{ limits: AssistantLimit[] }>(
+        `/api/assistant/limits/${encodeURIComponent(program)}`,
+        AbortSignal.any([signal, AbortSignal.timeout(60_000)]),
+        'The limits of this AI tool could not be read.',
+      ),
+    staleTime: 60_000,
+    gcTime: 60 * 60_000,
+    retry: false,
+  });
 /** What the server works on for this person, also when it was asked in another tab or on another device. */
 export const assistantRunning = queryOptions({
   queryKey: [...assistantKey, 'running'],

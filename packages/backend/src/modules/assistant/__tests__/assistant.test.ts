@@ -1546,6 +1546,19 @@ it('understands what the Host really says', async () => {
   expect((await ended((await ask('Why?')).id)).problem).toContain('changed meanwhile');
 });
 
+it('asks only a chosen program what is left of its plan', async () => {
+  await send('PUT', '', { enabled: true });
+  expect((await send('GET', '/limits/claude%3Aanna')).status).toBe(404);
+  await choose('claude:anna');
+  await app.get(AssistantService).status(3);
+  expect(await (await send('GET', '/limits/claude%3Aanna')).json()).toEqual({
+    limits: [
+      { minutes: 300, left: 84, resetsAt: 1_798_200_000 },
+      { minutes: 10_080, left: 96, resetsAt: 1_798_200_000, model: 'Fable' },
+    ],
+  });
+});
+
 it('keeps the model, effort and favourites for the person and handles a vanished model', async () => {
   const service = app.get(AssistantService);
   await send('PUT', '', { enabled: true });
@@ -1553,7 +1566,7 @@ it('keeps the model, effort and favourites for the person and handles a vanished
   await choose('claude:anna');
   const selected = await service.status(3);
   expect(selected.programs[0]?.models).toEqual([
-    { id: 'default', name: 'Default', efforts: [] },
+    { id: 'default', name: 'Automatic', efforts: [] },
     { id: 'opus', name: 'Opus', efforts: ['high'] },
   ]);
   expect(await service.available()).toBe(true);
@@ -1566,6 +1579,12 @@ it('keeps the model, effort and favourites for the person and handles a vanished
   expect((await read(id)).choice).toEqual(choice);
   expect(await service.status(3)).toMatchObject({ choice, favourites: [favourite] });
   expect(await service.status(4)).toMatchObject({ program: null, favourites: [] });
+  const preferred = { ...choice, effort: 'default', speed: 'priority' };
+  expect((await send('PUT', '/preferred', { choice: { ...preferred, program: 'claude:ben' } })).status).toBe(400);
+  expect((await send('PUT', '/preferred', { choice: preferred })).status).toBe(200);
+  expect(await service.status(3)).toMatchObject({ choice, preferred });
+  expect((await send('PUT', '/preferred', {})).status).toBe(200);
+  expect(await service.status(3)).not.toHaveProperty('preferred');
   program = async (_q, say) => {
     say({ fallback: true });
     say({ done: true });

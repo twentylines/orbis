@@ -1,4 +1,4 @@
-import type { AssistantAction, AssistantMessage, AssistantProgram } from '@runtipi/common/schemas/assistant';
+import type { AssistantAction, AssistantChoice, AssistantMessage, AssistantProgram } from '@runtipi/common/schemas/assistant';
 import { readAnswerView } from '@runtipi/common/schemas/theme/answer-view';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
@@ -7,8 +7,9 @@ import type { ComponentProps, ReactNode } from 'react';
 import { errorQuestion } from '@/components/error-details/error-question';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AskChat } from './ask-chat';
-import { saveChoice, savedChoice, savedOffer, saveOffer, usableChoice } from './ask-models';
+import { moved, saveChoice, savedChoice, savedOffer, saveOffer, usableChoice } from './ask-models';
 import { AskModels } from './ask-picker';
+import { resetOf } from './ask-usage';
 import { useAskDoing } from './use-ask-doing';
 
 const api = vi.hoisted(() => ({
@@ -337,11 +338,16 @@ it('keeps what was written when an answer breaks off, and says why', () => {
   expect(screen.getByRole('alert').textContent).toContain('reached the limit');
 });
 
-const picker = (choice = usableChoice([claude, codex], [{ program: 'claude:1', model: 'opus', effort: 'high' }]), paired = false) => {
+const picker = (
+  choice = usableChoice([claude, codex], [{ program: 'claude:1', model: 'opus', effort: 'high' }]),
+  paired = false,
+  preferred?: AssistantChoice,
+) => {
   const choose = vi.fn();
   const favour = vi.fn();
   const close = vi.fn();
   const mode = vi.fn();
+  const prefer = vi.fn();
   if (!choice) throw new Error('No model');
   render(
     <AskModels
@@ -352,6 +358,8 @@ const picker = (choice = usableChoice([claude, codex], [{ program: 'claude:1', m
       allowsUnattended={false}
       paired={paired}
       onMode={mode}
+      preferred={preferred}
+      onPrefer={prefer}
       favourites={[{ program: 'codex:1', model: 'astra' }]}
       open
       byKey
@@ -361,9 +369,76 @@ const picker = (choice = usableChoice([claude, codex], [{ program: 'claude:1', m
       onClose={close}
       onGone={vi.fn()}
     />,
+    { wrapper },
   );
-  return { choose, favour, close, mode };
+  return { choose, favour, close, mode, prefer };
 };
+
+it('shows what is left of the plan of the program in view, and of a model with a limit of its own', async () => {
+  const at = Math.floor(Date.now() / 1000);
+  const plans: Record<string, object[]> = {
+    'claude:1': [
+      { minutes: 300, left: 84.6, resetsAt: at + 9_000 },
+      { minutes: 300, left: 2, resetsAt: at - 1 },
+      { minutes: 10_080, left: 70, resetsAt: at + 200_000 },
+      { minutes: 10_080, left: 41, resetsAt: at + 200_000, model: 'Opus' },
+      { minutes: 10_080, left: 3, resetsAt: at + 200_000, model: 'Fable' },
+    ],
+    'codex:1': [],
+  };
+  history.mockImplementation(async (url: string) => ({ limits: plans[decodeURIComponent(url.split('/').at(-1) ?? '')] }));
+  picker();
+  const usage = screen.getByRole('region', { name: 'Claude Code usage' });
+  expect(usage.getAttribute('aria-busy')).toBe('true');
+  await waitFor(() => expect(usage.textContent).toMatch(/^5 hours84% leftResets .+Week, Opus41% leftResets /));
+  await userEvent.click(screen.getByRole('tab', { name: 'Codex' }));
+  expect(screen.queryByRole('region')).toBeNull();
+});
+
+it('offers the speeds of the plan and keeps one only for a model that has it', async () => {
+  const speeds = [{ id: 'priority', name: 'Fast', about: '2x speed, increased usage' }];
+  const fast = program('codex:1', 'Codex', [
+    { id: 'astra', name: 'Astra', efforts: ['high'], speeds },
+    { id: 'old', name: 'Old', efforts: ['high'] },
+  ]);
+  const wish = { program: 'codex:1', model: 'astra', effort: 'high' };
+  const { choose } = picker(usableChoice([fast], [wish]));
+  await userEvent.click(screen.getByRole('radio', { name: 'Fast' }));
+  expect(choose).toHaveBeenLastCalledWith({ ...wish, speed: 'priority' });
+  cleanup();
+  const now = usableChoice([fast], [{ ...wish, speed: 'priority' }]);
+  picker(now);
+  expect(screen.getByRole('radio', { name: 'Fast' }).getAttribute('aria-checked')).toBe('true');
+  expect(document.body.textContent).toContain('2x speed, increased usage');
+  const [astra, old] = fast.models ?? [];
+  if (!now || !astra || !old) throw new Error('No model');
+  expect(moved(now, fast, old)).toEqual({ ...wish, model: 'old' });
+  expect(moved(now, fast, astra)).toEqual({ ...wish, speed: 'priority' });
+  expect(usableChoice([fast], [{ ...wish, speed: 'ultrafast' }])).not.toHaveProperty('speed');
+  cleanup();
+  picker();
+  expect(screen.queryByRole('radiogroup', { name: 'Speed' })).toBeNull();
+});
+
+it('makes the model with its effort the default, and takes that back', async () => {
+  const wish = { program: 'claude:1', model: 'opus', effort: 'high' };
+  const { prefer } = picker();
+  await userEvent.click(screen.getByRole('button', { name: 'Opus is the default', pressed: false }));
+  expect(prefer).toHaveBeenLastCalledWith(wish);
+  cleanup();
+  const again = picker(undefined, false, wish);
+  expect(screen.getByRole('option', { name: /Opus/ }).textContent).toContain('Default');
+  await userEvent.click(screen.getByRole('button', { name: 'Opus is the default', pressed: true }));
+  expect(again.prefer).toHaveBeenLastCalledWith(undefined);
+});
+
+it('names the day of a reset that is not today', () => {
+  const now = new Date(2026, 11, 30, 13, 0).getTime();
+  const at = (day: number, hour: number) => new Date(2026, 11, day, hour, 5).getTime() / 1000;
+  expect(resetOf(at(30, 16), now, true)).toBe('Resets 4:05 pm');
+  expect(resetOf(at(33, 16), now, false)).toBe('Resets Sat 16:05');
+  expect(resetOf(at(37, 16), now, false)).toBe('Resets 6 Jan');
+});
 
 it('picks a model with the keyboard and drops an effort that it does not have', async () => {
   const { choose, close } = picker();

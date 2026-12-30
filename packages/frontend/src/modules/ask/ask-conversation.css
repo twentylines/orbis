@@ -248,18 +248,40 @@
     width: 2px;
     background: color-mix(in srgb, var(--desktop-ink) 14%, transparent);
     content: "";
-    transition: background-color 300ms;
   }
-  .ask-plan > li[data-state="done"]::before {
-    background: color-mix(in srgb, var(--desktop-accent) 55%, transparent);
+  /* A finished step runs down to the next one. */
+  .ask-plan > li:not(:last-child)::after {
+    position: absolute;
+    top: 22px;
+    bottom: 0;
+    left: 10px;
+    width: 2px;
+    background: color-mix(in srgb, var(--desktop-accent) 62%, transparent);
+    content: "";
+    scale: 1 0;
+    transform-origin: 50% 0;
+    transition: scale 460ms 120ms cubic-bezier(0.3, 0.7, 0.2, 1);
+  }
+  .ask-plan > li[data-state="done"]:not(:last-child)::after {
+    scale: 1;
+  }
+  .ask-chat article[data-live] > .ask-plan > li {
+    animation: ask-rise 360ms calc(90ms + var(--at, 0) * 45ms) cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+  .ask-plan > li > small {
+    animation: ask-rise 320ms 200ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
   }
   .ask-plan > [data-state="done"] > .ask-plan-mark {
     background: var(--desktop-action);
     box-shadow: none;
     color: var(--desktop-action-ink);
   }
-  .ask-plan > [data-state="done"] > .ask-plan-mark > svg {
+  .ask-plan > [data-state="done"] > .ask-plan-mark {
     animation: ask-pop 480ms var(--ask-bounce);
+  }
+  :is(.ask-plan > [data-state="done"] > .ask-plan-mark, .ask-outcome[data-state="done"]) > svg {
+    stroke-dasharray: 22;
+    animation: ask-draw 340ms 80ms cubic-bezier(0.3, 0.7, 0.2, 1) backwards;
   }
   .ask-plan > [data-state="doing"] {
     font-weight: 650;
@@ -273,6 +295,21 @@
   }
   .ask-plan > :is([data-state="open"], [data-state="done"], [data-state="left"]) {
     color: var(--desktop-muted);
+  }
+
+  /* What just ended lights up once in the colour of its end. */
+  .ask-chat .ask-permission[data-ended] {
+    --ended: var(--desktop-positive);
+    animation: ask-ended 1500ms cubic-bezier(0.2, 0.7, 0.3, 1);
+  }
+  .ask-chat .ask-permission[data-ended="failed"] {
+    --ended: var(--desktop-negative);
+    animation:
+      ask-ended 1500ms cubic-bezier(0.2, 0.7, 0.3, 1),
+      ask-refused 420ms ease-out;
+  }
+  .ask-chat article[data-live] > :is(.ask-secret, .ask-note) {
+    animation: ask-rise 360ms cubic-bezier(0.2, 0.8, 0.2, 1);
   }
 
   /* An approval: what it is, what changes, one main button. */
@@ -307,9 +344,6 @@
   }
   .ask-outcome > span {
     animation: ask-rise 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
-  }
-  .ask-outcome[data-state="done"] > svg {
-    animation: ask-pop 480ms var(--ask-bounce);
   }
   :is(.ask-outcome[data-state="done"], .ask-permission ins) {
     color: var(--chat-good, var(--desktop-positive));
@@ -924,6 +958,33 @@
 }
 .ask-beside ins {
   font-weight: 650;
+}
+@keyframes ask-ended {
+  0% {
+    background-color: color-mix(in srgb, var(--ended) 30%, var(--chat-tile));
+    box-shadow:
+      var(--chat-tile-line),
+      0 0 0 1.5px color-mix(in srgb, var(--ended) 70%, transparent),
+      0 0 26px color-mix(in srgb, var(--ended) 34%, transparent);
+  }
+}
+@keyframes ask-refused {
+  0%,
+  100% {
+    translate: 0;
+  }
+  18% {
+    translate: -5px;
+  }
+  40% {
+    translate: 4px;
+  }
+  62% {
+    translate: -2.5px;
+  }
+  82% {
+    translate: 1px;
+  }
 }
 @keyframes ask-rise {
   from {

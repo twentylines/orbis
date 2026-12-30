@@ -20,9 +20,6 @@
   --ask-fill: color-mix(in srgb, var(--desktop-ink) 7%, transparent);
   --ask-mark-fill: color-mix(in srgb, var(--desktop-ink) 13%, transparent);
   --ask-models-surface: rgb(from var(--desktop-menu-surface) r g b / 0.52);
-  --ask-ring-deep: color-mix(in srgb, var(--desktop-accent) 72%, black);
-  --ask-ring-mid: color-mix(in srgb, var(--desktop-accent) 78%, white);
-  --ask-ring-hot: color-mix(in srgb, var(--desktop-accent) 6%, white);
   --ask-bounce: var(--orbis-bounce);
   /* The text of the field and of the rows starts in one column. */
   --ask-text: 64px;
@@ -137,10 +134,16 @@
   font: inherit;
 }
 .ask-query > input::placeholder {
+  opacity: 0;
+}
+.ask-hint {
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  overflow: clip;
   color: color-mix(in srgb, var(--desktop-chrome-ink) 72%, transparent);
   font-weight: 500;
-  text-overflow: ellipsis;
-  opacity: var(--ask-placeholder, 1);
+  pointer-events: none;
 }
 .ask-model-search > input::placeholder {
   color: var(--desktop-muted);
@@ -203,7 +206,19 @@
 }
 .ask-pick-model {
   display: flex;
+  align-items: center;
   gap: 0.28em;
+}
+.ask-pick-model > svg {
+  animation: ask-bolt 420ms var(--ask-bounce);
+}
+@keyframes ask-bolt {
+  from {
+    width: 0;
+    opacity: 0;
+    scale: 0.3;
+    rotate: -30deg;
+  }
 }
 .ask-pick-model > span {
   max-width: 13em;
@@ -479,8 +494,8 @@
   .ask-context-more small {
     display: block;
   }
-  .ask-query:has(+ [data-open]) > input {
-    --ask-placeholder: 0;
+  .ask-query:has(+ [data-open]) > .ask-hint {
+    display: none;
   }
   .ask-pick :is(em, .ask-pick-model) {
     display: none;

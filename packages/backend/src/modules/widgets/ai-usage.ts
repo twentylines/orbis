@@ -1,6 +1,7 @@
 import { hostCount, hostName, hostRecord } from '@/modules/system/host-readings';
 import { readHostSocket } from '@/modules/system/host-socket';
 import { lists, markPrefix } from '@runtipi/common/schemas/theme/registry';
+import type { AssistantLimit } from '@runtipi/common/schemas/assistant';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import { type Contents, NotAvailable, PlainFailure } from './shared-reading';
 
@@ -11,8 +12,18 @@ const tools: Record<string, { name: string; mark: string }> = {
 /** Limits run for some hours, for a week, or both. Everything up to a day counts as the short one. */
 const shortWindow = 24 * 60;
 
-type Window = { minutes: number; left: number; resetsAt: number };
-type Tool = { title: string; icon: string; days?: number[]; today: number; week: number; windows: Window[]; note?: string };
+type Tool = { title: string; icon: string; days?: number[]; today: number; week: number; windows: AssistantLimit[]; note?: string };
+
+export function readAiLimit(input: unknown): AssistantLimit {
+  const { minutes, used, resetsAt, model } = hostRecord(input);
+  if (typeof used !== 'number' || !Number.isFinite(used) || used < 0) throw new Error('Invalid AI limit');
+  return {
+    minutes: hostCount(minutes, 60 * 24 * 400),
+    left: Math.max(0, 100 - used),
+    resetsAt: hostCount(resetsAt),
+    ...(model !== undefined && { model: hostName(model, 64) }),
+  };
+}
 
 function readTool(input: unknown): Tool {
   const { tool, account, today, week, days, limits, note } = hostRecord(input);
@@ -27,11 +38,7 @@ function readTool(input: unknown): Tool {
     ...(Array.isArray(days) && { days: days.slice(-7).map((day) => hostCount(day)) }),
     today: hostCount(today),
     week: hostCount(week),
-    windows: windows.flatMap((window) => {
-      const { minutes, used, resetsAt } = hostRecord(window);
-      if (typeof used !== 'number' || !Number.isFinite(used) || used < 0) throw new Error('Invalid AI limit');
-      return [{ minutes: hostCount(minutes, 60 * 24 * 400), left: Math.max(0, 100 - used), resetsAt: hostCount(resetsAt) }];
-    }),
+    windows: windows.map(readAiLimit),
     ...(note === undefined || note === null ? {} : { note: hostName(note, 200) }),
   };
 }
@@ -49,9 +56,9 @@ export function aiUsageContents({ counting, tools: found }: ReturnType<typeof pa
   if (counting) throw new PlainFailure('Orbis is counting the AI usage for the first time. That can take a few minutes.');
   if (!found.length) throw new NotAvailable('Neither Claude Code nor Codex was used on this server yet.');
   // A window that has started again since it was measured says nothing about the new one.
-  const open = (windows: Window[]) => windows.filter(({ resetsAt }) => resetsAt * 1000 > now);
-  const resets = ({ resetsAt }: Window) => Math.round(resetsAt - now / 1000);
-  const tightest = (windows: Window[]) => [...windows].sort((left, right) => left.left - right.left)[0];
+  const open = (windows: AssistantLimit[]) => windows.filter(({ resetsAt }) => resetsAt * 1000 > now);
+  const resets = ({ resetsAt }: AssistantLimit) => Math.round(resetsAt - now / 1000);
+  const tightest = (windows: AssistantLimit[]) => [...windows].sort((left, right) => left.left - right.left)[0];
   const next = tightest(found.flatMap(({ windows }) => open(windows)));
   return {
     values: {

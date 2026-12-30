@@ -407,6 +407,9 @@ impl Host {
             Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/models") => {
                 answered(200, self.assistant.models(&request.json().unwrap_or_default(), &stream))
             }
+            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/limits") => {
+                answered(200, self.assistant.limits(&request.json().unwrap_or_default(), &stream))
+            }
             Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/manage") => {
                 answered(200, self.assistant.manage(&request.json().unwrap_or_default(), &stream))
             }

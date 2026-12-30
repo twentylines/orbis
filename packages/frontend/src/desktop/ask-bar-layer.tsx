@@ -24,6 +24,7 @@ import { AskList } from '@/modules/ask/ask-list';
 import { AskMark } from '@/modules/ask/ask-mark';
 import { AskModelButton, AskModels } from '@/modules/ask/ask-picker';
 import { AskRing } from '@/modules/ask/ask-ring';
+import { Turning } from '@/modules/ask/ask-turning';
 import { useAsk } from '@/modules/ask/use-ask';
 import { useAppContext } from '@/context/app-context';
 import { dropConversation, keepConversation } from '@/modules/ask/ask-kept';
@@ -653,6 +654,15 @@ export function AskBarLayer({
       : ask.view === 'chat' && ask.lit
         ? 'Orbis is working on an answer'
         : '';
+  const hint = ask.working
+    ? (ask.step ?? (ask.waits ? 'Waiting for you' : 'Working on it'))
+    : ask.view === 'chat'
+      ? 'Ask something else'
+      : wish.scope === 'apps'
+        ? 'Search apps'
+        : ask.ai
+          ? 'Search or ask'
+          : 'Search';
   const query = (
     <input
       ref={input}
@@ -664,17 +674,7 @@ export function AskBarLayer({
       aria-autocomplete="list"
       data-focus-surface="parent"
       aria-activedescendant={listed && ask.rows.length ? `${id}-rows-${ask.selected}` : undefined}
-      placeholder={
-        ask.working
-          ? (ask.step ?? (ask.waits ? 'Waiting for you' : 'Working on it'))
-          : ask.view === 'chat'
-            ? 'Ask something else'
-            : wish.scope === 'apps'
-              ? 'Search apps'
-              : ask.ai
-                ? 'Search or ask'
-                : 'Search'
-      }
+      placeholder={hint}
       maxLength={8000}
       autoComplete="off"
       autoCorrect="off"
@@ -851,6 +851,8 @@ export function AskBarLayer({
       byKey={byKey}
       button={pick}
       onChoose={ask.choose}
+      preferred={ask.preferred}
+      onPrefer={ask.prefer}
       onMode={ask.chooseMode}
       onFavourite={ask.favour}
       onClose={() => {
@@ -915,7 +917,7 @@ export function AskBarLayer({
       />
       <search ref={whole} className="ask-bar">
         <span className="ask-glide" aria-hidden="true" />
-        <AskRing on={ask.lit && open} radius={place.radius} />
+        <AskRing {...(open ? ask.ring : undefined)} radius={place.radius} />
         <span className="ask-rest" aria-hidden="true">
           <IconSearch size={20} />
           {field.label === null ? null : <span>{ask.ai ? 'Search or ask' : 'Search'}</span>}
@@ -924,7 +926,10 @@ export function AskBarLayer({
           <AskMark size={mark.size} lit={ask.lit} />
         </span>
         <div className="ask-field">
-          <span className="ask-query">{query}</span>
+          <span className="ask-query">
+            {query}
+            {ask.text ? null : <Turning className="ask-hint">{hint}</Turning>}
+          </span>
           {contextButton}
           {modelButton}
           {ask.ai ? goButton : null}

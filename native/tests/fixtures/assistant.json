@@ -31,6 +31,12 @@
     "body": { "program": "claude:anna", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "refresh": false },
     "answer": { "models": [{ "id": "opus", "name": "Opus", "efforts": ["high"] }] }
   },
+  "/v1/assistant/limits": {
+    "body": { "program": "claude:anna", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+    "answer": {
+      "limits": [{ "minutes": 300, "used": 16, "resetsAt": 1798200000 }, { "minutes": 10080, "used": 4, "resetsAt": 1798200000, "model": "Fable" }]
+    }
+  },
   "/v1/assistant/answer": {
     "body": {
       "program": "claude:anna",

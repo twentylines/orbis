@@ -8,6 +8,10 @@ fn token(s: &str) -> bool {
         && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-[]:/".contains(&b))
 }
 
+fn short(text: &Value) -> String {
+    text.text().chars().filter(|c| !c.is_control()).take(80).collect()
+}
+
 fn models(claude: bool, response: &Value) -> Vec<Value> {
     let list = if claude {
         &response["response"]["response"]["models"]
@@ -43,6 +47,15 @@ fn models(claude: bool, response: &Value) -> Vec<Value> {
             .take(24)
             .collect();
         let mut model = json!({"id":id,"name":name,"efforts":efforts});
+        let speeds: Vec<_> = item["serviceTiers"]
+            .each()
+            .filter(|tier| token(tier["id"].text()))
+            .take(4)
+            .map(|tier| json!({"id":tier["id"],"name":short(&tier["name"]),"about":short(&tier["description"])}))
+            .collect();
+        if !claude && !speeds.is_empty() {
+            model["speeds"] = json!(speeds);
+        }
         if let Some(size) = [
             "contextWindow",
             "modelContextWindow",
@@ -84,6 +97,12 @@ fn select(list: &Value, body: &Value) -> (Vec<String>, bool) {
             args.extend(["-c".to_owned(), format!("model_reasoning_effort={}", json!(effort))]);
         }
     }
+    // A plan can lose a speed. Then the answer comes at the usual one, from the same model.
+    let speed = body["speed"].text();
+    let offered = |item: &Value| item["speeds"].each().any(|one| one["id"] == speed);
+    if token(speed) && matched.is_some_and(offered) {
+        args.extend(["-c".to_owned(), format!("service_tier={}", json!(speed))]);
+    }
     (args, false)
 }
 
@@ -102,7 +121,7 @@ impl Assistant {
         self.copies.join(format!("models-{}", crate::package::hex(hash)))
     }
 
-    fn revision(&self, body: &Value, program: &Program, account: &Account) -> Value {
+    pub(super) fn revision(&self, body: &Value, program: &Program, account: &Account) -> Value {
         json!([
             body["sha256"],
             stamp(&account.home.join(program.sign_in.folder).join(program.sign_in.file)).ok()
@@ -195,6 +214,24 @@ mod tests {
             ["-c", "model=\"foo\"", "-c", "model_reasoning_effort=\"high\""]
         );
         assert_eq!(select(&list, &json!({"model":"gone","effort":"high"})), (vec![], true));
+        let fast = json!(models(
+            false,
+            &json!({"result":{"data":[{"model":"foo","serviceTiers":[{"id":"priority","name":"Fast","description":"2x speed"},{"id":"bad id","name":"No"}]}]}})
+        ));
+        assert_eq!(
+            fast[0]["speeds"],
+            json!([{"id":"priority","name":"Fast","about":"2x speed"}])
+        );
+        assert_eq!(
+            select(&fast, &json!({"model":"foo","speed":"priority"})).0,
+            ["--model", "foo", "-c", "service_tier=\"priority\""]
+        );
+        for gone in ["ultrafast", "priority\nother=true", ""] {
+            assert_eq!(
+                select(&fast, &json!({"model":"foo","speed":gone})).0,
+                ["--model", "foo"]
+            );
+        }
         assert!(select(&list, &json!({"model":"foo","effort":"high\nother=true"})).1);
         let list = json!(models(
             true,

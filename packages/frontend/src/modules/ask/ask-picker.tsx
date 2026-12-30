@@ -1,6 +1,10 @@
 import {
   IconAlertTriangle,
+  IconBolt,
+  IconBoltFilled,
   IconChevronDown,
+  IconCircle,
+  IconCircleCheckFilled,
   IconHandStop,
   IconLockOpen,
   IconMoon,
@@ -11,11 +15,58 @@ import {
   IconStarFilled,
 } from '@tabler/icons-react';
 import type { AssistantChoice, AssistantFavourite, AssistantMode, AssistantProgram } from '@runtipi/common/schemas/assistant';
-import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useQueries } from '@tanstack/react-query';
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
+import { assistantLimits } from '@/modules/assistant/assistant-access';
 import { ProviderMark } from '@/modules/widgets/provider-mark';
-import { modeWarnings, effortName, modelsOf, modes, modesFor, nameOf, type UsableChoice } from './ask-models';
+import { choiceOf, modeWarnings, effortName, modelsOf, moved, sameChoice, modes, modesFor, nameOf, type UsableChoice } from './ask-models';
+import { Turning } from './ask-turning';
+import { AskUsage, limitsFor } from './ask-usage';
 import { usePour } from './use-pour';
+
+/** It stays while it folds away, with what it showed last. */
+function AskSpeed({ choice, onChoose }: { choice: UsableChoice; onChoose: (choice: AssistantChoice) => void }) {
+  const last = useRef<UsableChoice>(undefined);
+  const has = Boolean(choice.model.speeds?.length);
+  const [isReady, setReady] = useState(has);
+  if (has) last.current = choice;
+  // Drawn folded for one frame first, so that it has something to grow from.
+  useLayoutEffect(() => {
+    if (has === isReady) return;
+    if (!has) return setReady(false);
+    const frame = requestAnimationFrame(() => setReady(true));
+    return () => cancelAnimationFrame(frame);
+  }, [has, isReady]);
+  const shown = last.current;
+  if (!shown) return <div className="ask-speed-room" inert />;
+  const { speed, model } = shown;
+  return (
+    <div className="ask-speed-room" inert={!has || !isReady}>
+      <div className="ask-speed">
+        {speed ? <IconBoltFilled key="lit" data-lit="" size={18} aria-hidden="true" /> : <IconBolt key="usual" size={18} aria-hidden="true" />}
+        <Turning>{speed?.about || 'Speed'}</Turning>
+        <SelectionGroup role="radiogroup" aria-orientation="horizontal" aria-label="Speed" data-selection-joined="">
+          {[undefined, ...(model.speeds ?? [])].map((one, index) => (
+            // biome-ignore lint/a11y/useSemanticElements: The shared selection follows buttons.
+            <button
+              key={one?.id ?? 'usual'}
+              type="button"
+              role="radio"
+              aria-description={one?.about}
+              aria-checked={speed?.id === one?.id}
+              data-selection-active={speed?.id === one?.id}
+              style={{ '--at': index + 1 } as CSSProperties}
+              onClick={() => onChoose(choiceOf(shown, { speed: one?.id }))}
+            >
+              <span>{one?.name ?? 'Standard'}</span>
+            </button>
+          ))}
+        </SelectionGroup>
+      </div>
+    </div>
+  );
+}
 
 export function AskModelButton({
   choice,
@@ -44,7 +95,7 @@ export function AskModelButton({
       disabled={disabled}
       aria-haspopup="dialog"
       aria-expanded={open}
-      aria-label={name ? `Model: ${[name, effort, free].filter(Boolean).join(', ')}` : 'Model'}
+      aria-label={name ? `Model: ${[name, effort, choice?.speed?.name, free].filter(Boolean).join(', ')}` : 'Model'}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
@@ -59,6 +110,7 @@ export function AskModelButton({
       <span className="ask-pick-model">
         <span>{name ?? 'Model'}</span>
         {effort ? <em>{effort}</em> : null}
+        {choice?.speed ? <IconBoltFilled size={14} aria-hidden="true" /> : null}
       </span>
       {free ? <em data-mode={mode}>{free}</em> : null}
       <IconChevronDown width={10} height={6} viewBox="4.5 7.5 15 9" stroke={2.6} aria-hidden="true" />
@@ -111,6 +163,8 @@ export function AskModels({
   byKey,
   button,
   onChoose,
+  preferred,
+  onPrefer,
   onMode,
   onFavourite,
   onClose,
@@ -128,6 +182,9 @@ export function AskModels({
   byKey: boolean;
   button: RefObject<HTMLButtonElement | null>;
   onChoose: (choice: AssistantChoice) => void;
+  /** What new conversations start with. */
+  preferred: AssistantChoice | undefined;
+  onPrefer: (choice: AssistantChoice | undefined) => void;
   onMode: (mode: AssistantMode) => void;
   onFavourite: (favourite: AssistantFavourite & { favourite: boolean }) => void;
   onClose: () => void;
@@ -140,6 +197,7 @@ export function AskModels({
   const [hot, setHot] = useState(-1);
   const [wants, setWants] = useState<'full' | 'unattended'>();
   const [isChanging, setIsChanging] = useState(false);
+  const readings = useQueries({ queries: programs.map(({ id }) => ({ ...assistantLimits(id), enabled: open })) });
   const shownMode = wants ?? mode;
   const ModeIcon = isChanging ? IconShieldCheck : modeIcons[mode];
   const foldModes = () => {
@@ -160,9 +218,14 @@ export function AskModels({
   const list = all.filter((one) =>
     wanted ? `${one.model.name} ${one.program.name}`.toLowerCase().includes(wanted) : tab === 'favourites' ? loved(one) : one.program.id === tab,
   );
+  const isDefault = sameChoice(preferred, choiceOf(choice));
+  const shown = (!wanted && programs.find(({ id }) => id === tab)) || choice.program;
+  const reading = readings[programs.findIndex(({ id }) => id === shown.id)];
+  const limits = reading?.data && limitsFor(reading.data.limits, shown.id === choice.program.id ? choice.model.name : '', Date.now());
+  const showsUsage = limits ? limits.length > 0 : reading?.isFetching;
   const isChosen = ({ program, model }: Listed) => program.id === choice.program.id && model.id === choice.model.id;
   const pick = ({ program, model }: Listed, stays = false) => {
-    onChoose({ program: program.id, model: model.id, effort: model.efforts.includes(choice.effort) ? choice.effort : 'default' });
+    onChoose(moved(choice, program, model));
     setHot(-1);
     if (!stays) onClose();
   };
@@ -192,6 +255,8 @@ export function AskModels({
         <div
           className="ask-models-top"
           data-efforts={choice.model.efforts.length ? '' : undefined}
+          data-usage={showsUsage || undefined}
+          data-speeds={choice.model.speeds?.length ? '' : undefined}
           data-folded={isChanging || undefined}
           inert={isChanging}
         >
@@ -256,7 +321,10 @@ export function AskModels({
                     <ProviderMark program={one.program.id} size={20} />
                     <span className="ask-row-text">
                       <b>{one.model.name}</b>
-                      <small>{one.program.name}</small>
+                      <small>
+                        {preferred?.program === one.program.id && preferred.model === one.model.id ? 'Default · ' : ''}
+                        {one.program.name}
+                      </small>
                     </span>
                   </button>
                 ))}
@@ -297,7 +365,7 @@ export function AskModels({
                       role="radio"
                       aria-checked={choice.effort === effort}
                       data-selection-active={choice.effort === effort}
-                      onClick={() => onChoose({ program: choice.program.id, model: choice.model.id, effort })}
+                      onClick={() => onChoose(choiceOf(choice, { effort }))}
                     >
                       <span>{effortName(effort)}</span>
                     </button>
@@ -306,20 +374,35 @@ export function AskModels({
               </>
             ) : null}
           </div>
+          {showsUsage ? <AskUsage program={shown} limits={limits} /> : null}
+          <AskSpeed choice={choice} onChoose={onChoose} />
         </div>
         <div className="ask-mode">
-          <button
-            type="button"
-            className="ask-mode-now"
-            aria-expanded={isChanging}
-            aria-controls="ask-mode-more"
-            aria-label={`Changes: ${modes.find(({ id }) => id === mode)?.name}`}
-            onClick={() => (isChanging ? foldModes() : setIsChanging(true))}
-          >
-            <ModeIcon key={isChanging ? 'changing' : mode} size={18} aria-hidden="true" />
-            <span key={isChanging ? 'what' : `${mode} name`}>{isChanging ? 'Changes' : modes.find(({ id }) => id === mode)?.name}</span>
-            <IconChevronDown size={16} stroke={2.4} aria-hidden="true" />
-          </button>
+          <div className="ask-foot" data-alone={isChanging || undefined}>
+            <button
+              type="button"
+              className="ask-mode-now"
+              aria-expanded={isChanging}
+              aria-controls="ask-mode-more"
+              aria-label={`Changes: ${modes.find(({ id }) => id === mode)?.name}`}
+              onClick={() => (isChanging ? foldModes() : setIsChanging(true))}
+            >
+              <ModeIcon key={isChanging ? 'changing' : mode} size={18} aria-hidden="true" />
+              <span key={isChanging ? 'what' : `${mode} name`}>{isChanging ? 'Changes' : modes.find(({ id }) => id === mode)?.name}</span>
+              <IconChevronDown size={16} stroke={2.4} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className="ask-default"
+              aria-pressed={isDefault}
+              aria-label={`${nameOf(choice)} is the default`}
+              inert={isChanging}
+              onClick={() => onPrefer(isDefault ? undefined : choiceOf(choice))}
+            >
+              {isDefault ? <IconCircleCheckFilled size={18} aria-hidden="true" /> : <IconCircle size={18} aria-hidden="true" />}
+              <span>{isDefault ? 'Default' : 'Make default'}</span>
+            </button>
+          </div>
           <div id="ask-mode-more" className="ask-mode-more" data-open={isChanging || undefined} inert={!isChanging}>
             <div>
               <SelectionGroup className="ask-modes" role="radiogroup" aria-orientation="vertical" aria-label="Changes" data-selection-joined="">

@@ -6110,6 +6110,29 @@
         ]
       }
     },
+    "/api/assistant/limits/{program}": {
+      "get": {
+        "operationId": "assistantLimits",
+        "parameters": [
+          {
+            "name": "program",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
     "/api/assistant/programs": {
       "put": {
         "operationId": "assistantChooseAssistantProgram",
@@ -6144,6 +6167,30 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/FavouriteAssistantDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Assistant"
+        ]
+      }
+    },
+    "/api/assistant/preferred": {
+      "put": {
+        "operationId": "assistantPrefer",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferAssistantDto"
               }
             }
           }
@@ -12292,6 +12339,42 @@
           "program"
         ]
       },
+      "PreferAssistantDto": {
+        "type": "object",
+        "properties": {
+          "choice": {
+            "type": "object",
+            "properties": {
+              "program": {
+                "type": "string",
+                "maxLength": 80
+              },
+              "model": {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              "effort": {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              },
+              "speed": {
+                "type": "string",
+                "maxLength": 128,
+                "minLength": 1
+              }
+            },
+            "required": [
+              "effort",
+              "model",
+              "program"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      },
       "ManageAssistantDto": {
         "type": "object",
         "properties": {
@@ -12366,6 +12449,11 @@
             "pattern": "^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$"
           },
           "effort": {
+            "type": "string",
+            "maxLength": 128,
+            "minLength": 1
+          },
+          "speed": {
             "type": "string",
             "maxLength": 128,
             "minLength": 1

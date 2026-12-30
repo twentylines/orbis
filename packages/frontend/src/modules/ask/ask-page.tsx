@@ -14,7 +14,7 @@ import { rememberFirst } from '@/modules/themes/first-address';
 import { openAssistant } from '../assistant/assistant-access';
 import { AskChat } from './ask-chat';
 import { contextShare, contextWords } from './ask-context';
-import { effortName, modelsOf, modesFor, nameOf } from './ask-models';
+import { choiceOf, effortName, modelsOf, modesFor, moved, nameOf, sameChoice } from './ask-models';
 import { askSections } from './ask-sections';
 import { lookAt, onQuestion, takeWish } from './ask-window';
 import { Whole } from './ask-whole';
@@ -120,7 +120,12 @@ function AskWindow() {
     conversation: () => <Conversation ask={ask} />,
     question: () => <Question ask={ask} field={field} />,
     model: () => <Model ask={ask} />,
-    effort: () => <Effort ask={ask} />,
+    effort: () => (
+      <>
+        <Effort ask={ask} />
+        <Speed ask={ask} />
+      </>
+    ),
     history: () => <History ask={ask} open={open} />,
   };
   const modules = askSections.map(
@@ -128,7 +133,7 @@ function AskWindow() {
       id,
       label,
       headed: true,
-      available: id !== 'effort' || Boolean(ask.shown?.model.efforts.length),
+      available: id !== 'effort' || Boolean(ask.shown?.model.efforts.length || ask.shown?.model.speeds?.length),
       render: draw[id],
     }),
   );
@@ -281,6 +286,7 @@ function Model({ ask }: { ask: Ask }) {
   return (
     <>
       <ModelChoice ask={ask} />
+      <Preferred ask={ask} />
       <Mode ask={ask} />
       <Context ask={ask} />
     </>
@@ -342,12 +348,7 @@ function ModelChoice({ ask: { programs, choice, shown, choose, working } }: { as
       disabled={working || !choice}
       onValueChange={(key) => {
         const next = all.find((one) => one.key === key);
-        if (next && choice)
-          choose({
-            program: next.program.id,
-            model: next.model.id,
-            effort: next.model.efforts.includes(choice.effort) ? choice.effort : 'default',
-          });
+        if (next && choice) choose(moved(choice, next.program, next.model));
       }}
     >
       <SelectTrigger fitContent id={id} aria-label="Model">
@@ -368,11 +369,7 @@ function Effort({ ask: { choice, shown, choose, working } }: { ask: Ask }) {
   const id = useId();
   if (!shown?.model.efforts.length) return null;
   return (
-    <Select
-      value={shown.effort}
-      disabled={working || !choice}
-      onValueChange={(effort) => choose({ program: shown.program.id, model: shown.model.id, effort })}
-    >
+    <Select value={shown.effort} disabled={working || !choice} onValueChange={(effort) => choose(choiceOf(shown, { effort }))}>
       <SelectTrigger fitContent id={id} aria-label="Effort">
         <SelectValue />
       </SelectTrigger>
@@ -384,6 +381,39 @@ function Effort({ ask: { choice, shown, choose, working } }: { ask: Ask }) {
         ))}
       </SelectContent>
     </Select>
+  );
+}
+
+function Speed({ ask: { choice, shown, choose, working } }: { ask: Ask }) {
+  if (!shown?.model.speeds?.length) return null;
+  return (
+    <Select
+      value={shown.speed?.id ?? 'default'}
+      disabled={working || !choice}
+      onValueChange={(speed) => choose(choiceOf(shown, { speed: speed === 'default' ? undefined : speed }))}
+    >
+      <SelectTrigger fitContent aria-label="Speed">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="default">Usual speed</SelectItem>
+        {shown.model.speeds.map(({ id, name }) => (
+          <SelectItem key={id} value={id}>
+            {name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function Preferred({ ask: { choice, preferred, prefer } }: { ask: Ask }) {
+  if (!choice) return null;
+  const isDefault = sameChoice(preferred, choiceOf(choice));
+  return (
+    <Button type="button" aria-pressed={isDefault} onClick={() => prefer(isDefault ? undefined : choiceOf(choice))}>
+      {isDefault ? 'Default' : 'Make default'}
+    </Button>
   );
 }
 
