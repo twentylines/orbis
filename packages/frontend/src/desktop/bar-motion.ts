@@ -96,9 +96,8 @@ export function createBarMotion(bar: HTMLElement, region: Region) {
         if (node.dataset.barCell === 'left') start += node.getBoundingClientRect().width;
         else end -= node.getBoundingClientRect().width;
       }
-      // For a question the time steps aside. While the assistant works it stays in the middle.
-      const from = grows.querySelector('[data-news="waiting"]') ? start + clockRoom * 2 : bar.offsetWidth / 2 + clockRoom;
-      bar.style.setProperty('--bar-free', `${Math.max(0, Math.floor(end - from))}px`);
+      // The time steps aside, but only as far as the words need.
+      bar.style.setProperty('--bar-free', `${Math.max(0, Math.floor(end - start - clockRoom * 2))}px`);
     }
     let moves = false;
     for (const node of nodes) {
