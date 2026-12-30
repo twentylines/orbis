@@ -3,14 +3,14 @@ import type { TaskRecord } from '@runtipi/common/schemas';
 import type { DesktopActivity } from './desktop-activity-state';
 import { finishedBackupPill, finishedTaskPill, pillWords, runningTaskPill, taskPillWidths } from './task-pill-state';
 
-const task = (id: string, status: string, action = 'update') => ({ id, status, action }) as unknown as TaskRecord;
+const task = (id: string, status: string, action = 'update') => ({ id, status, action, appUrn: 'jellyfin:store' }) as unknown as TaskRecord;
 const group = (titles: string[], percentage?: number) =>
   ({
     kind: 'app',
     title: 'Updating',
     detail: titles[0]?.replace('Updating ', ''),
     percentage,
-    items: titles.map((title) => ({ kind: 'app', title, detail: '', state: 'running' })),
+    items: titles.map((title) => ({ kind: 'app', title, detail: '', state: 'running', appUrn: 'jellyfin:store' })),
   }) as unknown as DesktopActivity;
 
 describe('running task label', () => {
@@ -21,14 +21,37 @@ describe('running task label', () => {
       name: 'Jellyfin',
       tone: 'running',
       percentage: 40,
+      to: '/apps/store/jellyfin',
     }));
   test('counts several tasks', () => expect(runningTaskPill([group(['A', 'B']), group(['C'])])?.label).toBe('3 tasks running'));
+});
+
+describe('where a task leads', () => {
+  const to = (item: object) =>
+    runningTaskPill([
+      { kind: 'app', title: 'A', detail: 'B', items: [{ title: 'A', detail: '', state: 'running', ...item }] } as unknown as DesktopActivity,
+    ])?.to;
+  test('opens the app, or what works on the server', () => {
+    expect(to({ kind: 'app', appUrn: 'notes:_user' })).toBe('/apps/notes');
+    expect(to({ kind: 'packages' })).toBe('/updates');
+    expect(to({ kind: 'backup' })).toBe('/settings?tab=backups#setting-memory-lane');
+  });
+  test('opens all tasks where there is no page', () => {
+    expect(to({ kind: 'app', appUrn: 'media:external' })).toBe('/tasks');
+    expect(to({ kind: 'app', appUrn: 'jellyfin:store', action: 'uninstall' })).toBe('/tasks');
+    expect(runningTaskPill([group(['A', 'B'])])?.to).toBe('/tasks');
+  });
 });
 
 describe('finished task label', () => {
   const names = new Map([['1', 'Jellyfin']]);
   test('announces success and failure', () => {
-    expect(finishedTaskPill([task('1', 'succeeded')], names)).toEqual({ label: 'Jellyfin updated', name: 'Jellyfin', tone: 'done' });
+    expect(finishedTaskPill([task('1', 'succeeded')], names)).toEqual({
+      label: 'Jellyfin updated',
+      name: 'Jellyfin',
+      tone: 'done',
+      to: '/apps/store/jellyfin',
+    });
     expect(finishedTaskPill([task('1', 'failed')], names)?.tone).toBe('failed');
   });
   test('says nothing until every followed task has a result', () => {
@@ -38,8 +61,12 @@ describe('finished task label', () => {
   });
   test('never hides a failure among successes', () => {
     const both = new Map([...names, ['2', 'Immich']]);
-    expect(finishedTaskPill([task('1', 'succeeded'), task('2', 'failed')], both)).toEqual({ label: '1 task failed', tone: 'failed' });
-    expect(finishedTaskPill([task('1', 'succeeded'), task('2', 'succeeded')], both)).toEqual({ label: '2 tasks finished', tone: 'done' });
+    expect(finishedTaskPill([task('1', 'succeeded'), task('2', 'failed')], both)).toEqual({ label: '1 task failed', tone: 'failed', to: '/tasks' });
+    expect(finishedTaskPill([task('1', 'succeeded'), task('2', 'succeeded')], both)).toEqual({
+      label: '2 tasks finished',
+      tone: 'done',
+      to: '/tasks',
+    });
   });
 });
 
@@ -64,7 +91,12 @@ describe('task button width', () => {
 
 test('a backup of Memory Lane says how it ended, unless it was stopped or is another one', () => {
   const run = { id: 'a', status: 'succeeded', percent: null } as const;
-  expect(finishedBackupPill(run, 'a')).toEqual({ label: 'Memory Lane saved', name: 'Memory Lane', tone: 'done' });
+  expect(finishedBackupPill(run, 'a')).toEqual({
+    label: 'Memory Lane saved',
+    name: 'Memory Lane',
+    tone: 'done',
+    to: '/settings?tab=backups#setting-memory-lane',
+  });
   expect(finishedBackupPill({ ...run, status: 'failed' }, 'a')?.tone).toBe('failed');
   expect(finishedBackupPill({ ...run, status: 'cancelled' }, 'a')).toBeNull();
   expect(finishedBackupPill(run, 'b')).toBeNull();

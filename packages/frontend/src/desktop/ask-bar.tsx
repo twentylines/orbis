@@ -47,6 +47,7 @@ export function AskBar() {
   const bar = useOptionalBar();
   const fold = bar?.setOpen;
   const setSearching = bar?.setSearching;
+  const motion = bar?.motion;
   const show = useCallback(
     (scope: AskWish['scope'], text = '', report?: AssistantReport) => {
       setWish((before) => ({ count: (before?.count ?? 0) + 1, scope, text, report }));
@@ -79,6 +80,9 @@ export function AskBar() {
     };
   }, [open, show, close]);
 
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The field is as wide as what it says.
+  useLayoutEffect(() => motion?.current?.sync(), [motion, news?.text, news?.answer]);
+
   const rest = assistantReady && user.operator ? 'Search or ask' : 'Search';
   const Layer = layer.Component;
   return (
@@ -96,7 +100,7 @@ export function AskBar() {
         onClick={() => show('all')}
       >
         {news ? <AskMark size={20} lit={news.working} /> : <IconSearch size={20} aria-hidden="true" />}
-        <span>{news ? news.text : rest}</span>
+        <span key={news?.text}>{news ? news.text : rest}</span>
         {news?.answer ? <b className="ask-answer">{t('ASK_CALL_REPLY')}</b> : null}
         <kbd>⌘/Ctrl K</kbd>
       </button>

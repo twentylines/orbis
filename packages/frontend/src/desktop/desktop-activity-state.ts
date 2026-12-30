@@ -13,6 +13,7 @@ export type DesktopActivityItem = {
   detail: string;
   state: string;
   appUrn?: string;
+  action?: TaskRecord['action'];
 };
 export type DesktopActivity = {
   title: string;
@@ -57,6 +58,7 @@ export function desktopActivity(
     detail: taskProgressLabel(task) ?? (task.status === 'queued' ? 'Queued' : 'In progress'),
     state: task.status,
     appUrn: task.appUrn,
+    action: task.action,
   }));
   let summary: Omit<DesktopActivity, 'items'> | null = null;
   const latest = activeTasks[0];

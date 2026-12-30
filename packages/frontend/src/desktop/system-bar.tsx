@@ -43,7 +43,11 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
   const [crowded, setCrowded] = useState<BarPart | null>(null);
   const bar = useMemo<Bar>(() => ({ open, setOpen, phone, searching, setSearching, dots, motion }), [open, phone, searching]);
   const attention = useTaskAttention(open === 'tasks');
-  const pill = useTaskPill();
+  const task = useTaskPill();
+  /** Somebody would rather see the time. How it ends is shown all the same. */
+  const [away, setAway] = useState(false);
+  if (away && !task) setAway(false);
+  const pill = away && !phone && task?.tone === 'running' ? null : task;
   const connection = useClusterConnection();
   const battery = useHostBattery();
   const notice = useOrbisUpdateNotice();
@@ -57,6 +61,7 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
     : [{ text: preferences.serverName }];
   const words = power ? address : pill ? pillWords(pill) : connected ? [{ text: page }] : [{ text: connection.label }];
   const plain = !power && !pill && connected;
+  const way = power ? null : pill;
   const waits = attention.pendingRequests || attention.alerts;
   const gone = {
     mode: phone || power,
@@ -125,10 +130,12 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
       document.removeEventListener('keydown', leave);
     };
   }, [open]);
-  const toClock = useCallback(
-    () => setOpen((now) => (phone || pill ? (now === 'tasks' ? null : 'tasks') : now === 'clock' ? null : 'clock')),
-    [phone, pill],
-  );
+  const toClock = useCallback(() => {
+    if (phone) return setOpen((now) => (now === 'tasks' ? null : 'tasks'));
+    if (task?.tone !== 'running') return setOpen((now) => (now === 'clock' ? null : 'clock'));
+    setOpen(null);
+    setAway((now) => !now);
+  }, [phone, task?.tone]);
 
   return (
     <BarContext.Provider value={bar}>
@@ -161,12 +168,20 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
           aria-current={plain ? 'page' : undefined}
           data-bar-cell="left"
           data-gone={phone || (narrow && power) || undefined}
+          data-way={way ? '' : undefined}
         >
+          {way ? <Link to={way.to} className="bar-way" aria-label={`${way.label}, open`} onClick={() => setOpen(null)} /> : null}
           <BarLine className="desktop-current-label" words={words} />
         </span>
         <BarDots
           picture={picture}
-          label={pill ? `${pill.label}${pill.percentage === undefined ? '' : `, ${Math.round(pill.percentage)}%`}` : ''}
+          label={
+            pill
+              ? `${pill.label}${pill.percentage === undefined ? '' : `, ${Math.round(pill.percentage)}%`}${phone || pill.tone !== 'running' ? '' : ', show the time'}`
+              : task && !phone
+                ? `${task.label}, show how far it is`
+                : ''
+          }
           gone={phone && open !== null}
           onPress={toClock}
         />
@@ -185,7 +200,7 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
                 {dark ? <IconSun key="sun" size={22} aria-hidden="true" /> : <IconMoon key="moon" size={22} aria-hidden="true" />}
               </button>
             ),
-            tasks: <BarTasks attention={attention} pill={pill} />,
+            tasks: <BarTasks attention={attention} pill={task} away={task !== pill} />,
             battery: battery ? (
               <BarTile
                 name="battery"

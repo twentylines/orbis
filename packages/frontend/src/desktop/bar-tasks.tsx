@@ -52,15 +52,24 @@ function BarTask({ task, name }: { task: TaskRecord; name: string }) {
   );
 }
 
-export function BarTasks({ attention, pill }: { attention: ReturnType<typeof useTaskAttention>; pill: TaskPill | null }) {
+export function BarTasks({
+  attention,
+  pill,
+  away,
+}: {
+  attention: ReturnType<typeof useTaskAttention>;
+  pill: TaskPill | null;
+  /** The dots show the time instead of it. */
+  away: boolean;
+}) {
   const { setOpen, phone } = useBar();
   const { tasks: records, names, groups } = useDesktopActivity();
   const { tasks, alerts, activeTasks, pendingRequests, attentionState, attentionStatus } = attention;
   const running = records.find(taskIsActive);
   const system = groups.find(({ kind }) => kind !== 'app');
-  const saves = !running && system?.kind === 'backup';
+  const goes = pill && (phone || (!running && system?.kind === 'backup')) ? pill.to : '/tasks';
   const recent = running ? [running] : [...records].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, phone ? 1 : 2);
-  const count = pendingRequests || alerts;
+  const count = pendingRequests || alerts || (away && pill?.percentage === undefined ? activeTasks : 0);
   const share = pill?.tone === 'running' && pill.percentage !== undefined ? Math.round(pill.percentage) : undefined;
   return (
     <BarTile
@@ -69,6 +78,8 @@ export function BarTasks({ attention, pill }: { attention: ReturnType<typeof use
       icon={
         attentionState === 'unavailable' || tasks.isError ? (
           <IconAlertTriangle size={22} className="bar-warning" aria-hidden="true" />
+        ) : away && share !== undefined ? (
+          <span className="bar-away">{share}%</span>
         ) : (
           <IconActivity size={22} aria-hidden="true" />
         )
@@ -98,7 +109,7 @@ export function BarTasks({ attention, pill }: { attention: ReturnType<typeof use
           <span>No tasks yet</span>
         </span>
       )}
-      {share === undefined ? null : (
+      {away || share === undefined ? null : (
         <span className="bar-share">
           {share}
           <small>%</small>
@@ -111,8 +122,8 @@ export function BarTasks({ attention, pill }: { attention: ReturnType<typeof use
             Retry
           </button>
         ) : null}
-        <Link to={saves ? '/settings?tab=backups#setting-memory-lane' : '/tasks'} className="bar-action" onClick={() => setOpen(null)}>
-          {saves ? 'Open' : 'View all'}
+        <Link to={goes} className="bar-action" onClick={() => setOpen(null)}>
+          {goes === '/tasks' ? 'View all' : 'Open'}
         </Link>
       </span>
     </BarTile>

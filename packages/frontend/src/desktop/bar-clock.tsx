@@ -156,7 +156,7 @@ export function ClockDots() {
           picture={pill ? pictureOf(pill) : null}
           label={pill ? `${pill.label}${pill.percentage === undefined ? '' : `, ${Math.round(pill.percentage)}%`}` : ''}
           gone={false}
-          onPress={() => (pill ? void navigate('/tasks') : setOpen((now) => (now ? null : 'clock')))}
+          onPress={() => (pill ? void navigate(pill.to) : setOpen((now) => (now ? null : 'clock')))}
         />
       </span>
     </BarContext>

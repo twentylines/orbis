@@ -4,6 +4,9 @@ import { frameSeconds, Spring } from './spring';
 type Cell = { width: Spring; seen: Spring; at: 'left' | 'right'; natural: number };
 type Region = (left: number, right: number, aim: { left: number; right: number }) => void;
 
+/** Half of what the time in the middle needs. */
+const clockRoom = 92;
+
 const spring = () => new Spring(0, 300, 23);
 
 /**
@@ -75,6 +78,8 @@ export function createBarMotion(bar: HTMLElement, region: Region) {
     const nodes = [...bar.querySelectorAll<HTMLElement>('[data-bar-cell]')];
     for (const node of cells.keys()) if (!nodes.includes(node)) cells.delete(node);
     settle();
+    // Something is open, and it needs the room more.
+    bar.style.setProperty('--bar-free', '0px');
     const { paddingLeft, paddingRight, borderLeftWidth } = getComputedStyle(bar);
     const inset = Number.parseFloat(borderLeftWidth) || 0;
     room = {
@@ -82,6 +87,19 @@ export function createBarMotion(bar: HTMLElement, region: Region) {
       start: (Number.parseFloat(paddingLeft) || 0) + inset,
       end: bar.offsetWidth - (Number.parseFloat(paddingRight) || 0) - inset,
     };
+    const grows = nodes.find((node) => node.querySelector('[data-news]'));
+    if (grows && !bar.hasAttribute('data-open')) {
+      let start = room.start;
+      let end = room.end;
+      for (const node of nodes) {
+        if (node === grows || node.hasAttribute('data-gone')) continue;
+        if (node.dataset.barCell === 'left') start += node.getBoundingClientRect().width;
+        else end -= node.getBoundingClientRect().width;
+      }
+      // For a question the time steps aside. While the assistant works it stays in the middle.
+      const from = grows.querySelector('[data-news="waiting"]') ? start + clockRoom * 2 : bar.offsetWidth / 2 + clockRoom;
+      bar.style.setProperty('--bar-free', `${Math.max(0, Math.floor(end - from))}px`);
+    }
     let moves = false;
     for (const node of nodes) {
       const gone = node.hasAttribute('data-gone');

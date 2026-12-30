@@ -86,6 +86,30 @@
 .desktop-system-bar .desktop-brand[data-short] + .desktop-current {
   padding-inline-start: 0;
 }
+/* A task that runs is a button like the others, and leads to it. */
+.desktop-system-bar .desktop-brand + .desktop-current[data-way] {
+  padding-inline: 14px;
+}
+.bar-way {
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+  background: var(--bar-fill);
+  transition: background 160ms;
+  animation: bar-say 240ms ease-out;
+}
+.bar-way:hover {
+  background: rgb(255 255 255 / 14%);
+}
+.bar-way ~ * {
+  pointer-events: none;
+}
+.bar-away {
+  padding-inline: 12px;
+  font-size: 1rem;
+  font-weight: 680;
+  font-variant-numeric: tabular-nums;
+}
 .desktop-system-bar .desktop-current-label {
   position: relative;
   display: block;
@@ -380,10 +404,27 @@
   display: block;
   transition: opacity 140ms;
 }
+@media (min-width: 901px) {
+  /* What the assistant says is never cut while there is room beside the time. --bar-free comes from bar-motion.ts. */
+  .desktop-system-bar:not([data-moving]) [data-bar-cell]:not([data-small]) .desktop-search-trigger[data-news] {
+    width: max-content;
+    min-width: clamp(236px, 17vw, 320px);
+    max-width: max(clamp(236px, 17vw, 320px), var(--bar-free, 0px) - var(--bar-gap));
+  }
+}
+.desktop-system-bar .desktop-search-trigger > span:not(.ask-mark) {
+  animation: bar-say 240ms ease-out;
+}
+@keyframes bar-say {
+  from {
+    opacity: 0;
+  }
+}
 .desktop-system-bar .desktop-search-trigger[data-news] > kbd {
   display: none;
 }
 .desktop-system-bar .desktop-search-trigger > span:not(.ask-mark) {
+  max-width: none;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
