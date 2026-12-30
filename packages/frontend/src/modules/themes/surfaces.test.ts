@@ -86,6 +86,7 @@ const surfaces: Record<string, Surface> = {
   'modules/ask/ask-ring.tsx': { unseen: 'The light around the field in the bar of Orbis.' },
   'modules/ask/ask-view.tsx': { parts: ['chat.note'] },
   'modules/ask/ask-whole.tsx': { inside: 'modules/themes/templates/page-arrangement.tsx' },
+  'modules/ask/use-ask-files.ts': { unseen: 'Redraws a picture for the upload.' },
   'modules/auth/components/passkey-sign-in.tsx': { inside: 'components/layouts/auth/layout.tsx' },
   'modules/dashboard/components/host-device-history.tsx': { unseen: 'The value of a chart at the pointer, in the colours of the theme.' },
   'modules/dashboard/home/editor/home-editor.tsx': { parts: ['button', 'notice', 'gallery.title'] },
