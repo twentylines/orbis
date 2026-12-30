@@ -247,6 +247,9 @@ export function AskBarLayer({
   const news = open ? undefined : asked ? call : view !== 'chat' || !ask.isLoaded ? undefined : working ? (step ?? 'Working on it') : 'Answer ready';
   const isWorking = working && asked === undefined;
   useEffect(() => onNews(news ? { text: news, working: isWorking, answer } : undefined), [news, isWorking, answer, onNews]);
+  // The field closes into what it says then, and opens out of what it said before.
+  const told = useRef(news);
+  if (!open) told.current = news;
   const { user } = useAppContext();
   const looked = open && view === 'chat' ? ask.current : null;
   useEffect(() => {
@@ -686,9 +689,9 @@ export function AskBarLayer({
   if (!shown || !place)
     return (
       <>
+        {smallRing}
         {watchers}
         {removal}
-        {smallRing}
         <AskCall field={trigger} asking={open ? none : waitingFor} onOpen={onOpen} onShow={setAsking} />
       </>
     );
@@ -914,7 +917,7 @@ export function AskBarLayer({
       onGone={() => setPicking(false)}
     />
   ) : null;
-  return createPortal(
+  const opened = createPortal(
     // biome-ignore lint/a11y/noStaticElementInteractions: It only notices that the focus or a press went elsewhere.
     <div
       ref={layer}
@@ -972,9 +975,11 @@ export function AskBarLayer({
         <span className="ask-glide" aria-hidden="true" />
         <AskRing {...(open ? ask.ring : undefined)} radius={place.radius} />
         <span className="ask-rest" aria-hidden="true">
-          <IconSearch size={20} />
-          {field.label === null ? null : <span>{ask.ai ? 'Search or ask' : 'Search'}</span>}
-          {place.inside && field.label !== null ? <kbd>⌘/Ctrl K</kbd> : null}
+          {told.current ? <AskMark size={20} lit={working} /> : <IconSearch size={20} />}
+          {field.label === null ? null : (
+            <span data-says={told.current ? '' : undefined}>{told.current ?? (ask.ai ? 'Search or ask' : 'Search')}</span>
+          )}
+          {place.inside && field.label !== null && !told.current ? <kbd>⌘/Ctrl K</kbd> : null}
         </span>
         <span className="ask-bar-mark" data-new={!mark.seen || undefined}>
           <AskMark size={mark.size} lit={ask.lit} />
@@ -991,11 +996,17 @@ export function AskBarLayer({
       </search>
       {panelBody}
       {modelMenu}
-      {smallRing}
       <output className="visually-hidden" aria-live="polite">
         {said}
       </output>
     </div>,
     document.body,
+  );
+  // The small ring keeps its place here, or it would start again when the field has closed.
+  return (
+    <>
+      {smallRing}
+      {opened}
+    </>
   );
 }

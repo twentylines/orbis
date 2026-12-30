@@ -62,6 +62,9 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
   const words = power ? address : pill ? pillWords(pill) : connected ? [{ text: page }] : [{ text: connection.label }];
   const plain = !power && !pill && connected;
   const way = power ? null : pill;
+  // It fades away with the words that stood on it.
+  const led = useRef(way);
+  if (way) led.current = way;
   const waits = attention.pendingRequests || attention.alerts;
   const gone = {
     mode: phone || power,
@@ -170,7 +173,16 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
           data-gone={phone || (narrow && power) || undefined}
           data-way={way ? '' : undefined}
         >
-          {way ? <Link to={way.to} className="bar-way" aria-label={`${way.label}, open`} onClick={() => setOpen(null)} /> : null}
+          {led.current ? (
+            <Link
+              to={led.current.to}
+              className="bar-way"
+              data-away={way ? undefined : ''}
+              inert={way === null || undefined}
+              aria-label={`${led.current.label}, open`}
+              onClick={() => setOpen(null)}
+            />
+          ) : null}
           <BarLine className="desktop-current-label" words={words} />
         </span>
         <BarDots

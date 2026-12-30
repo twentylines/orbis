@@ -60,6 +60,7 @@ export class DotDisplay {
   private flow = 0;
   private flight: { from: number; began: number } | undefined;
   private ink = '#f5f8f2';
+  private filledTo: number | undefined;
   private readonly travel = new DotTravel();
   /** The text that stands there, and its first column. */
   private written: { rows: readonly string[]; first: number } | undefined;
@@ -130,6 +131,10 @@ export class DotDisplay {
     const closes = parting?.at.target === 0 ? parting : undefined;
     if (picture.weather) this.sky = { ...picture.weather, from: first - 2, to: first + across + 2 };
     const end = mix(this.aim.left, this.aim.right, fill);
+    // How far a task is moves on dot by dot.
+    const reached = this.filledTo ?? this.aim.left;
+    this.filledTo = fill > 0 ? end : undefined;
+    const goesOn = (column: number) => 0.45 * clamp((this.start + column * pitch - reached) / Math.max(1, Math.abs(end - reached)));
     const lit = now || same || parting || !across ? [] : this.litDots();
     // Where a letter only changes, what stays the same stands still.
     const stays = before[0]?.length === drawn?.join('').length && before[1] === String(first);
@@ -160,9 +165,9 @@ export class DotDisplay {
         this.target[at] = light;
         const away = picture.drawn ? inside * 0.028 : Math.abs(inside - across / 2) * 0.007;
         const fresh = parting && !closes ? Math.max(0, parting.first + parting.count - column) * 0.0028 : Math.max(0, away);
-        this.wait[at] = now || !light || same ? 0 : fresh + Math.abs(row - 3) * 0.008;
+        this.wait[at] = now || !light ? 0 : light === filled ? goesOn(column) : same ? 0 : fresh + Math.abs(row - 3) * 0.008;
       }
-    if (goals.length) this.travelTo(lit, goals);
+    if (goals.length) this.travelTo(lit, goals, before[0] === drawn?.join('') && before[1] !== String(first));
     if (now) {
       this.value.set(this.target);
       this.speed.fill(0);
@@ -204,7 +209,7 @@ export class DotDisplay {
     if (!goesOn) this.travel.begin(left, []);
   }
 
-  private travelTo(lit: (LitDot & { cell?: number })[], goals: DotGoal[]) {
+  private travelTo(lit: (LitDot & { cell?: number })[], goals: DotGoal[], slides: boolean) {
     const going = new Set(goals.map(({ cell }) => cell));
     const from = lit.filter(({ cell }) => cell === undefined || going.has(cell) || !this.target[cell]);
     for (const { cell } of from)
@@ -214,7 +219,7 @@ export class DotDisplay {
       }
     if (!from.length) return;
     for (const { cell } of goals) this.wait[cell] = Number.POSITIVE_INFINITY;
-    this.travel.begin(from, goals);
+    this.travel.begin(from, goals, slides);
   }
 
   /** Lets a longer text open in front of the one it ends with, or close again. */
@@ -320,7 +325,7 @@ export class DotDisplay {
       this.travel.step(seconds, (cell) => {
         this.wait[cell] = 0;
         this.value[cell] = this.target[cell] ?? 0;
-        this.speed[cell] = 5;
+        this.speed[cell] = 0;
       });
     }
     const { parting } = this;

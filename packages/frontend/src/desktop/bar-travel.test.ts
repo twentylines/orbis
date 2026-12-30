@@ -20,7 +20,6 @@ test('every place of the next picture gets its dot once, whether there are too f
       Array.from({ length: from }, (_, index) => dot(index * 6)),
       Array.from({ length: to }, (_, index) => goal(index * 6 + 30, index)),
     );
-    expect(travel.now()).toHaveLength(Math.max(from, to));
     expect(run(travel)).toEqual(Array.from({ length: to }, (_, index) => index));
     expect(travel.busy).toBe(false);
   }
@@ -28,13 +27,13 @@ test('every place of the next picture gets its dot once, whether there are too f
 
 test('a dot starts where it stands and is on its way in between', () => {
   const travel = new DotTravel();
-  travel.begin([dot(0)], [goal(60, 5)]);
+  travel.begin([dot(0)], [goal(12, 5)]);
   expect(travel.now()[0]).toMatchObject({ x: 0, y: 0, light: 1 });
   expect(travel.heads(5)).toBe(true);
-  travel.step(0.3, () => undefined);
+  travel.step(0.17, () => undefined);
   const [now] = travel.now();
-  expect(now?.x).toBeGreaterThan(5);
-  expect(now?.x).toBeLessThan(65);
+  expect(now?.x).toBeGreaterThan(1);
+  expect(now?.x).toBeLessThan(11);
 });
 
 test('without a next picture the dots go out where they are', () => {
@@ -44,4 +43,19 @@ test('without a next picture the dots go out where they are', () => {
   expect(travel.now().map(({ x }) => x)).toEqual([6, 12]);
   expect(travel.now()[0]?.light).toBeLessThan(1);
   expect(run(travel)).toEqual([]);
+});
+
+test('a dot never crosses the picture: far away one goes out and another lights up', () => {
+  const travel = new DotTravel();
+  travel.begin([dot(0)], [goal(200, 1)]);
+  travel.step(0.15, () => undefined);
+  expect(travel.now().map(({ x }) => x)).toEqual([200, 0]);
+});
+
+test('the same picture in another place moves as a whole', () => {
+  const travel = new DotTravel();
+  travel.begin([dot(0), dot(6)], [goal(120, 1), goal(126, 2)], true);
+  travel.step(0.2, () => undefined);
+  const [one, other] = travel.now();
+  expect((other?.x ?? 0) - (one?.x ?? 0)).toBeCloseTo(6);
 });

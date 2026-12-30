@@ -69,17 +69,20 @@
   translate: calc(var(--ask-left, 0) * var(--field-icon) * -0.5);
   pointer-events: none;
 }
-.ask-rest > svg {
+.ask-rest > :is(svg, .ask-mark) {
   position: absolute;
   left: var(--field-icon);
 }
-.ask-rest > span {
+.ask-rest > span:not(.ask-mark) {
   position: absolute;
   left: var(--field-label);
   color: var(--orbis-chrome-muted, rgb(244 249 244 / 75%));
   font-size: 0.875rem;
   line-height: 1.25;
   white-space: nowrap;
+}
+.ask-rest > span[data-says] {
+  color: var(--desktop-chrome-ink);
 }
 .ask-rest > kbd {
   position: absolute;
@@ -499,10 +502,10 @@
   .ask-rest {
     right: 0;
   }
-  .ask-rest > svg {
+  .ask-rest > :is(svg, .ask-mark) {
     left: 12px;
   }
-  .ask-rest > span {
+  .ask-rest > span:not(.ask-mark) {
     left: 44px;
     font-size: 1rem;
   }

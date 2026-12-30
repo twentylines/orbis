@@ -95,14 +95,23 @@
   inset: 0;
   border-radius: 12px;
   background: var(--bar-fill);
-  transition: background 160ms;
+  transition:
+    background 160ms,
+    opacity 260ms;
   animation: bar-say 240ms ease-out;
+}
+.bar-way[data-away] {
+  opacity: 0;
 }
 .bar-way:hover {
   background: rgb(255 255 255 / 14%);
 }
 .bar-way ~ * {
   pointer-events: none;
+}
+.bar-tile-button > svg,
+.bar-away {
+  animation: bar-say 240ms ease-out;
 }
 .bar-away {
   padding-inline: 12px;
@@ -410,6 +419,11 @@
     width: max-content;
     min-width: clamp(236px, 17vw, 320px);
     max-width: max(clamp(236px, 17vw, 320px), var(--bar-free, 0px) - var(--bar-gap));
+  }
+  .desktop-system-bar .desktop-search-trigger[data-news] > span:not(.ask-mark) {
+    flex: 1 1 auto;
+    /* Letters measure a hair wider than the room that was made for them. */
+    padding-inline-end: 2px;
   }
 }
 .desktop-system-bar .desktop-search-trigger > span:not(.ask-mark) {

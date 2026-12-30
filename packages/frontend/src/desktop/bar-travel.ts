@@ -4,13 +4,33 @@ import { clamp, mix, smooth } from './spring';
 export type LitDot = { x: number; y: number; light: number };
 /** The place a dot gets, and which one of the display it is. */
 export type DotGoal = { x: number; y: number; cell: number };
-type Trip = { from: LitDot; to: DotGoal | undefined; wait: number; lasts: number; bow: number; at: number };
+type Trip = { from: LitDot; to: DotGoal | undefined; wait: number; lasts: number; at: number };
 
-const sweep = 0.2;
+/** Dots only glide to a place this close. Further away one goes out and another lights up. */
+const reach = 20;
+const sweep = 0.07;
 const byColumn = (one: { x: number; y: number }, other: { x: number; y: number }) => one.x - other.x || one.y - other.y;
-const chance = (seed: number) => ((seed * 7919) % 101) / 101;
 
-/** The dots of one picture on their way to the next one. Where there are too few they split up, where there are too many they meet. */
+/** The nearest pairs first, so that every dot goes the shortest way. */
+function nearest(from: LitDot[], to: DotGoal[]) {
+  const pairs: { dot: number; goal: number; away: number }[] = [];
+  for (const [goal, { x, y }] of to.entries())
+    for (const [dot, one] of from.entries()) {
+      const away = Math.abs(one.x - x) > reach ? Number.POSITIVE_INFINITY : Math.hypot(one.x - x, one.y - y);
+      if (away <= reach) pairs.push({ dot, goal, away });
+    }
+  pairs.sort((one, other) => one.away - other.away);
+  const dots = new Set<number>();
+  const starts = new Map<number, LitDot>();
+  for (const { dot, goal } of pairs) {
+    if (dots.has(dot) || starts.has(goal)) continue;
+    dots.add(dot);
+    starts.set(goal, from[dot] as LitDot);
+  }
+  return { starts, left: from.filter((_, dot) => !dots.has(dot)) };
+}
+
+/** The dots of one picture on their way to the next one. */
 export class DotTravel {
   private trips: Trip[] = [];
   private cells = new Set<number>();
@@ -23,26 +43,29 @@ export class DotTravel {
     return this.cells.has(cell);
   }
 
-  begin(from: LitDot[], to: DotGoal[]) {
+  /** `slides` is for the same picture in another place, which moves as a whole. */
+  begin(from: LitDot[], to: DotGoal[], slides = false) {
     from.sort(byColumn);
     to.sort(byColumn);
-    const count = Math.max(from.length, to.length);
+    this.cells = new Set(to.map(({ cell }) => cell));
+    if (slides && from.length === to.length) {
+      this.trips = from.map((dot, index) => ({ from: dot, to: to[index], wait: 0, lasts: 0.42, at: 0 }));
+      return;
+    }
+    const { starts, left } = nearest(from, to);
     const first = Math.min(from[0]?.x ?? 0, to[0]?.x ?? 0);
     const across = Math.max(1, (from.at(-1)?.x ?? 0) - first, (to.at(-1)?.x ?? 0) - first);
-    this.cells = new Set(to.map(({ cell }) => cell));
-    this.trips = Array.from({ length: from.length ? count : 0 }, (_, index) => {
-      const start = from[Math.floor((index * from.length) / count)] as LitDot;
-      const end = to[Math.floor((index * to.length) / count)];
-      const away = end ? Math.hypot(end.x - start.x, end.y - start.y) : 0;
-      return {
-        from: start,
-        to: end,
-        wait: end ? sweep * ((start.x - first) / across) + 0.05 * chance(index + 3) : 0,
-        lasts: end ? 0.34 + 0.12 * chance(index + 11) + Math.min(0.2, away / 1400) : 0.16,
-        bow: (chance(index + 29) - 0.5) * Math.min(26, away * 0.5),
+    const wait = (x: number) => (sweep * (x - first)) / across;
+    this.trips = [
+      ...to.map((goal, index) => ({
+        from: starts.get(index) ?? { x: goal.x, y: goal.y, light: 0 },
+        to: goal,
+        wait: wait(goal.x),
+        lasts: 0.34,
         at: 0,
-      };
-    });
+      })),
+      ...left.map((dot) => ({ from: dot, to: undefined, wait: wait(dot.x), lasts: 0.2, at: 0 })),
+    ];
   }
 
   clear() {
@@ -77,16 +100,9 @@ export class DotTravel {
     }
   }
 
-  private place({ from, to, wait, lasts, bow, at }: Trip, brightness: number): LitDot {
-    const gone = clamp((at - wait) / lasts);
-    if (!to) return { ...from, light: from.light * (1 - gone) };
-    const way = smooth(0, 1, gone);
-    const swing = Math.sin(gone * Math.PI);
-    const across = Math.max(1, Math.hypot(to.x - from.x, to.y - from.y));
-    return {
-      x: mix(from.x, to.x, way) - ((to.y - from.y) / across) * bow * swing,
-      y: mix(from.y, to.y, way) + ((to.x - from.x) / across) * bow * swing,
-      light: mix(from.light, brightness, way) * (1 - 0.3 * swing),
-    };
+  private place({ from, to, wait, lasts, at }: Trip, brightness: number): LitDot {
+    const way = smooth(0, 1, clamp((at - wait) / lasts));
+    if (!to) return { ...from, light: from.light * (1 - way) };
+    return { x: mix(from.x, to.x, way), y: mix(from.y, to.y, way), light: mix(from.light, brightness, way) };
   }
 }
