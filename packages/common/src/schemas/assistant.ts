@@ -116,6 +116,24 @@ export type AssistantView = {
   /** Its kind is known and its numbers are still being read. It takes its room already. */
   isPending?: true;
 };
+export type AssistantFile = { id: string; name: string; size: number; kind: 'image' | 'text' | 'document' | 'archive' | 'other' };
+/** Something the person gave along with a question. */
+export type AssistantUpload = AssistantFile & { type: 'upload' };
+/** Something the assistant made for the person to save. It changes in place while it is being made. */
+export type AssistantDownload = AssistantFile & {
+  type: 'download';
+  state: 'making' | 'ready' | 'failed' | 'gone';
+  /** How many files an archive holds. */
+  files?: number;
+  /** 0 to 1, where the size is known before. */
+  progress?: number;
+  /** Where it comes from, by name. */
+  subject?: { name: string; app?: string };
+  server?: { id: string; name: string };
+  problem?: string;
+  at: number;
+};
+export const assistantUploads = { most: 10, bytes: 100 * 1024 * 1024 } as const;
 export type AssistantPart =
   | { type: 'text'; text: string }
   | AssistantLook
@@ -124,11 +142,13 @@ export type AssistantPart =
   | AssistantRequest
   | AssistantSteps
   | AssistantCompaction
-  | AssistantView;
+  | AssistantView
+  | AssistantUpload
+  | AssistantDownload;
 /** How full the memory of the model is, in tokens. `isEstimate` as long as the AI tool has not said it itself. */
 export type AssistantContext = { used: number; size: number; compactsAt: number; isEstimate?: boolean };
 /** Written while an answer was still running. It is sent by itself when that answer ends. */
-export type AssistantQueued = { id: string; text: string; at: number };
+export type AssistantQueued = { id: string; text: string; at: number; files?: AssistantFile[] };
 export type AssistantMessage = {
   id: string;
   role: 'person' | 'assistant';
