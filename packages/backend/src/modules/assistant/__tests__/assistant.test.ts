@@ -1,3 +1,4 @@
+import { AssistantAttachmentsController } from '../assistant-attachments.controller';
 import * as wallpaperSearch from '../../desktop-preferences/wallpaper-search';
 import * as transport from '../../cluster/cluster-transport';
 import { deliverPacket, joinCluster } from '../../cluster/cluster.fixture';
@@ -414,7 +415,15 @@ beforeEach(async () => {
   const cache = mock<CacheService>();
   cache.get.mockImplementation((key) => (key === 'session:browser' ? '3' : undefined));
   const module = await Test.createTestingModule({
-    controllers: [AssistantToolsController, McpController, AssistantController, Health, DashboardRoutes, WidgetsController],
+    controllers: [
+      AssistantAttachmentsController,
+      AssistantToolsController,
+      McpController,
+      AssistantController,
+      Health,
+      DashboardRoutes,
+      WidgetsController,
+    ],
     providers: [
       {
         provide: MarketplaceService,
@@ -474,7 +483,7 @@ beforeEach(async () => {
   const middleware = new AuthMiddleware(cache, config, users);
   app.use(async (request: Request, response: Response, next: NextFunction) => {
     if (request.cookies.session) {
-      Object.assign(request, { user, authMethod: 'session', dashboardSessionId: 'browser' });
+      Object.assign(request, { user, authMethod: 'session', dashboardSessionId: request.cookies.session });
       return next();
     }
     await middleware.use(request, response, next);
@@ -3679,4 +3688,48 @@ it('answers from Core without a provider, keeps history private to this user and
   await ask('Which apps are running?', id);
   await ended(id);
   expect(questions).toHaveLength(2);
+});
+
+it('streams an upload, accepts a file alone and serves only a ticketed range', async () => {
+  await enable();
+  const name = 'Résumé.txt';
+  const origin = base.slice(0, -4);
+  const upload = await fetch(base + '/assistant/files?name=' + encodeURIComponent(name), {
+    method: 'POST',
+    headers: { ...session, origin, 'content-type': 'application/octet-stream' },
+    body: 'hello',
+  });
+  expect(upload.status).toBe(201);
+  const file = (await upload.json()) as { id: string };
+  expect(file).toMatchObject({ kind: 'text', name, size: 5 });
+  const url = '/files/' + file.id;
+  expect((await send('GET', url + '/picture')).status).toBe(404);
+  const sid = '659528cf-ada2-4c9e-b04d-d9f74efbd962';
+  const open = await send('POST', url + '/open', undefined, { cookie: 'session=' + sid });
+  const cookie = open.headers.get('set-cookie')?.split(';')[0] ?? '';
+  const address = origin + ((await open.json()) as { url: string }).url;
+  expect((await fetch(address)).status).toBe(404);
+  const cache = app.get(CacheService);
+  vi.mocked(cache.get).mockImplementation((key) =>
+    key === 'session:' + sid
+      ? '3'
+      : key === 'browser-session:' + sid
+        ? JSON.stringify({ origin, digest: 'a'.repeat(64), expiresAt: Date.now() + 10000 })
+        : undefined,
+  );
+  const range = await fetch(address, { headers: { cookie, range: 'bytes=1-3' } });
+  expect(range.status).toBe(206);
+  expect(range.headers.get('content-range')).toBe('bytes 1-3/5');
+  expect(await range.text()).toBe('ell');
+  const sent = await send('POST', '/messages', { text: '', program: 'claude:anna', files: [file.id] });
+  expect(sent.status).toBe(201);
+  const conversation = (await sent.json()) as AssistantConversation;
+  expect(conversation.messages[0]?.parts).toEqual([
+    { type: 'upload', ...file },
+    { type: 'text', text: '' },
+  ]);
+  await ended(conversation.id);
+  expect((await send('DELETE', url)).status).toBe(404);
+  await send('DELETE', '/conversations/' + conversation.id);
+  expect((await send('POST', url + '/open')).status).toBe(404);
 });

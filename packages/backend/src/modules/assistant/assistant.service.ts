@@ -1,3 +1,4 @@
+import { Attachments } from './assistant-attachments';
 import { instantAnswer } from './assistant-instant';
 import { FirstSetup, setupTarget } from './assistant-setup';
 import { Optional } from '@nestjs/common';
@@ -134,6 +135,7 @@ function cancelRun(run: Run) {
 }
 
 type Asked = {
+  files?: string[];
   mode?: AssistantMode;
   model?: string;
   effort?: string;
@@ -150,6 +152,11 @@ export class AssistantService implements OnModuleDestroy {
   private readonly setup = new FirstSetup();
   private readonly covered = new WeakSet<Suggestion>();
   private readonly sessions = new WeakMap<SavedConversation, DashboardSession>();
+  readonly files = new Attachments(() => this.config.get('directories').dataDir);
+  private readonly cleanup = setInterval(
+    () => void this.files.clean().catch(() => this.logger.warn('Could not clean up assistant files.')),
+    3600000,
+  ).unref();
   private readonly store: AssistantStore;
   private readonly runner: AssistantRunner;
   private readonly rollout: AssistantRollout;
@@ -196,6 +203,7 @@ export class AssistantService implements OnModuleDestroy {
   }
 
   async onModuleDestroy() {
+    clearInterval(this.cleanup);
     await this.end();
   }
 
@@ -232,6 +240,7 @@ export class AssistantService implements OnModuleDestroy {
     this.unanswered.clear();
     this.claims.clear();
     await Promise.all(open.map((id) => this.store.settled(id)));
+    await this.files.clear();
     this.encryption.clearKeys();
   }
 
@@ -736,6 +745,15 @@ export class AssistantService implements OnModuleDestroy {
       conversation.secrets ??= new Secrets();
       await this.currentMode(conversation);
       this.settle(conversation, (await this.store.settings()).era);
+      for (const message of conversation.messages)
+        for (const part of message.parts) {
+          if (part.type !== 'download') continue;
+          if (part.state === 'making' && this.runs.get(id)?.message !== message) {
+            part.state = 'failed';
+            part.problem = 'Orbis restarted before this file was ready.';
+          }
+          if (part.state === 'ready' && !(await this.files.find(userId, part.id, id).catch(() => null))) part.state = 'gone';
+        }
       const release = protectOutput((text) => conversation.secrets?.mask(text, true) ?? text);
       try {
         return await work(conversation);
@@ -834,6 +852,7 @@ export class AssistantService implements OnModuleDestroy {
       this.held.delete(id);
       this.unanswered.delete(id);
       await this.store.remove(id);
+      await this.files.clean(id);
     });
   }
 
@@ -931,6 +950,7 @@ export class AssistantService implements OnModuleDestroy {
       }
       if (!this.waiting.has(key)) throw new ConflictException('The answer stopped. Send this message separately.');
       if (!run && !Object.keys(current.suggestions).length && !currentUpdate()) return this.queued(userId, id, key, port, true, true);
+      if (item.files?.length) throw new ConflictException('Messages with files wait for the current answer to finish.');
       if (!run?.steer || run !== original || !this.steerable(run))
         throw new ConflictException('Wait for the current step to finish. The message is still queued.');
       if (current.queuedChoices?.[key]?.program !== run.program) throw new ConflictException('This message is queued for another AI program.');
@@ -991,6 +1011,7 @@ export class AssistantService implements OnModuleDestroy {
       if (!send) {
         this.dequeue(current, key);
         await this.save(current);
+        await this.files.release(userId, id, item.files ?? []);
         return this.visible(current);
       }
       if (!choice) throw new ConflictException('Choose an AI program first.');
@@ -1039,12 +1060,13 @@ export class AssistantService implements OnModuleDestroy {
 
   async ask(
     userId: number,
-    { conversation: id, program, text, mode, model = 'default', effort = 'default', speed, context }: Asked,
+    { conversation: id, program, text, files: ids, mode, model = 'default', effort = 'default', speed, context }: Asked,
     port = 3000,
     options: { dashboard?: DashboardSession; manual?: boolean; queued?: string; automatic?: boolean } = {},
   ): Promise<AssistantConversation> {
     const era = this.era;
     await this.requireEnabled();
+    if (!text.trim() && !ids?.length && !options.manual && !options.queued) throw new BadRequestException('Write a message or choose a file.');
     const kind = program.split(':')[0] ?? '';
     const known = Object.hasOwn(programs, kind) ? programs[kind] : undefined;
     const { [kind]: chosen } = (await this.store.settings()).chosen;
@@ -1062,7 +1084,12 @@ export class AssistantService implements OnModuleDestroy {
         current.queued ??= [];
         if (current.queued.length >= 5) throw new ConflictException('Five messages are waiting. Take one back first.');
         const key = randomUUID();
-        current.queued.push({ id: key, text: current.secrets?.capture(text) ?? text, at: Date.now() });
+        const files = ids?.length ? await this.files.claim(userId, id, ids) : undefined;
+        if (run !== this.runs.get(id) || run.message.state !== 'running' || current.queued.length >= 5) {
+          await this.files.release(userId, id, files ?? []);
+          throw new ConflictException('The queue changed. Send the message again.');
+        }
+        current.queued.push({ id: key, ...(files && { files }), text: current.secrets?.capture(text) ?? text, at: Date.now() });
         current.queuedChoices ??= {};
         current.queuedChoices[key] = asChoice({ program, model, effort, speed });
         this.waiting.add(key);
@@ -1095,6 +1122,16 @@ export class AssistantService implements OnModuleDestroy {
           const choice = asChoice({ program, model, effort, speed });
           const prefs = await this.store.preferences(userId, (saved) => ({ ...saved, choice }));
           if (era !== this.era || this.runs.has(conversation.id)) throw new ConflictException('This changed meanwhile. Try again.');
+          const files = options.queued
+            ? conversation.queued?.find((item) => item.id === options.queued)?.files
+            : ids?.length
+              ? await this.files.claim(userId, conversation.id, ids)
+              : undefined;
+          if (era !== this.era || this.runs.has(conversation.id)) {
+            if (!options.queued) await this.files.release(userId, conversation.id, files ?? []);
+            throw new ConflictException('This changed meanwhile. Try again.');
+          }
+          if (fresh && !conversation.title) conversation.title = files?.[0]?.name ?? 'Files';
           if (options.queued) {
             if (!conversation.queued?.some((item) => item.id === options.queued) || (options.automatic && !this.waiting.has(options.queued)))
               throw new ConflictException('This message is no longer waiting.');
@@ -1108,7 +1145,12 @@ export class AssistantService implements OnModuleDestroy {
           conversation.choice = choice;
           const message: AssistantMessage = { id: randomUUID(), role: 'assistant', at: now, parts: [], state: 'running' };
           if (!options.manual)
-            conversation.messages.push({ id: options.queued ?? randomUUID(), role: 'person', at: now, parts: [{ type: 'text', text }] });
+            conversation.messages.push({
+              id: options.queued ?? randomUUID(),
+              role: 'person',
+              at: now,
+              parts: [...(files ?? []).map((file) => ({ type: 'upload' as const, ...file })), { type: 'text', text }],
+            });
           conversation.context = nextContext(conversation, windowSize(size));
           conversation.messages.push(message);
           conversation.updatedAt = now;
@@ -1161,7 +1203,14 @@ export class AssistantService implements OnModuleDestroy {
 
   private async forgetOldest(userId: number) {
     const old = (await this.store.list(userId, maximumConversations)).slice(maximumConversations);
-    await Promise.all(old.filter(({ id }) => !this.held.has(id)).map(({ id }) => this.store.remove(id)));
+    await Promise.all(
+      old
+        .filter(({ id }) => !this.held.has(id))
+        .map(async ({ id }) => {
+          await this.store.remove(id);
+          await this.files.clean(id);
+        }),
+    );
   }
 
   private conversationActive(id: string) {
@@ -1194,7 +1243,12 @@ export class AssistantService implements OnModuleDestroy {
       await this.save(conversation);
       if (conversation.messages.length === 2)
         pruning = this.forgetOldest(conversation.userId).catch((error) => this.logger.error('Could not remove old conversations', error));
-      if (!run.manual && !run.resuming && (await instantAnswer(conversation, asked, run.port, this.cluster, stop.signal).catch(() => false))) {
+      if (
+        !run.manual &&
+        !run.resuming &&
+        !conversation.messages.at(-2)?.parts.some((p) => p.type === 'upload') &&
+        (await instantAnswer(conversation, asked, run.port, this.cluster, stop.signal).catch(() => false))
+      ) {
         finished = true;
         return;
       }

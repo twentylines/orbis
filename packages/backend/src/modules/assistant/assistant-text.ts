@@ -170,6 +170,7 @@ export function turn({ role, parts }: AssistantMessage) {
   const text = parts
     .flatMap((part) => {
       if (part.type === 'compaction') return [];
+      if (part.type === 'upload' || part.type === 'download') return [JSON.stringify(part)];
       if (part.type === 'view') {
         const data = JSON.stringify({ ...part.view.values, ...part.view.lists }).slice(0, 320);
         return [hidePaths(`[View ${part.title.replace(/\s+/g, ' ')}: ${data}]`)];

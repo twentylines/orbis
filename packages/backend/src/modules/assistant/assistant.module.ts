@@ -1,3 +1,4 @@
+import { AssistantAttachmentsController } from './assistant-attachments.controller';
 import { APP_INTERCEPTOR } from '@nestjs/core';
 import { AssistantOverview } from './assistant-overview';
 import { ThemesModule } from '../themes/themes.module';
@@ -28,7 +29,7 @@ import { AssistantService } from './assistant.service';
     AgentAccessModule,
     SSEModule,
   ],
-  controllers: [AssistantController, AssistantToolsController],
+  controllers: [AssistantAttachmentsController, AssistantController, AssistantToolsController],
   providers: [AssistantService, AssistantOverview, { provide: APP_INTERCEPTOR, useExisting: AssistantOverview }],
   exports: [AssistantService],
 })

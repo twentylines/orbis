@@ -1,3 +1,4 @@
+import { assistantUploads } from '@runtipi/common/schemas/assistant';
 import { ClusterIngress } from '../cluster/cluster-peer.controller';
 import { Optional } from '@nestjs/common';
 import { AuthService } from '../auth/auth.service';
@@ -34,7 +35,8 @@ const selection = {
 class PrepareAssistantDto extends createArkDto(type(selection).onUndeclaredKey('reject'), { name: 'PrepareAssistantDto' }) {}
 const askSchema = type({
   ...selection,
-  text: type('string.trim').to('1 <= string <= 8000'),
+  text: type('string.trim').to('string <= 8000'),
+  'files?': type(UUID_V4).array().atMostLength(assistantUploads.most),
   'context?': type({ action: '1 <= string <= 300', 'app?': 'string <= 200', 'taskId?': 'string <= 128', 'page?': 'string <= 300' }),
 }).onUndeclaredKey('reject');
 class AskAssistantDto extends createArkDto(askSchema, { name: 'AskAssistantDto', input: true }) {}
