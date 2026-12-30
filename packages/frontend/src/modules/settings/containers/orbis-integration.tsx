@@ -21,7 +21,7 @@ import { useThemed } from '@/modules/themes/theme-box';
 import './orbis-integration.css';
 
 type Access = 'view' | 'manage' | 'full';
-type Right = 'publish-themes' | 'app-operations' | 'server-commands';
+type Right = 'publish-themes' | 'files' | 'app-operations' | 'server-commands';
 type AgentApp = {
   id: string;
   name: string;
@@ -47,6 +47,12 @@ const accessHints: Record<Access, string> = {
 const extras: { right: Right; field: string; label: string; hint: string; onlyFull?: true }[] = [
   { right: 'publish-themes', field: 'publishThemes', label: 'Publish themes', hint: 'Sends your own themes to the theme store.' },
   {
+    right: 'files',
+    field: 'files',
+    label: 'Read and download files',
+    hint: 'Reads files of apps and of this server, and hands them to you as a download. Files with secrets stay closed.',
+  },
+  {
     right: 'app-operations',
     field: 'appOperations',
     label: 'Work inside apps',
@@ -61,7 +67,7 @@ const extras: { right: Right; field: string; label: string; hint: string; onlyFu
     onlyFull: true,
   },
 ];
-const extrasOf = (access: Access) => (access === 'view' ? [] : extras.filter(({ onlyFull }) => !onlyFull || access === 'full'));
+const extrasOf = (access: Access) => extras.filter(({ right, onlyFull }) => (access === 'view' ? right === 'files' : !onlyFull || access === 'full'));
 const lifetimes = { 30: '30 days', 90: '90 days', 365: '1 year' } as const;
 
 const date = (value: number) => new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' });
@@ -341,7 +347,7 @@ export function OrbisIntegration() {
                 <strong>{app.name}</strong>
                 <small data-ended={!app.active || undefined}>{app.active ? `${accessLabels[app.access]}. ${appState(app)}` : appState(app)}</small>
               </div>
-              {app.active && app.access !== 'view' ? (
+              {app.active ? (
                 <Button type="button" aria-label={`Permissions of ${app.name}`} onClick={() => setManaging(app.id)}>
                   Permissions
                 </Button>

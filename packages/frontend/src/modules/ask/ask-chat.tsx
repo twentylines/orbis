@@ -12,6 +12,7 @@ import {
   IconDatabase,
   IconDownload,
   IconFileText,
+  IconFolder,
   IconLink,
   IconListCheck,
   IconPalette,
@@ -41,11 +42,13 @@ import { currentStep, Looks, Now } from './ask-activity';
 import { Plan, Request, Secret, secretsIn, withoutSecrets, type RequestAnswer } from './ask-agent';
 import { Compaction, Waiting } from './ask-context';
 import { AskSpinner } from './ask-doing';
+import { Download, SentFiles } from './ask-files';
 import { ApprovalPreview, hasPreview } from './ask-preview';
 import { AskView } from './ask-view';
 import { Written } from './views/pieces';
 import './ask-conversation.css';
 import { waitingIn } from './ask-waiting';
+import type { PickedFile } from './use-ask-files';
 import { type NameOf, phaseWords, type Seen, wasRepeated, wentWrong, withoutEmoji } from './ask-words';
 
 export type { NameOf };
@@ -58,6 +61,8 @@ type Given = (request: AssistantRequest, answer: RequestAnswer) => Promise<void>
 type Claim = (action: AssistantAction) => Promise<void>;
 
 const glyphs: [RegExp, Icon][] = [
+  [/download/, IconDownload],
+  [/file/, IconFolder],
   [/log/, IconFileText],
   [/backup|back_up|restore/, IconArchive],
   [/update/, IconDownload],
@@ -421,7 +426,10 @@ const Answer = memo(function Answer({
     parts.at(-1)?.type === 'view' ||
     stepOf(message) !== undefined ||
     waitingIn(message).length > 0 ||
-    parts.some((part) => (part.type === 'compaction' || part.type === 'action') && part.state === 'running');
+    parts.some(
+      (part) =>
+        ((part.type === 'compaction' || part.type === 'action') && part.state === 'running') || (part.type === 'download' && part.state === 'making'),
+    );
   const step = currentStep(message, nameOf);
   // An installation can go on after the answer that started it.
   const steps = running
@@ -470,7 +478,9 @@ const Answer = memo(function Answer({
           <Compaction key={index} {...block} />
         ) : block.type === 'view' ? (
           <AskView key={block.id} view={block} onReply={onReply} />
-        ) : block.type === 'draft' ? (
+        ) : block.type === 'download' ? (
+          <Download key={block.id} part={block} />
+        ) : block.type === 'upload' ? null : block.type === 'draft' ? (
           <AssistantDraft
             key={`${block.kind}:${block.id}`}
             draft={block}
@@ -525,10 +535,15 @@ function Asked({ text }: { text: string }) {
   return handed ? <Handed {...handed} /> : text;
 }
 
-const isHanded = (message: AssistantMessage | AssistantQueued | string) =>
-  typeof message !== 'string' &&
-  'role' in message &&
-  message.parts.some((part) => part.type === 'text' && readErrorQuestion(part.text) !== undefined);
+/** A question on its way to the server. */
+export type SentQuestion = { text: string; files: readonly PickedFile[] };
+const isKept = (message: AssistantMessage | AssistantQueued | SentQuestion): message is AssistantMessage | AssistantQueued => 'id' in message;
+const wordsIn = (message: AssistantMessage | AssistantQueued | SentQuestion) =>
+  'role' in message ? message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('') : message.text;
+const filesIn = (message: AssistantMessage | AssistantQueued | SentQuestion) =>
+  'role' in message ? message.parts.filter((part) => part.type === 'upload') : (message.files ?? []);
+const isHanded = (message: AssistantMessage | AssistantQueued | SentQuestion) =>
+  'role' in message && message.parts.some((part) => part.type === 'text' && readErrorQuestion(part.text) !== undefined);
 
 /** A question that waited goes to its place in the conversation once it was read, and the ones behind it close up. */
 function useJoining(messages: readonly AssistantMessage[], queued: readonly AssistantQueued[]) {
@@ -593,8 +608,7 @@ export function AskChat({
   running: boolean;
   /** Questions from this place on were just asked, so they come out of the bar. */
   from: number;
-  /** A question on its way to the server. */
-  sent?: string;
+  sent?: SentQuestion;
   deciding: ReadonlySet<string>;
   problem?: string;
   nameOf: NameOf;
@@ -633,31 +647,27 @@ export function AskChat({
     <div ref={chat} part="chat" className="ask-chat" role="log" aria-label="Conversation">
       {/* The place in the conversation is the key, so a question stays the same element when the server answers. */}
       {[...messages, ...queued, ...(sent ? [sent] : [])].map((message, index) => {
-        if (typeof message !== 'string' && 'role' in message && message.role === 'assistant')
+        if ('role' in message && message.role === 'assistant')
           return <Answer key={message.id} message={message} deciding={deciding} names={names} {...calls} />;
-        const waits = typeof message !== 'string' && 'text' in message ? message : undefined;
-        const isHeld = waits || (typeof message === 'string' && messages.at(-1)?.state === 'running');
+        const waits = isKept(message) && !('role' in message) ? message : undefined;
+        const isHeld = Boolean(waits) || (!isKept(message) && messages.at(-1)?.state === 'running');
+        const words = wordsIn(message);
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: Messages are only ever added at the end.
           <Fragment key={`message-${index}`}>
-            <div
-              part="chat.question"
-              className="ask-question"
-              data-error={isHanded(message) || undefined}
-              data-id={typeof message === 'string' ? undefined : message.id}
-              data-new={index >= from || undefined}
-              data-waits={isHeld ? '' : undefined}
-            >
-              <Asked
-                text={
-                  typeof message === 'string'
-                    ? message
-                    : 'role' in message
-                      ? message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('')
-                      : message.text
-                }
-              />
-            </div>
+            <SentFiles files={filesIn(message)} waits={isHeld} />
+            {words ? (
+              <div
+                part="chat.question"
+                className="ask-question"
+                data-error={isHanded(message) || undefined}
+                data-id={isKept(message) ? message.id : undefined}
+                data-new={index >= from || undefined}
+                data-waits={isHeld ? '' : undefined}
+              >
+                <Asked text={words} />
+              </div>
+            ) : null}
             {waits ? (
               <Waiting message={waits} runs={running} pending={deciding.has(waits.id)} onSend={onSend} onSteer={onSteer} onTakeBack={onTakeBack} />
             ) : null}

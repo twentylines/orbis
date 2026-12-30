@@ -36,9 +36,12 @@
 }
 .ask-compose {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto;
   align-items: end;
   gap: 8px;
+}
+.ask-compose > .ask-strip {
+  grid-column: 1 / -1;
 }
 .ask-compose textarea {
   field-sizing: content;

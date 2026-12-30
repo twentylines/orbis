@@ -63,7 +63,8 @@ it('connects an AI app, shows its key once and offers ready setup lines', async 
 it('removes an AI app only after a confirmation', async () => {
   request.mockImplementation(async (_url, init) => Response.json(init?.method === 'DELETE' ? { removed: true } : { apps: [app] }));
   show();
-  await userEvent.click(await screen.findByRole('button', { name: 'Remove Laptop' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Permissions of Laptop' }));
+  await userEvent.click(within(await screen.findByRole('dialog', { name: 'Laptop' })).getByRole('button', { name: 'Remove' }));
   expect(sent('DELETE')).toHaveLength(0);
   await userEvent.click(within(await screen.findByRole('dialog', { name: 'Remove Laptop?' })).getByRole('button', { name: 'Remove' }));
   await waitFor(() => expect(sent('DELETE').map(([url]) => url)).toEqual(['/api/agent-access/one']));
@@ -102,15 +103,18 @@ it('allows more only with the password and takes it back at once', async () => {
   ]);
 });
 
-it('offers work on the server only with full control', async () => {
-  request.mockImplementation(async () => Response.json({ apps: [{ ...app, access: 'manage' }] }));
+it.each([
+  ['view', ['Read and download files']],
+  ['manage', ['Publish themes', 'Read and download files']],
+])('offers work on the server only with full control, not with %s', async (access, offered) => {
+  request.mockImplementation(async () => Response.json({ apps: [{ ...app, access }] }));
   show();
   await userEvent.click(await screen.findByRole('button', { name: 'Permissions of Laptop' }));
   expect(
     within(await screen.findByRole('dialog'))
       .getAllByRole('switch')
-      .map((one) => one.getAttribute('id')?.split('-').slice(-2).join('-')),
-  ).toEqual(['publish-themes']);
+      .map((one) => (one as HTMLButtonElement).labels[0]?.textContent),
+  ).toEqual(offered);
 });
 
 it('names the server orbis in every setup', () => {

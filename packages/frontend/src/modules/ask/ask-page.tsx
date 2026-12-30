@@ -14,6 +14,7 @@ import { rememberFirst } from '@/modules/themes/first-address';
 import { openAssistant } from '../assistant/assistant-access';
 import { AskChat } from './ask-chat';
 import { contextShare, contextWords } from './ask-context';
+import { AskFileStrip, AttachGlyph, useFileDrop, useFilePicker } from './ask-files';
 import { choiceOf, effortName, modelsOf, modesFor, moved, nameOf, sameChoice } from './ask-models';
 import { askSections } from './ask-sections';
 import { lookAt, onQuestion, takeWish } from './ask-window';
@@ -217,7 +218,7 @@ function Conversation({ ask }: { ask: Ask }) {
             messages={ask.messages}
             queued={ask.queued}
             running={ask.working}
-            sent={ask.sent || undefined}
+            sent={ask.sent}
             from={Number.POSITIVE_INFINITY}
             deciding={ask.deciding}
             problem={ask.problem}
@@ -241,7 +242,14 @@ function Conversation({ ask }: { ask: Ask }) {
 }
 
 function Question({ ask, field }: { ask: Ask; field: RefObject<HTMLTextAreaElement | null> }) {
-  const canSend = Boolean(ask.text.trim() && ask.choice && !ask.loading);
+  const canSend = Boolean(ask.canSend && ask.choice && !ask.loading);
+  const hasFiles = ask.files.length > 0;
+  const addFiles = (files: Iterable<File>) => {
+    ask.addFiles(files);
+    field.current?.focus({ preventScroll: true });
+  };
+  const picker = useFilePicker(addFiles);
+  const { over, drop, onPaste } = useFileDrop(addFiles, ask.ai);
   const send = () => canSend && ask.askNow();
   const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || isComposingInput(event.nativeEvent)) return;
@@ -252,24 +260,31 @@ function Question({ ask, field }: { ask: Ask; field: RefObject<HTMLTextAreaEleme
   return (
     <form
       className="ask-compose"
+      {...drop}
       onSubmit={(event) => {
         event.preventDefault();
         send();
       }}
     >
+      {hasFiles ? <AskFileStrip files={ask.files} onRemove={ask.removeFile} /> : null}
+      {picker.field}
+      <Button type="button" size="icon" aria-label="Add files" disabled={ask.isFull} onClick={picker.open}>
+        <AttachGlyph size={20} aria-hidden="true" />
+      </Button>
       <textarea
         ref={field}
         part="field"
         className="form-control"
         aria-label="Your question"
-        placeholder={ask.messages.length ? 'Ask something else' : 'Ask something'}
+        placeholder={over ? 'Drop to add' : ask.messages.length ? 'Ask something else' : 'Ask something'}
         rows={1}
         maxLength={8000}
         value={ask.text}
         onChange={(event) => ask.write(event.target.value)}
         onKeyDown={keys}
+        onPaste={onPaste}
       />
-      {ask.working && !ask.text.trim() ? (
+      {ask.working && !ask.text.trim() && !hasFiles ? (
         <Button type="button" size="icon" aria-label="Stop" disabled={ask.stopping} onClick={ask.stop}>
           <IconPlayerStopFilled size={20} aria-hidden="true" />
         </Button>

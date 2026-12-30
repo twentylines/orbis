@@ -1,7 +1,7 @@
 import { prefersReducedMotion } from './motion-setting';
 import { frameSeconds, Spring } from './spring';
 
-type Cell = { width: Spring; seen: Spring; at: 'left' | 'right'; natural: number };
+type Cell = { width: Spring; seen: Spring; at: 'left' | 'right' };
 type Region = (left: number, right: number, aim: { left: number; right: number }) => void;
 
 /** Half of what the time in the middle needs. */
@@ -18,16 +18,12 @@ export function createBarMotion(bar: HTMLElement, region: Region) {
   let frame = 0;
   let last = 0;
   let room = { width: 0, start: 0, end: 0 };
-  /** Somebody else moves this one, frame by frame. */
-  let lent: { node: HTMLElement; aim: number } | undefined;
 
-  const sum = (at: Cell['at'], key: 'value' | 'target', only: (node: HTMLElement) => boolean = () => true) => {
+  const sum = (at: Cell['at'], key: 'value' | 'target') => {
     let total = 0;
-    for (const [node, cell] of cells)
-      if (cell.at === at && only(node)) total += lent?.node === node && key === 'target' ? lent.aim : Math.max(0, cell.width[key]);
+    for (const cell of cells.values()) if (cell.at === at) total += Math.max(0, cell.width[key]);
     return total;
   };
-  const follows = (node: HTMLElement) => (other: HTMLElement) => Boolean(node.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING);
   const tell = () =>
     region(room.start + sum('left', 'value'), room.end - sum('right', 'value'), {
       left: room.start + sum('left', 'target'),
@@ -52,13 +48,13 @@ export function createBarMotion(bar: HTMLElement, region: Region) {
     last = now;
     const still = prefersReducedMotion();
     let busy = false;
-    for (const [node, { width, seen }] of cells) {
-      if (lent?.node !== node) busy = width.step(seconds, still) || busy;
+    for (const { width, seen } of cells.values()) {
+      busy = width.step(seconds, still) || busy;
       busy = seen.step(seconds, still) || busy;
     }
     draw();
     frame = busy ? requestAnimationFrame(tick) : 0;
-    if (!busy && !lent) settle();
+    if (!busy) settle();
   };
   const wake = () => {
     bar.setAttribute('data-moving', '');
@@ -105,23 +101,22 @@ export function createBarMotion(bar: HTMLElement, region: Region) {
       const natural = gone ? 0 : node.getBoundingClientRect().width;
       let cell = cells.get(node);
       if (!cell) {
-        cell = { width: spring(), seen: new Spring(0, 420, 40), at: node.dataset.barCell === 'left' ? 'left' : 'right', natural };
+        cell = { width: spring(), seen: new Spring(0, 420, 40), at: node.dataset.barCell === 'left' ? 'left' : 'right' };
         cells.set(node, cell);
         if (first) {
           cell.width.snap(natural);
           cell.seen.snap(gone ? 0 : 1);
         }
       }
-      cell.natural = natural;
-      if (lent?.node !== node) cell.width.target = natural;
+      cell.width.target = natural;
       cell.seen.target = gone ? 0 : 1;
-      if (now && lent?.node !== node) {
+      if (now) {
         cell.width.snap();
         cell.seen.snap();
       }
       moves ||= Math.abs(cell.width.value - cell.width.target) > 0.25 || cell.seen.value !== cell.seen.target;
     }
-    if (moves || lent) {
+    if (moves) {
       bar.setAttribute('data-moving', '');
       draw();
       wake();
@@ -142,25 +137,6 @@ export function createBarMotion(bar: HTMLElement, region: Region) {
 
   return {
     sync,
-    /** The search field moves its own part, and the others make way in the same frame. */
-    lend(node: HTMLElement, width: number, aim: number) {
-      const cell = cells.get(node);
-      if (!cell) return 0;
-      if (!lent) bar.setAttribute('data-moving', '');
-      lent = { node, aim };
-      cell.width.snap(width);
-      if (!frame) draw();
-      return bar.offsetWidth - room.end + sum('right', 'value', follows(node));
-    },
-    /** Where this one ends, how much room it could have, and how wide it is by itself, once everything else stands still. */
-    room(node: HTMLElement) {
-      sync();
-      const cell = cells.get(node);
-      if (!cell) return;
-      const others = sum('left', 'target') + sum('right', 'target', (other) => other !== node);
-      const after = bar.offsetWidth - room.end + sum('right', 'target', follows(node));
-      return { after, most: room.end - room.start - others, natural: cell.natural, now: cell.width.value };
-    },
     /** Whether what is open has too little room, or leaves less than this in the middle. */
     isCrowded(least: number) {
       settle();
@@ -168,11 +144,6 @@ export function createBarMotion(bar: HTMLElement, region: Region) {
       const isCut = wide.some(({ scrollWidth, clientWidth }) => scrollWidth > clientWidth + 1);
       sync();
       return isCut || room.end - room.start - sum('left', 'target') - sum('right', 'target') < least;
-    },
-    giveBack() {
-      if (!lent) return;
-      lent = undefined;
-      sync();
     },
     dispose() {
       bar.removeEventListener('animationend', entered);

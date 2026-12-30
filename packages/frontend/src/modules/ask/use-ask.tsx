@@ -29,12 +29,13 @@ import { useConversation } from '../assistant/use-conversation';
 import { dropConversation, keepConversation } from './ask-kept';
 import { choiceOf, modeWarnings, readyPrograms, saveChoice, savedChoice, savedOffer, saveOffer, usableChoice } from './ask-models';
 import { currentStep } from './ask-activity';
-import { stepOf } from './ask-chat';
+import { stepOf, type SentQuestion } from './ask-chat';
 import { waitingIn } from './ask-waiting';
 import type { AskAct, AskRow, KnownApp } from './ask-row';
 import type { Doable } from './use-ask-doing';
 import { useAskDoing } from './use-ask-doing';
 import { useAskRows, type AskScope } from './use-ask-rows';
+import { type TakenFiles, useAskFiles } from './use-ask-files';
 import { useDecisions } from './use-decisions';
 import { prepareAssistant } from './prepare';
 import { useRingPulse } from './use-ring';
@@ -57,7 +58,7 @@ const pages: Record<Extract<AssistantPage, string>, string> = {
 const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export type AskView = 'search' | 'chat' | 'earlier';
-type Question = { question: string; conversation?: string; alone?: boolean; context?: AssistantReport };
+type Question = { question: string; conversation?: string; alone?: boolean; context?: AssistantReport; files?: TakenFiles };
 
 /** All the bar can do, without a place or a look of its own. A theme can lay it out as it likes. */
 export function useAsk({
@@ -97,8 +98,9 @@ export function useAsk({
   const [deleting, setDeleting] = useState<string>();
   const [local, setLocal] = useState<AssistantChoice | undefined>(() => savedChoice(user.id));
   const [isPicked, setPicked] = useState(false);
-  const [sent, setSent] = useState<{ text: string; from: number }>();
+  const [sent, setSent] = useState<SentQuestion & { from: number }>();
   const [wishedMode, setWishedMode] = useState<AssistantMode>();
+  const files = useAskFiles();
   const seenPages = useRef<{ of?: string; ids: string[] }>(undefined);
   const ai = assistantReady === true && user.operator === true && scope === 'all';
 
@@ -160,8 +162,9 @@ export function useAsk({
   const queued = data?.queued ?? [];
   const ask = useMutation({
     meta: { invalidates: false },
-    mutationFn: async ({ question, conversation: into, context }: Question) => {
+    mutationFn: async ({ question, conversation: into, context, files: taken }: Question) => {
       if (!choice) throw new Error(missing ?? 'The AI tools are still loading. Try again.');
+      const ids = await taken?.ids();
       const answered = requestJson('/api/assistant/messages', {
         body: {
           ...(into ? { conversation: into } : {}),
@@ -169,6 +172,7 @@ export function useAsk({
           ...choiceOf(choice),
           mode: context ? 'ask' : mode,
           text: question,
+          ...(ids?.length ? { files: ids } : {}),
         },
         timeout: 30_000,
         refused,
@@ -180,12 +184,13 @@ export function useAsk({
       setId(next.id);
       if (alone && reported.current) reported.current.id = next.id;
       keepConversation('unseen', user.id, next.id);
-      setSent((now) => now && { ...now, text: '' });
+      setSent((now) => now && { ...now, text: '', files: [] });
       void client.invalidateQueries({ queryKey: listKey });
     },
-    onError: (_error, { question }) => {
+    onError: (_error, { question, files: taken }) => {
       reported.current = undefined;
       setSent(undefined);
+      taken?.giveBack();
       setText((now) => now || question);
       void client.invalidateQueries({ queryKey: assistantKey });
     },
@@ -232,7 +237,9 @@ export function useAsk({
     onMutate: ({ message }) => setBusy(message.id, true),
     onSuccess: (next, { message, how }) => {
       show(next);
-      if (how === 'remove') setText((now) => now || message.text);
+      if (how !== 'remove') return;
+      setText((now) => now || message.text);
+      if (message.files?.length) files.putBack(message.files);
     },
     onError: () => void conversation.refetch(),
     onSettled: (_data, _error, { message }) => setBusy(message.id, false),
@@ -324,8 +331,20 @@ export function useAsk({
     if (resumes !== id) openConversation(resumes);
     else if (data && !running) void conversation.refetch();
   }, [resumes, id, mayResume]);
-  const send = async (question = text.trim() || suggestion): Promise<boolean> => {
-    if (!ai || ask.isPending || (view === 'chat' && id !== null && !data)) return false;
+  const hasFiles = files.list.length > 0;
+  /** A file is only of use to the assistant, so with the first one the search becomes a question. */
+  const addFiles = (picked: Iterable<File>) => {
+    if (!ai || !files.add(picked)) return;
+    if (view === 'search') setId(null);
+    setView('chat');
+    ask.reset();
+    doer.clear();
+  };
+  const removeFile = (key: string) => {
+    if (!files.remove(key) && !id && !messages.length) setView(home);
+  };
+  const send = async (question = text.trim() || (hasFiles ? '' : suggestion)): Promise<boolean> => {
+    if (!ai || ask.isPending || files.isBroken || (view === 'chat' && id !== null && !data)) return false;
     const follows = view === 'chat';
     if (!follows) setId(null);
     decide.reset();
@@ -337,9 +356,10 @@ export function useAsk({
       compact.mutate();
       return true;
     }
-    setSent({ text: question, from: follows ? (running && sent ? sent.from : messages.length + queued.length) : 0 });
+    const taken = files.take();
+    setSent({ text: question, files: taken.shown, from: follows ? (running && sent ? sent.from : messages.length + queued.length) : 0 });
     setView('chat');
-    return ask.mutateAsync({ question, conversation: follows && id ? id : undefined }).then(
+    return ask.mutateAsync({ question, conversation: follows && id ? id : undefined, files: taken }).then(
       () => true,
       () => false,
     );
@@ -367,7 +387,7 @@ export function useAsk({
     setWishedMode(undefined);
     setView('chat');
     if (choice) {
-      setSent({ text: due.question, from: 0 });
+      setSent({ text: due.question, files: [], from: 0 });
       ask.mutate(due);
       return;
     }
@@ -533,14 +553,14 @@ export function useAsk({
       if (deleting) return remove.mutate(deleting);
       if (doing?.stage === 'asking') return doer.confirm();
       if (doing?.stage === 'working') return;
-      if (view === 'chat') return typed ? send() : undefined;
+      if (view === 'chat') return typed || hasFiles ? send() : undefined;
       if (doing) doer.clear();
       const row = rows[at];
       if (row) act(row);
     },
     send,
     report,
-    askNow: () => (typed || view === 'search') && send(),
+    askNow: () => (typed || hasFiles || view === 'search') && send(),
     /** One step back. Says whether there was one. */
     back() {
       if (deleting) setDeleting(undefined);
@@ -572,7 +592,16 @@ export function useAsk({
     step: busy && !waits ? (card && latest && currentStep(latest, nameOf)) || stepOf(latest) : undefined,
     lit: busy && !waits,
     ring: { state: waits ? ('waits' as const) : busy ? ('works' as const) : undefined, pulse },
-    sent: sent?.text ?? '',
+    sent: sent && (sent.text || sent.files.length) ? sent : undefined,
+    files: files.list,
+    addFiles,
+    removeFile,
+    /** Nothing more can go along. */
+    isFull: files.isFull,
+    /** There is something to send, and nothing stands in its way. */
+    canSend: Boolean(typed || hasFiles) && !files.isBroken,
+    /** An empty conversation that a file opened. */
+    isBare: view === 'chat' && hasFiles && !id && !messages.length && !sent && !ask.error,
     /** When the last question was asked. */
     since: messages.filter(({ role }) => role === 'person').at(-1)?.at,
     from: sent?.from ?? Number.POSITIVE_INFINITY,
@@ -641,6 +670,7 @@ export function useAsk({
     /** Closing leaves an answer running. What is over makes room for the next question. */
     closed() {
       setText('');
+      files.clear();
       setNotice(undefined);
       setSelected(0);
       setDeleting(undefined);

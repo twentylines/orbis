@@ -1,0 +1,354 @@
+.ask-picture > img {
+  display: block;
+  width: 100%;
+  height: var(--ask-picture-height, 100%);
+  object-fit: cover;
+}
+.ask-strip {
+  display: flex;
+  gap: 8px;
+  min-height: 56px;
+  margin: 0;
+  padding: 0;
+  overflow: auto hidden;
+  overscroll-behavior: contain;
+  list-style: none;
+  scrollbar-width: none;
+}
+.ask-strip > li {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  max-width: 240px;
+  height: 56px;
+}
+.ask-strip > li[data-picture] {
+  width: 56px;
+}
+.ask-strip > li[data-picture] > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ask-strip > li[data-goes] > img {
+  filter: brightness(0.5);
+}
+.ask-strip > li[data-bad] {
+  max-width: 440px;
+}
+.ask-strip-share {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.ask-strip > li > button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+}
+.ask-strip > li[data-picture] > button {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 20px;
+  height: 20px;
+  background: rgb(0 0 0 / 60%);
+  color: #fff;
+}
+.ask-file-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+  text-align: start;
+}
+.ask-file-name {
+  display: flex;
+  min-width: 0;
+  white-space: pre;
+}
+.ask-file-name > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ask-file-name > :last-child {
+  flex: none;
+}
+.ask-file-text > small {
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-with {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.ask-with-file {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  max-width: 280px;
+  min-height: 56px;
+}
+.ask-with .ask-picture:only-child {
+  width: auto;
+  max-width: 240px;
+  height: 160px;
+}
+.ask-picture {
+  display: block;
+  width: 96px;
+  height: 96px;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  cursor: zoom-in;
+}
+:is(.ask-with, .ask-download) .ask-picture[aria-expanded="true"] {
+  width: 100%;
+  max-width: 100%;
+  height: auto;
+  --ask-picture-height: auto;
+  cursor: zoom-out;
+}
+.ask-download-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.ask-download .ask-picture {
+  width: 100%;
+  height: auto;
+  max-height: 260px;
+  margin-block-end: 12px;
+}
+.ask-download .ask-picture[aria-expanded="true"] {
+  max-height: none;
+}
+.ask-download-line > .ask-file-text {
+  flex: 1 1 10rem;
+}
+.ask-download-go {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+:root:not([data-orbis-theme]) {
+  .ask-strip-room {
+    overflow: hidden;
+  }
+  .ask-strip-room > .ask-strip {
+    padding: 12px;
+  }
+  .ask-field > .ask-strip {
+    min-height: 0;
+    --ask-fill: color-mix(in srgb, var(--desktop-chrome-ink) 11%, transparent);
+    --ask-mark-fill: color-mix(in srgb, var(--desktop-chrome-ink) 18%, transparent);
+    --desktop-muted: color-mix(in srgb, var(--desktop-chrome-ink) 72%, transparent);
+    --desktop-ink: var(--desktop-chrome-ink);
+    --desktop-negative: #ff9d92;
+    flex: 0 1 auto;
+    max-width: 55%;
+  }
+  .ask-field > .ask-strip > li {
+    gap: 8px;
+    max-width: 200px;
+    height: 40px;
+    padding: 0 6px;
+    border-radius: 13px;
+  }
+  .ask-field > .ask-strip > li[data-bad] {
+    max-width: 320px;
+  }
+  .ask-field > .ask-strip > li[data-picture] {
+    width: 40px;
+    padding: 0;
+  }
+  .ask-field > .ask-strip > li[data-picture] > button {
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    opacity: 0;
+    transition: opacity 160ms ease;
+  }
+  .ask-field > .ask-strip > li[data-picture] > button:is(:hover, :focus-visible) {
+    opacity: 1;
+  }
+  @media (hover: none) {
+    .ask-field > .ask-strip > li[data-picture] > button {
+      inset: 2px 2px auto auto;
+      width: 18px;
+      height: 18px;
+      border-radius: 50%;
+      opacity: 1;
+    }
+  }
+  .ask-field .ask-strip .ask-icon {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+  }
+  .ask-field .ask-file-text {
+    gap: 0;
+  }
+  .ask-field .ask-file-name {
+    font-size: 0.8125rem;
+    line-height: 16px;
+  }
+  .ask-field .ask-file-text > small {
+    font-size: 0.75rem;
+    line-height: 14px;
+  }
+  .ask-strip > li,
+  .ask-with-file {
+    padding: 0 8px 0 10px;
+    border-radius: 14px;
+    background: var(--ask-fill);
+  }
+  .ask-with-file {
+    padding-inline-end: 14px;
+  }
+  .ask-strip > li[data-picture] {
+    padding: 0;
+    overflow: hidden;
+  }
+  .ask-strip > li > button {
+    border: 0;
+    border-radius: 9px;
+    background: none;
+    color: var(--desktop-muted);
+  }
+  .ask-strip > li > button:hover {
+    background: var(--ask-mark-fill);
+    color: var(--desktop-ink);
+  }
+  .ask-strip > li[data-picture] > button {
+    border-radius: 50%;
+    background: rgb(0 0 0 / 52%);
+    backdrop-filter: blur(8px);
+    color: #fff;
+  }
+  :is(.ask-strip, .ask-with, .ask-download) .ask-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+  .ask-strip > li[data-bad] :is(.ask-icon, small) {
+    color: var(--desktop-negative);
+  }
+  .ask-file-name {
+    font-size: 0.9375rem;
+    font-weight: 600;
+    line-height: 20px;
+  }
+  .ask-file-text > small {
+    color: var(--desktop-muted);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    line-height: 16px;
+  }
+  .ask-with {
+    margin-block-end: calc(8px - var(--chat-gap, 14px));
+  }
+  .ask-with:not(:has(+ .ask-question)) {
+    margin-block-end: 0;
+  }
+  .ask-with[data-waits] {
+    opacity: 0.62;
+  }
+  .ask-with-file {
+    background: var(--chat-tile);
+    box-shadow: var(--chat-tile-line);
+  }
+  .ask-picture {
+    border-radius: 14px;
+    background: var(--chat-tile);
+  }
+  .ask-download {
+    padding: 14px;
+    border-radius: var(--chat-round);
+    background: var(--chat-tile);
+    box-shadow: var(--chat-tile-line);
+  }
+  .ask-download-go {
+    height: 36px;
+    padding: 0 14px 0 11px;
+    border: 0;
+    border-radius: 11px;
+    background: var(--desktop-action);
+    color: var(--desktop-action-ink);
+    font: inherit;
+    font-size: 0.875rem;
+    font-weight: 650;
+  }
+  .ask-download-go:disabled {
+    opacity: 0.6;
+  }
+  .ask-download .ask-reason {
+    margin-block-start: 12px;
+  }
+  .ask-chat article[data-live] > .ask-download {
+    animation: ask-rise 360ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+}
+/* A theme limits the height of controls to one line, and a file has two. */
+:is(.ask-strip, .ask-with, .ask-picture) {
+  --limit-control: 99999px;
+}
+:root[data-orbis-theme] .ask-strip > li {
+  height: 40px;
+}
+:root[data-orbis-theme] .ask-strip {
+  min-height: 40px;
+}
+:root[data-orbis-theme] .ask-strip > li[data-picture] {
+  width: 40px;
+  padding: 0;
+}
+:root[data-orbis-theme] .ask-with {
+  justify-content: flex-start;
+}
+@media (max-width: 640px) {
+  :root:not([data-orbis-theme]) .ask-download-go {
+    flex: 1 0 100%;
+    justify-content: center;
+    height: 40px;
+  }
+}
+@keyframes ask-file-in {
+  from {
+    opacity: 0;
+    scale: 0.86;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-orbis-theme]) :is(.ask-strip > li, .ask-with-file) {
+    animation: ask-file-in 360ms var(--ask-bounce, ease-out) backwards;
+  }
+}

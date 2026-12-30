@@ -20,6 +20,7 @@ const idle = {
   text: '',
   rows: [],
   messages: [],
+  files: [],
   queued: [],
   waiting: [],
   mode: 'ask',
@@ -243,7 +244,7 @@ it('opens and closes immediately with reduced motion', () => {
   state.tall = 220;
   const { rerender } = render(layer(undefined, true));
   const bar = document.querySelector('#trigger')?.parentElement;
-  expect(bar).toHaveAttribute('data-ask', 'bar');
+  expect(bar).toHaveAttribute('data-ask');
   settle();
   expect(height()).toBe(220);
   rerender(layer(undefined, false));

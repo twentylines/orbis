@@ -29,6 +29,12 @@ vi.mock('./use-ask-rows', () => ({
 }));
 vi.mock('@/context/user-context', () => ({ useUserContext: () => ({ sessionAbortSignal: new AbortController().signal }) }));
 vi.mock('@/lib/dashboard-session-transport', () => ({ dashboardFetch: request }));
+vi.mock('@/lib/dashboard-upload', () => ({
+  sendUpload: async ({ body }: { body: File }) => ({
+    status: 201,
+    text: JSON.stringify({ id: `id-${body.name}`, name: body.name, size: body.size, kind: 'text' }),
+  }),
+}));
 vi.mock('@/lib/dashboard-event-stream', () => ({
   openDashboardEventStream: (url: URL, handlers: Handlers) => {
     const stream = { url: url.pathname, handlers, closed: false };
@@ -224,6 +230,27 @@ it('fills in the question from the search without sending it, then shows the ans
   await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('Jellyfin runs.'));
   expect(streams.at(-1)?.closed).toBe(true);
   expect(await screen.findByRole('button', { name: 'Send' })).toBeInTheDocument();
+});
+
+it('sends files without a word, and gives them back when the question was refused', async () => {
+  show();
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());
+  const picker = document.querySelector<HTMLInputElement>('input[type="file"]') as HTMLInputElement;
+  await userEvent.upload(picker, [new File(['a'], 'server.log')]);
+  expect(await question()).toHaveFocus();
+  full = true;
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByText('Two answers are being written already.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Remove server.log' })).toBeInTheDocument();
+  full = false;
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  const bodies = sent('POST', '/messages').map(([, init]) => JSON.parse(String(init?.body)));
+  expect(bodies).toMatchObject([
+    { text: '', files: ['id-server.log'] },
+    { text: '', files: ['id-server.log'] },
+  ]);
+  expect(screen.queryByRole('button', { name: 'Remove server.log' })).toBeNull();
 });
 
 it('sends an error once, in a conversation of its own, and keeps what was being written', async () => {

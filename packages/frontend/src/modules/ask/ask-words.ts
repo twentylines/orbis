@@ -42,7 +42,7 @@ const kinds: [RegExp, Kind][] = [
   [/^run_(on|in)_/, 'command'],
   [/^web_/, 'web'],
   [/^app_request$/, 'request'],
-  [/^(read|list|write)_app_files?$/, 'file'],
+  [/_files?$/, 'file'],
 ];
 export const kindOf = (one: Seen): Kind => kinds.find(([about]) => about.test(toolOf(one)))?.[1] ?? (one.type === 'action' ? 'change' : 'read');
 

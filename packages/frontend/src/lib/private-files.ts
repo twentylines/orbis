@@ -13,6 +13,9 @@ async function read(address: string) {
 /** What an <img> can show of a file that was read, or nothing until it was. */
 export const keptFile = (address: string) => kept.get(address);
 
+/** Shows a file this page made itself, before the server is asked for it. */
+export const keepAs = (address: string, made: string) => void kept.set(address, made);
+
 /**
  * Reads a file that needs a sign-in and gives it an address for as long as the page is open. Copies of a page show their
  * pictures long after the original is gone, so an address must never be taken back.
