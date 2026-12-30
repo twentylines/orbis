@@ -243,6 +243,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.desktop-system-bar[data-moving] :is(.bar-line, .bar-task) {
+  text-overflow: clip;
+}
 .bar-task {
   display: flex;
   flex: 0 1 auto;

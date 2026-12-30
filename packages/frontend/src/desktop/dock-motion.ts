@@ -189,6 +189,10 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     ask.style.transform = tile.style.transform;
     ask.style.opacity = smooth(0.3, 0.9, wants).toFixed(3);
     ask.style.visibility = wants < 0.02 ? 'hidden' : 'visible';
+    ask.toggleAttribute(
+      'data-moving',
+      Math.abs(asking.value - asking.target) > 0.01 || items.some(({ width }) => Math.abs(width.value - width.target) > 0.5),
+    );
     const side = (button - dockAction.size) / 2;
     action.style.opacity = does.toFixed(3);
     action.style.visibility = does < 0.01 ? 'hidden' : 'visible';

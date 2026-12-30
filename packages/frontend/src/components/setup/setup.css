@@ -183,7 +183,8 @@
 .setup-step > * {
   transition: opacity 320ms ease;
 }
-.setup:is([data-phase="ending"], [data-phase="step"]) .setup-block > * {
+/* The cards fade themselves: in a row that fades their glass would lose its blur. */
+.setup:is([data-phase="ending"], [data-phase="step"]) :is(.setup-block > :not(.setup-row), .setup-card) {
   opacity: 0;
 }
 .setup ::selection {
@@ -318,6 +319,7 @@
   transition:
     flex-grow 640ms var(--orbis-bounce),
     flex-basis 640ms var(--orbis-bounce),
+    opacity 320ms ease,
     backdrop-filter 700ms ease;
 }
 .setup[data-mode="light"] .setup-card {

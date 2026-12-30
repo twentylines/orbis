@@ -159,6 +159,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Dots that count the letters again in every frame look broken. */
+.desktop-dock-ask[data-moving] > .desktop-dock-ask-text {
+  text-overflow: clip;
+}
 .desktop-dock-ask-text > small {
   font-size: inherit;
   font-weight: 560;

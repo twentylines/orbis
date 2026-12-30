@@ -34,20 +34,24 @@ export function enterHome(logo: Element) {
     const round = getComputedStyle(bar).borderRadius;
     const start = 2 * (mark.x + mark.width / 2 - x);
     logo.animate([{ opacity: 0 }, { opacity: 0, offset: 0.55 }, { opacity: 1 }], { duration: 260 });
-    bar.animate([{ clipPath: `inset(0 ${width - start}px 0 0 round ${round})` }, { clipPath: `inset(0 0px 0 0 round ${round})` }], {
-      duration: 900,
-      delay: 120,
+    // Fading or clipping the bar itself would take the blur from the glass inside of it, so only the glass is clipped.
+    const material = bar.querySelector<HTMLElement>('.desktop-system-material');
+    const glass = material && getComputedStyle(material).display !== 'none' ? material : bar;
+    glass.animate([{ clipPath: `inset(0 ${width - start}px 0 0 round ${round})` }, { clipPath: `inset(0 0px 0 0 round ${round})` }], {
+      duration: 800,
+      delay: 100,
       easing: gentle,
       fill: 'backwards',
     });
-    bar.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 160 });
+    if (glass !== bar) bar.animate([{ boxShadow: 'none' }, { boxShadow: 'none', offset: 0.7 }, {}], { duration: 1020 });
     // The dots of the setup made the mark. They run on into the bar and become the time.
     window.dispatchEvent(new CustomEvent(barArrivalEvent, { detail: start / 2 }));
     const parts = bar.querySelectorAll('.desktop-brand > :not(svg, .orbis-logo), .desktop-current, .desktop-system-actions > *');
     parts.forEach((part, index) => {
       part.animate([{ opacity: 0, translate: '-18px 0' }, { opacity: 1, offset: 0.4 }, { translate: '0 0' }], {
         duration: 700,
-        delay: 230 + index * 45,
+        // The dots pass where the words come up.
+        delay: part.closest('.desktop-system-actions') ? 260 + index * 60 : 430 + index * 60,
         easing: bouncy,
         fill: 'backwards',
       });
@@ -59,7 +63,7 @@ export function enterHome(logo: Element) {
   widgets.forEach((widget, index) => {
     swoop(widget, Math.min(index * 80, 480));
   });
-  find('.desktop-dock')?.animate([{ opacity: 0, transform: 'translateY(60px) scale(.955)' }, { opacity: 1, offset: 0.28 }, { opacity: 1 }], {
+  find('.desktop-dock')?.animate([{ transform: 'translateY(calc(100% + 40px))' }, { transform: 'none' }], {
     duration: 820,
     delay: 420,
     easing: bouncy,
