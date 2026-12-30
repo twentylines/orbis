@@ -13,6 +13,8 @@ const reserve = 256 * 1024 ** 2;
 const cap = 8 * 1024 ** 3;
 type Entry = { file: AssistantFile; mime?: string; at: number; user: number; conversation?: string; download: boolean };
 type Grant = { id: string; user: number; origin: string; expires: number; session?: string; proof?: string; current?: () => Promise<boolean> };
+/** The programs refuse a picture whose Base64 text is over 5 MiB, and with it the whole message. */
+export const largestMedia = (mime: string) => (mime === 'application/pdf' ? 5 * 1024 ** 2 : 3_900_000);
 const missing = () => new NotFoundException('This file is no longer available.');
 
 export function fileName(name: unknown) {

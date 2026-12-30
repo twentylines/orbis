@@ -11,7 +11,10 @@ const nameOf = (handle: FileHandle) => `/proc/self/fd/${handle.fd}`;
 const mount = async (handle: FileHandle) => (await fs.readFile(`/proc/self/fdinfo/${handle.fd}`, 'utf8')).match(/^mnt_id:\s*(\d+)/m)?.[1];
 
 async function under(parent: FileHandle, name: string, folder = false) {
-  const child = await fs.open(`${nameOf(parent)}/${name}`, flags | (folder ? constants.O_DIRECTORY : 0));
+  const child = await fs.open(`${nameOf(parent)}/${name}`, flags | (folder ? constants.O_DIRECTORY : 0)).catch((error) => {
+    absent(error);
+    throw new ToolError(`${name} does not exist.`);
+  });
   try {
     const id = await mount(parent);
     const info = await child.stat();

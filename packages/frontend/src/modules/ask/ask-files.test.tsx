@@ -163,3 +163,23 @@ it('reads a sent picture with the sign-in, and shows other files by name and siz
   fireEvent.click(screen.getByRole('button', { name: 'pic.png', expanded: false }));
   expect(screen.getByRole('button', { name: 'pic.png' })).toHaveAttribute('aria-expanded', 'true');
 });
+
+it('turns a picture the AI cannot look at into one it can', async () => {
+  const drawImage = vi.fn();
+  vi.stubGlobal('createImageBitmap', async (one: File) => {
+    if (one.name.startsWith('broken')) throw new Error('unknown');
+    return { width: 4800, height: 2400, close: vi.fn() };
+  });
+  const context = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ fillRect: vi.fn(), drawImage } as never);
+  const toBlob = vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((done) => done(new Blob(['jpg'], { type: 'image/jpeg' })));
+  const { result } = renderHook(useAskFiles);
+  const picked = [file('IMG_1.HEIC', 3, 'image/heic'), file('shot.png', 5_000_000, 'image/png'), file('broken.avif', 3, 'image/avif')];
+  act(() => void result.current.add([...picked, file('small.png', 3, 'image/png')]));
+  await waitFor(() => expect(net.uploads).toHaveLength(4));
+  expect(net.uploads.map(({ ask }) => ask.url.split('=')[1]).sort()).toEqual(['IMG_1.jpg', 'broken.avif', 'shot.jpg', 'small.png']);
+  expect(drawImage).toHaveBeenCalledWith(expect.anything(), 0, 0, 2400, 1200);
+  expect(result.current.list[0]).toMatchObject({ name: 'IMG_1.jpg', preview: 'blob:local' });
+  context.mockRestore();
+  toBlob.mockRestore();
+  vi.unstubAllGlobals();
+});

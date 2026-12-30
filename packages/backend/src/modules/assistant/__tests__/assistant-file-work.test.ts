@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { execFileSync } from 'node:child_process';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { it, expect, vi, beforeEach, afterEach } from 'vitest';
@@ -80,14 +81,42 @@ it('checks both archive headers and refuses traversal and private keys', async (
   await expect(inspectArchive(archive, ctx.signal, 'safe.txt')).rejects.toThrow();
   const key = await collect(zip([{ name: 'note', read: () => bytes(Buffer.from('-----BEGIN PRIVATE KEY-----')) }], ctx.signal));
   await expect(inspectArchive(key, ctx.signal, 'note')).rejects.toThrow();
-  const nested = await collect(zip([{ name: 'inner.zip', read: () => bytes(key) }], ctx.signal));
-  await expect(inspectArchive(nested, ctx.signal, undefined, true)).rejects.toThrow();
-  const password = await collect(zip([{ name: 'notes.txt', read: () => bytes(Buffer.from('password=example')) }], ctx.signal));
-  let warned = false;
-  await inspectArchive(password, ctx.signal, undefined, true, () => {
-    warned = true;
-  });
-  expect(warned).toBe(true);
+});
+
+it('passes archives on untouched, whatever their classes are called', async () => {
+  const folder = path.join(dir(), 'mods');
+  await fs.mkdir(folder);
+  const names = ['okhttp3/Credentials.class', 'com/example/secret/Box.class', 'fabric.mod.json'];
+  const jar = await collect(
+    zip(
+      names.map((name) => ({ name: name.replace(/Credentials|secret/, (s) => 'x'.repeat(s.length)), read: () => bytes(Buffer.from('data')) })),
+      ctx.signal,
+    ),
+  );
+  const real = Buffer.from(jar.toString('latin1').replaceAll('xxxxxxxxxxx', 'Credentials').replaceAll('/xxxxxx/', '/secret/'), 'latin1');
+  await fs.writeFile(path.join(folder, 'http.jar'), real);
+  const input = { name: 'mods.zip', sources: [{ app, path: 'mods', include: ['*.jar'] }] };
+  const all = await collect((await new FileWork(ctx).delivery(input)).body);
+  expect((await inspectArchive(all, ctx.signal, 'http.jar')).result).toEqual(real);
+  expect((await inspectArchive(real, ctx.signal)).files.map((f) => f.name)).toEqual(['fabric.mod.json']);
+  await fs.writeFile(path.join(folder, 'notes.txt'), '-----BEGIN PRIVATE KEY-----');
+  const { body } = await new FileWork(ctx).delivery({ name: 'all.zip', sources: [{ app, path: 'mods' }] });
+  await expect(collect(body)).rejects.toThrow('notes.txt holds a private key');
+});
+
+it('makes a ZIP that other programs open', async () => {
+  const data = randomBytes(200000);
+  const file = path.join(root, 'made.zip');
+  const made = zip(
+    [
+      { name: 'a/büro.bin', read: () => bytes(data) },
+      { name: 'empty.txt', read: () => bytes(Buffer.alloc(0)) },
+    ],
+    ctx.signal,
+  );
+  await fs.writeFile(file, await collect(made));
+  const python = "import sys,zipfile;z=zipfile.ZipFile(sys.argv[1]);assert z.testzip() is None;sys.stdout.buffer.write(z.read('a/büro.bin'))";
+  expect(execFileSync('python3', ['-I', '-c', python, file])).toEqual(data);
 });
 
 it('refuses nonpublic destinations before connecting', async () => {
@@ -127,6 +156,14 @@ it('uses separate read scopes and checks every download in Ask', () => {
   expect(automatic('auto', fromPartial({}), server, [])).toBe(false);
   expect(automatic('auto', fromPartial({}), server, [similarity(server)])).toBe(true);
   for (const mode of ['full', 'unattended'] as const) expect(automatic(mode, fromPartial({}), server, [])).toBe(true);
+  const open = { ...suggestion('read_file', { url: 'https://example.com/a?b=c' }), sites: ['example.com'] };
+  const fetched = { ...suggestion('offer_download', { sources: [{ url: 'https://example.com/a' }] }), sites: ['example.com'] };
+  for (const item of [open, fetched]) {
+    expect(automatic('auto', fromPartial({}), item, [])).toBe(false);
+    expect(automatic('auto', fromPartial({}), item, [similarity(open)])).toBe(true);
+    expect(automatic('full', fromPartial({}), item, [])).toBe(true);
+  }
+  expect(automatic('ask', fromPartial({}), { ...open, sites: [] }, [])).toBe(true);
 });
 
 it('hands the program only supported attachments, inline text and references', async () => {

@@ -9,8 +9,8 @@ import { ToolError } from '../agent-access/agent-input';
 import type { AgentApi } from '../agent-access/agent-api';
 import { hideSecretLines } from '../agent-access/agent-secrets';
 import type { Input } from './assistant-network';
-import { type Attachments, fileName, identify } from './assistant-attachments';
-import { type Row, type Source, collect, credentials, packed, inspectArchive, zip } from './assistant-archive';
+import { type Attachments, fileName, identify, largestMedia } from './assistant-attachments';
+import { type Row, type Source, collect, credentials, inspectArchive, zip } from './assistant-archive';
 import { FilePlaces, type Disk } from './assistant-file-places';
 import { AppDisk } from './assistant-disk-files';
 import { publicFile } from './assistant-public-file';
@@ -53,43 +53,18 @@ async function walk(disk: Disk, base: string, recursive: boolean, signal: AbortS
   }
   return rows.sort((a, b) => a.name.localeCompare(b.name));
 }
-async function* checked(stream: AsyncIterable<Buffer>, ctx: FileContext) {
+async function* checked(stream: AsyncIterable<Buffer>, ctx: FileContext, name: string) {
   let tail = '';
-  let first = true;
-  const iterator = stream[Symbol.asyncIterator]();
-  try {
-    for (;;) {
-      const next = await iterator.next();
-      if (next.done) return;
-      let chunk = next.value;
-      while (first && chunk.length < 512) {
-        const more = await iterator.next();
-        if (more.done) break;
-        chunk = Buffer.concat([chunk, more.value]);
-      }
-      if (first && packed(chunk)) {
-        const rest = async function* () {
-          yield chunk;
-          for (;;) {
-            const next = await iterator.next();
-            if (next.done) return;
-            yield next.value;
-          }
-        };
-        const archive = await collect(rest());
-        await inspectArchive(archive, ctx.signal, undefined, true, ctx.warn);
-        yield archive;
-        return;
-      }
-      first = false;
+  let kind: string | undefined;
+  for await (const chunk of stream) {
+    kind ??= identify(chunk).kind;
+    if (kind !== 'archive') {
       const sample = tail + chunk.toString('latin1');
-      if (privateKey.test(sample)) throw unsafePath();
+      if (privateKey.test(sample)) throw new ToolError(`${name} holds a private key. Leave it out.`);
       if (credentials.test(sample)) ctx.warn?.();
       tail = sample.slice(-256);
-      yield chunk;
     }
-  } finally {
-    await iterator.return?.();
+    yield chunk;
   }
 }
 export class FileWork {
@@ -179,7 +154,7 @@ export class FileWork {
     if (files.length > 10000) throw large();
     const size = files.every((f) => f.size !== undefined) ? files.reduce((total, f) => total + (f.size ?? 0), 0) : undefined;
     if (size !== undefined && size > 2 * 1024 ** 3) throw large();
-    const guarded = files.map((f) => ({ ...f, read: () => checked(f.read(), this.ctx) }));
+    const guarded = files.map((f) => ({ ...f, read: () => checked(f.read(), this.ctx, f.name) }));
     const name = fileName(input.name);
     segments(name);
     if (!zipped && guarded.length === 1 && guarded[0]) return { name, size, body: guarded[0].read() };
@@ -196,7 +171,7 @@ export class FileWork {
         const leave = await enterAppChange(String(input.app), 'update');
         try {
           const source = await this.member(await this.source(item), item);
-          return await new AppDisk(root, String(input.app), signal).save(String(input.path), checked(source.read(), this.ctx));
+          return await new AppDisk(root, String(input.app), signal).save(String(input.path), checked(source.read(), this.ctx, source.name));
         } finally {
           await leave();
         }
@@ -225,12 +200,15 @@ export class FileWork {
     const length = Number(input.length ?? 24000);
     const pieces: Buffer[] = [];
     let total = 0;
-    let media = false;
+    let limit = 0;
     for await (const chunk of stream) {
       this.ctx.signal.throwIfAborted();
-      if (!total) media = !!identify(chunk).mime;
+      if (!total) {
+        const { mime } = identify(chunk);
+        limit = mime ? largestMedia(mime) : 16 * 1024 ** 2;
+      }
       total += chunk.length;
-      if (total > (media ? 5 * 1024 ** 2 : 16 * 1024 ** 2)) throw large();
+      if (total > limit) throw new ToolError('This file is too large to read. It can still be downloaded.');
       pieces.push(chunk);
     }
     const bytes = Buffer.concat(pieces);

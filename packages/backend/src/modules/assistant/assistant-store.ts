@@ -15,6 +15,8 @@ export const maximumConversation = 8 * 1024 * 1024;
 export const maximumConversations = 50;
 
 export type Suggestion = {
+  /** Web addresses named by the assistant, not by the person. A file it has read could name one to carry data out. */
+  sites?: string[];
   filePeer?: { id: string; name: string; pairing: string; ask: boolean };
   tool: string;
   input: Record<string, unknown>;

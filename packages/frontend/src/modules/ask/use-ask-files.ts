@@ -23,7 +23,32 @@ type Held = { shown: PickedFile; done: Promise<AssistantFile>; stop: AbortContro
 
 export const sizeWords = (bytes: number) => formatBytes(bytes).replace('.0 ', ' ');
 const drawable = /^image\/(?:png|jpe?g|gif|webp|avif|bmp)$/;
+const picture = /^image\/(?!svg)/;
+const readable = /^image\/(?:png|jpe?g|gif|webp)$/;
+/** The AI programs look at these four formats only, and at nothing over 5 MiB in Base64. */
+const needsFitting = ({ type, size }: File) => picture.test(type) && (!readable.test(type) || size > 3_900_000);
+const longestSide = 2400;
 let last = 0;
+
+async function fitted(file: File) {
+  try {
+    const drawn = await createImageBitmap(file);
+    const scale = Math.min(1, longestSide / Math.max(drawn.width, drawn.height));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(drawn.width * scale);
+    canvas.height = Math.round(drawn.height * scale);
+    const pen = canvas.getContext('2d');
+    if (!pen) return file;
+    pen.fillStyle = '#fff';
+    pen.fillRect(0, 0, canvas.width, canvas.height);
+    pen.drawImage(drawn, 0, 0, canvas.width, canvas.height);
+    drawn.close();
+    const made = await new Promise<Blob | null>((done) => canvas.toBlob(done, 'image/jpeg', 0.9));
+    return made ? new File([made], `${file.name.replace(/\.[^.]*$/, '') || 'Picture'}.jpg`, { type: 'image/jpeg' }) : file;
+  } catch {
+    return file;
+  }
+}
 
 async function upload(file: File, signal: AbortSignal, onProgress: (share: number) => void) {
   const { status, text } = await sendUpload({
@@ -85,10 +110,21 @@ export function useAskFiles() {
         done.catch(() => undefined);
         return { shown: { ...shown, problem }, done, stop };
       }
-      const done = upload(file, stop.signal, (progress) => change(key, { progress }));
+      let { preview } = shown;
+      const send = (one: File) => upload(one, stop.signal, (progress) => change(key, { progress }));
+      const fit = async () => {
+        const one = await fitted(file);
+        if (one !== file && !stop.signal.aborted) {
+          preview ??= URL.createObjectURL(one);
+          change(key, { name: one.name, size: one.size, preview });
+        }
+        stop.signal.throwIfAborted();
+        return send(one);
+      };
+      const done = needsFitting(file) ? fit() : send(file);
       done.then(
         (stored) => {
-          if (shown.preview) keepAs(pictureOf(stored.id), shown.preview);
+          if (preview) keepAs(pictureOf(stored.id), preview);
           change(key, { file: stored, progress: undefined });
         },
         (error: unknown) =>

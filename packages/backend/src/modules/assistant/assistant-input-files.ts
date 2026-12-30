@@ -1,5 +1,5 @@
 import type { AssistantMessage } from '@runtipi/common/schemas/assistant';
-import type { Attachments } from './assistant-attachments';
+import { type Attachments, largestMedia } from './assistant-attachments';
 import type { SavedConversation } from './assistant-store';
 import { privateKey, safeName } from './assistant-safe-path';
 import { hideSecretLines } from '../agent-access/agent-secrets';
@@ -26,7 +26,7 @@ export async function inputFiles(files: Attachments, conversation: SavedConversa
         characters -= bytesRead;
         if (bytesRead < file.size) text += '\n[More available with read_file]';
       }
-      const included = mime && (file.kind === 'image' || kind === 'claude') && file.size <= Math.min(remaining, 5 * 1024 ** 2);
+      const included = mime && (file.kind === 'image' || kind === 'claude') && file.size <= Math.min(remaining, largestMedia(mime));
       if (included) {
         const bytes = await handle.readFile();
         if (privateKey.test(bytes.toString('latin1'))) continue;

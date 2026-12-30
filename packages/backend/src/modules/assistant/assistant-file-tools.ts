@@ -67,6 +67,9 @@ export const isFileTool = (tool: string) => Object.hasOwn(fileTools, tool);
 export const sources = (tool: string, input: Input): Input[] =>
   tool === 'offer_download' ? (input.sources as Input[]) : tool === 'save_file' ? [input.source as Input] : [input];
 export const outsideApp = (source: Input) => !source.app && !source.upload && !source.url && source.text === undefined;
+export const siteOf = (address: unknown) => URL.parse(String(address))?.hostname ?? '';
+export const sitesOf = (tool: string, input: Input) => [...new Set(sources(tool, input).flatMap((s) => (s.url ? [siteOf(s.url)] : [])))].sort();
+export const siteKey = (site: string) => `site:${site}`;
 export const listed = (tool: string, input: Input) => tool === 'list_app_files' && !input.mount && !input.container && !input.service;
 export function scopeOf(tool: string, input: Input) {
   const items = sources(tool, input);

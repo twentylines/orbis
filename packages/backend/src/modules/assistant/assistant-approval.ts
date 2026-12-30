@@ -1,3 +1,4 @@
+import { siteOf } from './assistant-file-tools';
 import { publishedPorts } from '../docker/published-ports';
 import { actionFor } from '../agent-access/orbis-actions';
 import { firstSetup } from './assistant-setup';
@@ -81,13 +82,17 @@ export async function approval(
   const rootCommand = server && input.access === 'root';
   const drawn = lookTitle(plan.look, input);
   const subject = drawn.subject ?? about;
-  const title = server
-    ? rootCommand
-      ? 'Run as root on server'
-      : input.access === 'repair'
-        ? 'Repair server'
-        : 'Inspect server'
-    : (power?.title ?? words(drawn.title ?? (isReview(tool) ? `${reviews[tool]}: ${subject?.name}` : describeAction(tool, input, subject?.name))));
+  const title =
+    tool === 'read_file' && input.url
+      ? `Open ${siteOf(input.url)}`
+      : server
+        ? rootCommand
+          ? 'Run as root on server'
+          : input.access === 'repair'
+            ? 'Repair server'
+            : 'Inspect server'
+        : (power?.title ??
+          words(drawn.title ?? (isReview(tool) ? `${reviews[tool]}: ${subject?.name}` : describeAction(tool, input, subject?.name))));
   const manifest = tool === 'save_widget_draft' && isRecord(input.files) ? JSON.parse(String(input.files['widget.json'])) : null;
   const targetId = String(input.app ?? input.id ?? input.store ?? input.drive ?? manifest?.id ?? input.name ?? 'orbis');
   const kind: AssistantApproval['target']['kind'] = tool.includes('theme')
