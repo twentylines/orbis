@@ -709,9 +709,9 @@ impl Show {
     }
 
     fn draw_hints(&self, c: &mut Canvas) {
-        let main = self.pages[0].x;
+        let (back, main) = swap(self.pages[0].x);
         let lit = |page: Page| unit(self.pages[page as usize].x * 3.);
-        c.faded(unit(main * 2. - 1.), |c| {
+        c.faded(main, |c| {
             let mut x = LEFT;
             if self.fixable() {
                 x += self.hint(c, x, "K", "Keep this address", lit(Page::Router)) + GAP;
@@ -731,7 +731,7 @@ impl Show {
                 end -= GAP;
             }
         });
-        c.faded(unit(1. - main * 2.), |c| _ = self.hint(c, LEFT, "Esc", "Back", 0.));
+        c.faded(back, |c| _ = self.hint(c, LEFT, "Esc", "Back", 0.));
     }
 
     /// A key and what it does, on the same glass as the cards. Returns how wide it is.
@@ -838,9 +838,9 @@ impl Show {
 
     fn draw_main(&self, c: &mut Canvas, r: Rect, scale: f32, calm: f32, (dx, seen): (f32, f32)) {
         let (x, inner) = (r.x + 27., r.w - 54.);
-        let options = self.pages[2].x.clamp(0., 1.);
-        let router = self.pages[1].x.clamp(0., 1.);
-        c.faded(seen * (1. - options), |c| {
+        let (first, options) = swap(self.pages[2].x);
+        let (facts, router) = swap(self.pages[1].x);
+        c.faded(seen * first, |c| {
             c.zoomed(scale, x, r.y + 21., |c| {
                 let room = inner / scale;
                 let fit = |c: &mut Canvas, w: &Words, f: Face, room: f32| {
@@ -857,9 +857,9 @@ impl Show {
             })
         });
         if self.server.name.is_some() {
-            parts::server(c, r.x + r.w - 27. - 68., r.y + 18., 68., calm * (1. - options));
+            parts::server(c, r.x + r.w - 27. - 68., r.y + 18., 68., calm * first);
         }
-        c.faded(calm * (1. - options) * (1. - router), |c| {
+        c.faded(calm * first * facts, |c| {
             draw_facts(c, &self.look, &self.facts(), x, r.y + r.h - 21., inner)
         });
         c.faded(calm * router, |c| {
@@ -908,12 +908,12 @@ impl Show {
     /// The dots, or the code for a phone, and what they say.
     fn draw_display(&self, c: &mut Canvas, r: Rect, (dx, seen): (f32, f32), shown: f32, text: f32) {
         let phone = self.pages[3].x;
-        let there = phone.clamp(0., 1.);
+        let (dots, there) = swap(phone);
         let k = ((r.w - 42.) / SIDE).min(1.);
         let (x, y) = (r.x + (r.w - SIDE * k) / 2., r.y + 21.);
         c.zoomed(k, x, y, |c| {
             let middle = (x + SIDE / 2., y + SIDE / 2.);
-            c.faded((1. - there) * shown, |c| {
+            c.faded(dots * shown, |c| {
                 c.zoomed(1. - 0.12 * phone, middle.0, middle.1, |c| {
                     self.dots.draw(c, x, y, &self.look, self.wide.x.clamp(0., 1.))
                 })
@@ -996,6 +996,11 @@ impl Show {
             });
         });
     }
+}
+
+/// How much of the old and of the new is there. The new one waits until the old one has gone.
+fn swap(k: f32) -> (f32, f32) {
+    (unit(1. - 2. * k), unit(2. * k - 1.))
 }
 
 fn cap_width(c: &mut Canvas, key: &str) -> f32 {
