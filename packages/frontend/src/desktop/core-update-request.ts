@@ -11,7 +11,7 @@ const submittedUpdateKey = 'orbis-core-submitted-update-v1';
 // Age out stale reload hints, never an open progress screen.
 const submittedUpdateWaitMs = 30 * 60_000;
 export const submissionHadItsChance = ({ expiresAt }: SubmittedUpdate) => expiresAt - submittedUpdateWaitMs + coreApplyTimeoutMs < Date.now();
-let interrupted: (SubmittedUpdate & { rejected?: string }) | null = null;
+let interrupted: (SubmittedUpdate & { rejected?: string; noBackup?: boolean }) | null = null;
 const interruptedSnapshot = () => interrupted;
 export function useInterruptedSubmission() {
   return useSyncExternalStore(subscribe, interruptedSnapshot, noPreparation);
@@ -21,6 +21,9 @@ export function updateRequestRejected(error: unknown) {
   const status = error && typeof error === 'object' && 'status' in error ? Number(error.status) : 0;
   return status >= 400 && status < 500 && status !== 408;
 }
+
+/** The update may go on, only its backup may not. */
+const backupRefused = (error: unknown) => Boolean(error && typeof error === 'object' && 'status' in error && Number(error.status) === 422);
 
 const preparations = new Map<symbol, PendingPreparation>();
 const listeners = new Set<() => void>();
@@ -147,7 +150,7 @@ export async function duringCoreUpdateRequest<T>(
       const rejected = updateRequestRejected(error);
       if (rejected) clearSavedSubmission(submission.id);
       const reason = error instanceof Error && error.message.trim();
-      interrupted = { ...submission, ...(rejected ? { rejected: reason || 'Check Updates and try again.' } : {}) };
+      interrupted = { ...submission, ...(rejected ? { rejected: reason || 'Check Updates and try again.', noBackup: backupRefused(error) } : {}) };
     }
     throw error;
   } finally {

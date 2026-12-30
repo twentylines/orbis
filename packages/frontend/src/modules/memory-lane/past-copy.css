@@ -65,7 +65,7 @@
   position: fixed;
   inset: 0;
   background: var(--orbis-wallpaper-image, none) var(--orbis-wallpaper-position, 50% 0%) / var(--orbis-wallpaper-fit, cover) no-repeat;
-  filter: blur(24px) brightness(var(--orbis-bar-brightness, 0.46));
+  filter: blur(24px) saturate(2.16) contrast(var(--orbis-bar-contrast, 0.7)) brightness(var(--orbis-bar-brightness, 0.42));
 }
 .ml-past-copy .desktop-dock-glass::after {
   content: "";

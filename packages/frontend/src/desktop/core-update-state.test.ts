@@ -316,3 +316,27 @@ test('a provisional failed observation can return only after new matching proof,
     expect(reopens(watch)).toBe(false);
   }
 });
+
+test('the backup before an update counts up, and its end is not mistaken for a failed update', () => {
+  const at = (state: string, phase: string, more = {}) =>
+    advanceCoreUpdate(accepted(), {
+      type: 'status',
+      status: status(state, { currentTag: restoredTag, job: { id, state, targetTag, phase, ...more } }),
+      buildTag: restoredTag,
+    });
+  expect(at('running', 'backing-up', { backupPercent: 47 })).toMatchObject({ phase: 'backing-up', percent: 47 });
+  expect(at('running', 'backing-up', { backupPercent: null })?.percent).toBeUndefined();
+  expect(at('failed', 'backup-failed', { message: 'The disk is full.' })).toMatchObject({
+    phase: 'failed',
+    outcome: 'no-backup',
+    message: 'The disk is full.',
+  });
+  expect(at('failed', 'backup-cancelled', { message: 'Cancelled.' })).toMatchObject({ phase: 'returned', message: 'Cancelled.' });
+  const failed = at('failed', 'backup-failed');
+  const again = advanceCoreUpdate(failed, {
+    type: 'status',
+    status: status('running', { job: { id, state: 'running', targetTag, phase: 'downloading' } }),
+  });
+  expect(again?.phase).toBe('downloading');
+  expect(again?.outcome).toBeUndefined();
+});

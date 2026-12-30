@@ -30,6 +30,7 @@ test('independent phases update the matching operation during a main-server outa
   let watch: CoreUpdateWatch | null = accepted();
   for (const [phase, expected] of [
     ['preparing', 'preparing'],
+    ['backing-up', 'backing-up'],
     ['downloading', 'downloading'],
     ['stopping', 'updating'],
     ['snapshotting', 'updating'],

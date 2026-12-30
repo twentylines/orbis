@@ -7,6 +7,7 @@ import { useAutosavedToggle } from './use-autosaved-toggle';
 
 const fields = {
   'app-update-backups': 'backupBeforeAppUpdate',
+  'orbis-update-backups': 'backupBeforeOrbisUpdate',
   'guest-dashboard': 'guestDashboard',
   'advanced-settings': 'advancedSettings',
   'persist-proxy': 'persistTraefikConfig',

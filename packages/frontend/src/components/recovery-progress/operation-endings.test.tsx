@@ -19,6 +19,7 @@ vi.mock('@/lib/departure', () => ({ leaveForGood: () => left() }));
 
 const { holdRestoreFlight } = await import('./restore-hold');
 const { OperationBoundary } = await import('./operation-boundary');
+await import('@/desktop/host-update-watch');
 const left = vi.fn();
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const other = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -339,4 +340,45 @@ test('a restore that Memory Lane shows covers nothing, reloads nothing and keeps
   act(land);
   await wait(8000);
   expect(left).toHaveBeenCalledTimes(1);
+});
+
+const backup =
+  (state: string, phase: string, more = {}) =>
+  () =>
+    Response.json({ ...update(state), currentTag: 'v0.9.15', job: { id, targetTag, state, phase, message: 'The disk is full.', ...more } });
+const pressed = () => {
+  const sent: string[] = [];
+  const answer = globalThis.fetch;
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: string, init?: RequestInit) => {
+      if (init?.method !== 'POST' || !/host-updates\/(apply|cancel)$/.test(String(input))) return answer(input, init);
+      sent.push(`${String(input).split('/').at(-1)} ${init.body}`);
+      return Response.json({ jobId: id, state: 'running' });
+    }),
+  );
+  return sent;
+};
+
+test('a backup before an update can be cancelled while it runs', async () => {
+  remember('running', 'update');
+  host = backup('running', 'backing-up', { backupPercent: 47 });
+  operation = () => ({ state: 'updating' });
+  const sent = pressed();
+  await open();
+  act(() => screen.getByRole('button', { name: 'Cancel' }).click());
+  await wait(200);
+  expect(sent).toEqual([`cancel ${JSON.stringify({ jobId: id })}`]);
+});
+
+test('an update whose backup failed can go on without it', async () => {
+  remember('running', 'update');
+  host = backup('failed', 'backup-failed');
+  const sent = pressed();
+  await open(3000);
+  expect(scene).toMatchObject({ open: true, status: 'Backup failed', detail: 'The disk is full.' });
+  expect(left).not.toHaveBeenCalled();
+  act(() => screen.getByRole('button', { name: 'Update without backup' }).click());
+  await wait(200);
+  expect(sent).toEqual([`apply ${JSON.stringify({ planId: id, withoutBackup: true })}`]);
 });

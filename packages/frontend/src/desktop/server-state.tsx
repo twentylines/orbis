@@ -20,7 +20,15 @@ export type UpdateStatus = {
   coreState?: string;
   coreHealth?: string;
   reason?: string;
-  job?: { id?: string; state: string; targetTag: string; message?: string; phase?: string | null; download?: DownloadProgress };
+  job?: {
+    id?: string;
+    state: string;
+    targetTag: string;
+    message?: string;
+    phase?: string | null;
+    backupPercent?: number | null;
+    download?: DownloadProgress;
+  };
 };
 
 export const updateStatusQuery = ({ id: serverId, pairing }: ClusterServer) => ({

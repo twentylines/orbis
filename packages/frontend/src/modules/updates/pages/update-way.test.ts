@@ -22,6 +22,7 @@ const loaded = (more: object) => ({
 test('an update only goes forward from its first step to its last', () => {
   const ways = [
     job('preparing'),
+    job('backing-up', { backupPercent: 40 }),
     job('downloading'),
     job('downloading', loaded({ currentBytes: 50 })),
     job('downloading', loaded({ phase: 'extracting', currentBytes: 100, layersComplete: 2 })),

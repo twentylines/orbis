@@ -275,8 +275,8 @@ pub fn routes(domain: Option<&str>, local: Option<&str>, tailnet: Option<&str>) 
           - url: http://runtipi:3000
         healthCheck:
           path: /api/health
-          interval: 3s
-          timeout: 2s
+          interval: 5s
+          timeout: 4s
     orbis-dashboard:
       failover:
         service: orbis-core

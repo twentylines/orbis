@@ -150,11 +150,14 @@ function TableView({ node, controls, host }: { node: Table; controls: PageContro
   );
 }
 
+const holdsOnePage = ([only, ...others]: ViewNode[]): boolean =>
+  others.length === 0 && (only?.type === 'module' || (only?.type === 'element' && holdsOnePage(only.children)));
+
 function TabsView({ node, controls, host }: { node: TabRow; controls: PageControls; host: TemplateHost }) {
   const { id, tabs, open, side } = node;
   const panel = useRef<HTMLDivElement>(null);
   // One tab that only holds a whole page of Orbis: the parts of that page are the tabs.
-  const sheet = useSheetPages(panel, tabs.length === 1 && node.children.length === 1 && node.children[0]?.type === 'module');
+  const sheet = useSheetPages(panel, tabs.length === 1 && holdsOnePage(node.children));
   return (
     <Tabs.Root
       className="page-tabs"

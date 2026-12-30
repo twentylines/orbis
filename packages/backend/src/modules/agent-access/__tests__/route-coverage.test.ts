@@ -361,6 +361,7 @@ const serverSettings = {
     'forward-auth',
     'trusted-proxies',
     'app-update-backups',
+    'orbis-update-backups',
   ],
   app_data_move: ['app-data-path'],
   add_app_store: ['store-sources'],

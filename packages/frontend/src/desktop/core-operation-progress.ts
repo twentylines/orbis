@@ -5,6 +5,9 @@ import { readDownloadProgress, type DownloadProgress } from './download-progress
 const states = ['running', 'interrupted', 'recovering', 'complete', 'failed', 'rolled-back'] as const;
 const phases = [
   'preparing',
+  'backing-up',
+  'backup-failed',
+  'backup-cancelled',
   'downloading',
   'stopping',
   'snapshotting',
@@ -22,6 +25,7 @@ export type CoreOperationProgress = {
     state: (typeof states)[number];
     targetTag: string;
     phase: (typeof phases)[number] | null;
+    backupPercent?: number;
     download?: DownloadProgress;
   } | null;
 };
@@ -53,6 +57,7 @@ export function parseCoreOperationProgress(value: unknown): CoreOperationProgres
       state,
       targetTag: job.targetTag,
       phase: phases.find((known) => known === job.phase) ?? null,
+      ...(typeof job.backupPercent === 'number' && job.backupPercent >= 0 && job.backupPercent <= 100 ? { backupPercent: job.backupPercent } : {}),
       ...(download ? { download } : {}),
     },
   };

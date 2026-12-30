@@ -460,6 +460,15 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     operator: true,
   },
   {
+    id: 'orbis-update-backups',
+    look: 'every',
+    label: 'Back up before updating Orbis',
+    section: 'updates',
+    anchor: 'setting-orbis-update-backups',
+    aliases: 'memory lane backup before orbis update',
+    operator: true,
+  },
+  {
     id: 'store-app-updates',
     look: 'every',
     label: 'Automatic app updates',

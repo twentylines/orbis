@@ -23,10 +23,16 @@ const moments = [
   { value: 'scheduled', label: 'At a set time' },
 ] as const;
 
-function AppUpdateBackupSwitch() {
-  const toggle = useGeneralSettingToggle('app-update-backups', useWindowVisible());
+function UpdateBackupSwitch({ of }: { of: 'orbis' | 'app' }) {
+  const id = `${of}-update-backups` as const;
+  const toggle = useGeneralSettingToggle(id, useWindowVisible());
   return (
-    <SettingToggleRow id="setting-app-update-backups" label="Back up before updating" detail="Memory Lane keeps each app as it was" toggle={toggle} />
+    <SettingToggleRow
+      id={`setting-${id}`}
+      label="Back up before updating"
+      detail={of === 'app' ? 'Memory Lane keeps each app as it was' : 'Memory Lane saves your apps and settings first'}
+      toggle={toggle}
+    />
   );
 }
 
@@ -76,7 +82,7 @@ export function AutomaticUpdatesSettings({ mode = 'all' }: { mode?: 'all' | 'app
         <fieldset className="setting-rows" disabled={!independent}>
           {mode === 'all' ? <SettingToggleRow id="setting-update-orbis" label="Update automatically" detail={last} toggle={orbis} /> : null}
           {mode === 'apps' ? <AutomaticAppUpdateSwitch /> : null}
-          {mode === 'apps' ? <AppUpdateBackupSwitch /> : null}
+          <UpdateBackupSwitch of={mode === 'apps' ? 'app' : 'orbis'} />
           {mode === 'all' ? (
             <SettingChoiceRow
               label="When"

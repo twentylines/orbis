@@ -5,6 +5,7 @@ export type UpdateWay = { at: number; to: number };
 
 const legs: Record<string, [number, number]> = {
   preparing: [0, 0.08],
+  'backing-up': [0, 0.08],
   downloading: [0.08, 0.6],
   stopping: [0.6, 0.64],
   snapshotting: [0.64, 0.74],
@@ -19,7 +20,8 @@ const UNPACKING = 0.52;
 export function updateWay(job: UpdateStatus['job'], away: boolean): UpdateWay | undefined {
   if (job?.state !== 'queued' && job?.state !== 'running') return undefined;
   let [at, to] = legs[job.phase ?? 'preparing'] ?? [0, 0.08];
-  const { download } = job;
+  const { download, backupPercent } = job;
+  if (job.phase === 'backing-up' && typeof backupPercent === 'number') at = (to * backupPercent) / 100;
   if (job.phase === 'downloading' && download) {
     const { phase, currentBytes, totalBytes, layersComplete, layersTotal } = download;
     if (phase === 'complete') at = to;

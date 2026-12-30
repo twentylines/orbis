@@ -13,10 +13,9 @@ import {
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { SystemPrompt } from '@/components/notifications/orbis-toaster';
 import { useAppContext } from '@/context/app-context';
-import { applyCoreUpdate, type ReleaseCompatibility } from '@/desktop/core-update-api';
-import { duringCoreUpdateRequest } from '@/desktop/core-update-request';
-import { coreHostCanPlan, coreWatchIsActive, validCoreUpdate } from '@/desktop/core-update-state';
-import { rememberAcceptedCoreUpdate, useHostUpdateWatch } from '@/desktop/host-update-watch';
+import type { ReleaseCompatibility } from '@/desktop/core-update-api';
+import { coreHostCanPlan, coreWatchIsActive } from '@/desktop/core-update-state';
+import { submitCoreUpdate, useHostUpdateWatch } from '@/desktop/host-update-watch';
 import { mayLeavePages, openPages } from '@/desktop/open-pages';
 import { orbisName } from '@/desktop/orbis-version';
 import { useReviewExpired } from '@/desktop/use-review-expired';
@@ -70,17 +69,7 @@ export function CoreInstallProvider({ children, session, suspended }: PropsWithC
   const key = ['orbis-compatibility', 'update', user.id, review?.installed ?? '', 'apply'];
   const update = useMutation({
     mutationKey: key,
-    mutationFn: ({ tag, planId }: { tag: string; planId: string }) =>
-      duringCoreUpdateRequest(
-        async (submitted) => {
-          submitted(planId);
-          const result = await applyCoreUpdate(planId, tag);
-          if (result.jobId !== planId || !validCoreUpdate(result.jobId, tag)) throw new Error('The host returned an incomplete update response.');
-          rememberAcceptedCoreUpdate(result.jobId, tag);
-          return result;
-        },
-        { targetTag: tag },
-      ),
+    mutationFn: ({ tag, planId }: { tag: string; planId: string }) => submitCoreUpdate(planId, tag),
     onSettled: () => client.invalidateQueries({ queryKey: ['orbis-host-update-status'] }),
     retry: false,
   });

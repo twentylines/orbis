@@ -24,6 +24,7 @@ import {
   sameDisk,
   safetyOf,
   WITHOUT_SAFETY,
+  leapTo,
 } from './lane-model';
 
 const id = (n: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, '0')}`;
@@ -377,4 +378,21 @@ describe('recovery key', () => {
     expect(recoveryKeyText('FWAJ-UC45-GEHG-K96A-KE3S-P6HN-QGDF')).toBe('FWAJ-UC45-GEHG-K96A-KE3S-P6HN-QGDF');
     expect(recoveryKeyText(' something else ')).toBe('something else');
   });
+});
+
+test('only a long way leaves out its middle, and both ends of it are complete', () => {
+  expect(leapTo(2, 9, 40)).toBeNull();
+  const back = leapTo(0, 30, 40);
+  expect(back).toMatchObject({ at: 24, cards: [0, 1, 2, 3, 4, 5], shift: -24, first: 30, last: 35, back: true });
+  const home = leapTo(39, 0, 40);
+  expect(home).toMatchObject({ at: 6, shift: 33, first: 0, last: 4, back: false });
+  expect(home?.cards).toEqual([38, 39]);
+});
+
+test('turning round at the start of a long way keeps the windows that are left behind', () => {
+  const out = leapTo(0, 30, 40);
+  if (!out) throw new Error('No long way');
+  const turned = leapTo(out.at + 0.5, 0, 40, out);
+  expect(turned?.kept).toBe(true);
+  expect(turned?.cards).toBe(out.cards);
 });

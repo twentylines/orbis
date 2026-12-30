@@ -1,3 +1,6 @@
+.sheet-line-mark + * {
+  margin-inline-start: 4px;
+}
 .sheet-card {
   align-content: start;
 }
@@ -19,12 +22,16 @@
 :root[data-orbis-theme] [part~="tab.panel"] > section {
   padding-top: 7px;
 }
-.sheet-control {
-  grid-area: 1 / 1;
-}
 .sheet-lines .integration-icon > * {
   max-width: 16px;
   max-height: 16px;
+}
+.sheet-control {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  min-width: 0;
 }
 .sheet-row {
   display: grid;
@@ -50,7 +57,10 @@
 .sheet-row[data-kind="check"]:has(> .sheet-beside) {
   grid-template-columns: auto minmax(0, 1fr) auto;
 }
-.sheet-row[data-kind="check"] > .sheet-row > .sheet-beside {
+.sheet-row[data-kind="check"] > .sheet-control {
+  grid-area: 1 / 1;
+}
+.sheet-row > .sheet-beside {
   grid-area: 1 / 3 / span 2;
 }
 :is(.sheet-row:is([data-kind="field"], [data-kind="line"]) > .sheet-words, .sheet-fold > summary) [part~="form.label"]::after {
@@ -80,13 +90,6 @@
 .sheet-row[data-kind="line"] > .sheet-control:not(:last-child) {
   grid-row: 1 / span 2;
   grid-column-end: -1;
-}
-.sheet-control {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 6px;
-  min-width: 0;
 }
 .sheet-row[data-kind="field"] > .sheet-control > * {
   flex: 1 1 0;
@@ -236,4 +239,41 @@
   padding: 0;
   border: 0;
   background: none;
+}
+.sheet-check {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 3px 6px;
+  margin: 0;
+}
+.sheet-check > input {
+  margin: 0;
+}
+.sheet-check :is(strong, small) {
+  display: block;
+  font-size: inherit;
+  font-weight: inherit;
+}
+.sheet-table > table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+}
+.sheet-table :is(th, td) {
+  white-space: nowrap;
+  text-align: start;
+}
+.sheet-table :is(th, td):nth-child(2) {
+  width: 100%;
+  white-space: normal;
+}
+.sheet-link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+  background: none;
+  box-shadow: none;
+  font: inherit;
+  text-align: start;
 }

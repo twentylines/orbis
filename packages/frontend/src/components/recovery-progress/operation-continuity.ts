@@ -44,7 +44,11 @@ export function decodeOperationContinuity(raw: string | null, now = Date.now()):
     )
       return null;
     // The previous version may have left a step that no longer exists.
-    if (!['preparing', 'downloading', 'updating', 'starting', 'checking', 'recovering', 'failed', 'ready', 'returned'].includes(value.corePhase))
+    if (
+      !['preparing', 'backing-up', 'downloading', 'updating', 'starting', 'checking', 'recovering', 'failed', 'ready', 'returned'].includes(
+        value.corePhase,
+      )
+    )
       delete value.corePhase;
     if (value.corePhase && !value.targetTag) return null;
     if (!['restore', 'update', 'downgrade'].includes(value.operation)) return null;

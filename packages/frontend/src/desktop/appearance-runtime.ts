@@ -40,10 +40,6 @@ export function applyAppearanceRuntime(input: unknown, mode: string, root = docu
       const unit = channel / 255;
       return total + (unit <= 0.04045 ? unit / 12.92 : ((unit + 0.055) / 1.055) ** 2.4) * ([0.2126, 0.7152, 0.0722][index] ?? 0);
     }, 0);
-  const deepen = (value: number[]) => {
-    const grey = value.slice(0, 3).reduce((total, channel) => total + channel / 3, 0);
-    return value.slice(0, 3).map((channel) => Math.min(255, Math.max(0, grey + (channel - grey) * 3)) * 0.18);
-  };
   const contrast = (first: number[], second: number[]) => {
     const a = luminance(first);
     const b = luminance(second);
@@ -193,7 +189,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string, root = docu
   const chromeInk = colour(source.getPropertyValue('--desktop-chrome-ink').trim());
   // Only a theme can have light bars. Dark text on them needs them opaque, whatever lies behind.
   const lightInk = !themed || luminance(chromeInk) > 0.4;
-  const defaultChromeOpacity = themed ? (dark ? 0.28 : 0.8) : 0.56;
+  const defaultChromeOpacity = themed ? (dark ? 0.28 : 0.8) : dark ? 0.47 : 0.56;
   const defaultDockOpacity = themed ? Math.min(base('chrome')[3], defaultChromeOpacity) : defaultChromeOpacity;
   const dockAlpha = solid || !lightInk ? 1 : dockOpacity === null ? defaultDockOpacity : dockOpacity / 100;
   const defaultChromeChanged = !solid && chromeOpacity === null && chrome[3] > defaultChromeOpacity;
@@ -227,11 +223,10 @@ export function applyAppearanceRuntime(input: unknown, mode: string, root = docu
   const paneChanged = homeSurface[3] !== tintedSurface[3] || css(paneSurface) !== css(tintedSurface);
   set('pane-surface', css(paneSurface));
   const chromeTint = dark ? 0 : tint;
-  // The bars are a deep shade of the look's own colour. A palette of the user
-  // brings its own bars, and OLED keeps them black.
+  // Dark bars are black glass that takes its colour from what lies behind it, light
+  // ones a deep shade of the look's own colour. A palette of the user brings its own.
   if (!themed && (oled || themeColour || !root.style.getPropertyValue('--desktop-base-chrome-rgb'))) {
-    const deep = oled ? null : dark ? deepen(preset) : mix(chrome, black, 0.25);
-    for (let channel = 0; channel < 3; channel++) chrome[channel] = Math.round(deep?.[channel] ?? 8);
+    for (let channel = 0; channel < 3; channel++) chrome[channel] = dark || oled ? 8 : Math.round((chrome[channel] ?? 0) * 0.75);
     if (dark) set('chrome-rgb', '8, 8, 8');
   }
   const guardedGlass = !solid && (!themed || chromeOpacity !== null || dark);
@@ -279,8 +274,9 @@ export function applyAppearanceRuntime(input: unknown, mode: string, root = docu
   // would darken the backdrop as the user makes the dock more transparent.
   const dockBrightness = backdropBrightness([dockPaint[0], dockPaint[1], dockPaint[2], themed ? defaultDockOpacity : 0.6]);
   if (dockAlpha === 1) set('dock-filter', 'none');
-  // Bright and dark places behind the glass come closer together, so it stays see-through and white words stay readable.
-  if (!themed && dockAlpha < 1) set('dock-backdrop-brightness', 'saturate(1.8) contrast(0.7) brightness(0.42)');
+  // Bright and dark places behind light bars come closer together, so they stay see-through and white words stay readable.
+  if (!themed && dockAlpha < 1)
+    set('dock-backdrop-brightness', dark ? 'saturate(1.8) brightness(0.64)' : 'saturate(1.8) contrast(0.7) brightness(0.42)');
   else if (dockAlpha < 1 && dockBrightness < 1) set('dock-backdrop-brightness', `brightness(${dockBrightness})`);
   if (brightness < 1) {
     set('chrome-backdrop-brightness', `brightness(${brightness})`);
@@ -310,7 +306,10 @@ export function applyAppearanceRuntime(input: unknown, mode: string, root = docu
   // Fade out the bar's smoked tint towards transparent. Inverting the
   // brightness as opacity changes would make the slider appear stuck.
   if (themed && tintedChrome[3] < 0.47) set('bar-brightness', String(1 - (0.54 * tintedChrome[3]) / 0.47));
-  if (!themed && tintedChrome[3] < 0.3) {
+  if (!themed && dark) {
+    set('bar-brightness', String(1 - (0.48 * Math.min(tintedChrome[3], 0.47)) / 0.47));
+    set('bar-contrast', '1');
+  } else if (!themed && tintedChrome[3] < 0.3) {
     set('bar-brightness', String(1 - (0.58 * tintedChrome[3]) / 0.3));
     set('bar-contrast', String(1 - tintedChrome[3]));
   }

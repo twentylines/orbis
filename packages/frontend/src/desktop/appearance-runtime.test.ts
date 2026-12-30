@@ -140,7 +140,7 @@ describe('saved appearance applied before hydration and to live materials', () =
     expect(properties.get('--orbis-chrome')).toBe('rgba(8, 8, 8, 0.67)');
     expect(properties.get('--orbis-dock-surface')).toBe('rgba(8, 8, 8, 0)');
     const reset = apply({ ...changed, dockOpacity: null }, { dark: true });
-    expect(reset.properties.get('--orbis-dock-surface')).toBe('rgba(8, 8, 8, 0.3)');
+    expect(reset.properties.get('--orbis-dock-surface')).toBe('rgba(8, 8, 8, 0.47)');
     expect(reset.properties.has('--orbis-dock-filter')).toBe(false);
     expect(apply({ ...changed, dockOpacity: 100 }, { dark: true }).properties.get('--orbis-dock-filter')).toBe('none');
     const glass = apply({ ...changed, dockOpacity: 60 }, { dark: true });
@@ -387,14 +387,15 @@ describe('saved appearance applied before hydration and to live materials', () =
         const menu = rgb(properties.get('--orbis-menu-surface') ?? '');
         const chrome = rgb(properties.get('--orbis-chrome') ?? tokens['--desktop-base-chrome'] ?? '');
         expect(menu[3]).toBe(0.78);
-        expect(chrome[3]).toBe(0.3);
+        expect(chrome[3]).toBe(dark ? 0.47 : 0.56);
         const dock = rgb(properties.get('--orbis-dock-surface') ?? properties.get('--orbis-chrome') ?? '');
-        expect(dock[3]).toBe(0.3);
-        const [saturate, pull, dim] = (properties.get('--orbis-dock-backdrop-brightness')?.match(/[\d.]+/g) ?? []).map(Number);
-        expect(saturate).toBe(1.8);
+        expect(dock[3]).toBe(dark ? 0.47 : 0.56);
+        const filter = properties.get('--orbis-dock-backdrop-brightness') ?? '';
+        const amount = (name: string) => Number(filter.match(new RegExp(`${name}\\(([\\d.]+)`))?.[1] ?? 1);
+        expect(amount('saturate')).toBe(1.8);
         expect(rgb(properties.get('--orbis-pane-surface') ?? '')[3]).toBe(0.9);
         for (const wallpaper of [0, 255]) {
-          const seen = ((wallpaper - 127.5) * (pull ?? 1) + 127.5) * (dim ?? 1);
+          const seen = ((wallpaper - 127.5) * amount('contrast') + 127.5) * amount('brightness');
           for (const bar of [chrome, dock])
             for (const tile of [0, 0.095])
               expect(
@@ -418,7 +419,7 @@ describe('saved appearance applied before hydration and to live materials', () =
     const options = { dark: true, tokens: actualPalette('stone', true) };
     const defaults = apply({}, options).properties;
     const reference = apply(
-      { materialMode: 'custom', transparency: 'glass', surfaceOpacity: 90, chromeOpacity: 30, chromeBlur: 24, glassTint: 0 },
+      { materialMode: 'custom', transparency: 'glass', surfaceOpacity: 90, chromeOpacity: 47, chromeBlur: 24, glassTint: 0 },
       options,
     ).properties;
     for (const token of ['pane-surface', 'chrome', 'chrome-backdrop-brightness', 'chrome-muted', 'chrome-focus']) {
@@ -463,11 +464,16 @@ describe('saved appearance applied before hydration and to live materials', () =
       }
     }
   });
-  test('dark chrome stays neutral across presets and custom colours while actions retain their accent', () => {
+  test('dark bars are black glass that takes its colour from what lies behind it', () => {
     for (const preset of themePresets) {
       const options = { dark: true, tokens: actualPalette(preset, true) };
       const normal = apply({}, options).properties;
-      expect(rgb(normal.get('--orbis-chrome') ?? '')).toEqual([8, 8, 8, 0.3]);
+      const bar = rgb(normal.get('--orbis-chrome') ?? '');
+      expect(bar).toEqual([8, 8, 8, 0.47]);
+      expect(normal.get('--orbis-bar-contrast')).toBe('1');
+      expect(Number(normal.get('--orbis-bar-brightness'))).toBeCloseTo(0.52);
+      const oled = apply({ oledDark: true }, options).properties.get('--orbis-chrome') ?? '';
+      expect(rgb(oled).slice(0, 3)).toEqual([8, 8, 8]);
       expect(normal.get('--orbis-chrome-filter')).toBe('blur(24px) saturate(1.2)');
       for (const chromeOpacity of [10, 28, 76, 100]) {
         const custom = apply({ materialMode: 'custom', chromeOpacity, glassTint: 30, themeColour: '#ed6929', accent: '#df4e09' }, options).properties;

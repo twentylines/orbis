@@ -41,7 +41,7 @@ test('a dark-mode result focuses its actual control inside the exact setting sec
     },
     scrollIntoView: (options: unknown) => calls.push(options),
   };
-  const target = { closest: (selector: string) => (selector === '[hidden]' ? null : section), matches: () => true };
+  const target = { closest: (selector: string) => (selector.endsWith('[hidden]') ? null : section), matches: () => true };
   const root = {
     querySelector: (selector: string) => {
       calls.push(selector);
@@ -49,13 +49,21 @@ test('a dark-mode result focuses its actual control inside the exact setting sec
     },
   } as unknown as HTMLElement;
   expect(revealSetting(root, entry, true)).toBe(true);
-  expect(calls).toEqual(['[id="appearance-mode"]', '[data-setting-value="dark"]', { block: 'start', behavior: 'instant' }, { preventScroll: true }]);
+  expect(calls).toEqual([
+    '[id="appearance-mode"]',
+    '[id="appearance-mode"]',
+    '[data-setting-value="dark"]',
+    { block: 'start', behavior: 'instant' },
+    { preventScroll: true },
+  ]);
 });
 test('missing and hidden targets never redirect focus to unrelated controls', () => {
   const entry = settingsCatalogue[0];
   if (!entry) throw new Error('Missing catalogue entry.');
   expect(revealSetting({ querySelector: () => null } as unknown as HTMLElement, entry, false)).toBe(false);
-  expect(revealSetting({ querySelector: () => ({ closest: () => ({}) }) } as unknown as HTMLElement, entry, false)).toBe(false);
+  expect(revealSetting({ querySelector: () => ({ closest: () => ({ dispatchEvent: () => true }) }) } as unknown as HTMLElement, entry, false)).toBe(
+    false,
+  );
 });
 
 test('a labelled range result reveals that control group instead of the first wallpaper control', () => {
@@ -70,7 +78,7 @@ test('a labelled range result reveals that control group instead of the first wa
       { textContent: 'Dim wallpaper 25%', control: input },
     ],
   };
-  const target = { matches: () => true, closest: (selector: string) => (selector === '[hidden]' ? null : section) };
+  const target = { matches: () => true, closest: (selector: string) => (selector.endsWith('[hidden]') ? null : section) };
   expect(revealSetting({ querySelector: () => target } as unknown as HTMLElement, entry, true)).toBe(true);
   expect(actions).toEqual(['reveal-range', 'focus-dim']);
 });
@@ -87,7 +95,7 @@ test('a hidden wallpaper layout result focuses the match switch without changing
   const section = {
     querySelectorAll: () => [{ textContent: 'Match the colour preset', control: toggle }],
   };
-  const target = { matches: () => true, closest: (selector: string) => (selector === '[hidden]' ? null : section) };
+  const target = { matches: () => true, closest: (selector: string) => (selector.endsWith('[hidden]') ? null : section) };
   expect(revealSetting({ querySelector: () => target } as unknown as HTMLElement, entry, true)).toBe(true);
   expect(actions).toEqual(['reveal-match', 'focus-match']);
 });

@@ -52,9 +52,9 @@ export async function hostRequest<T>(path: string, body?: object, signal?: Abort
 
 // A proxy rebind can close the connection carrying the acknowledgement.
 // Read back the exact accepted job. Never submit the installation twice.
-export async function applyCoreUpdate(planId: string, tag: string) {
+export async function applyCoreUpdate(planId: string, tag: string, withoutBackup = false) {
   try {
-    return await hostRequest<{ jobId: string; state: string }>('apply', { planId });
+    return await hostRequest<{ jobId: string; state: string }>('apply', { planId, ...(withoutBackup && { withoutBackup }) });
   } catch (error) {
     if (updateRequestRejected(error)) throw error;
     // The operation boundary continues watching if neither endpoint can answer yet.

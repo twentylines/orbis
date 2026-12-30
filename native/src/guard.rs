@@ -185,7 +185,16 @@ impl Guard {
         shown["job"] = if job.is_object() {
             keep(
                 &job,
-                &["id", "state", "targetTag", "phase", "download", "component", "issue"],
+                &[
+                    "id",
+                    "state",
+                    "targetTag",
+                    "phase",
+                    "download",
+                    "backupPercent",
+                    "component",
+                    "issue",
+                ],
             )
         } else {
             Value::Null

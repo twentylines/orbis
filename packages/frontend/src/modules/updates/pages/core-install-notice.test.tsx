@@ -3,15 +3,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import toast from 'react-hot-toast';
 import { afterEach, expect, test, vi } from 'vitest';
 import { OrbisToaster } from '@/components/notifications/orbis-toaster';
-import { applyCoreUpdate } from '@/desktop/core-update-api';
+import { submitCoreUpdate } from '@/desktop/host-update-watch';
 import { setOpenPages } from '@/desktop/open-pages';
 import { CoreInstallProvider, useInstallReview } from './core-install-notice';
 
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, operator: true } }) }));
 vi.mock('@/desktop/preferences', () => ({ useDesktopDisplay: () => ({ preferences: { preset: 'ocean' }, resolvedMode: 'dark' }) }));
-vi.mock('@/desktop/core-update-api', () => ({ applyCoreUpdate: vi.fn() }));
 vi.mock('@/desktop/host-update-watch', () => ({
-  rememberAcceptedCoreUpdate: vi.fn(),
+  submitCoreUpdate: vi.fn(),
   useHostUpdateWatch: () => ({
     core: { currentTag: 'v0.9.14-beta.5', available: true, enrolled: true, imageMatches: true, coreState: 'running', coreHealth: 'healthy' },
   }),
@@ -82,18 +81,18 @@ test('keeps a verified update actionable in the tray without taking focus or rep
   rerender(view());
   fireEvent.click(tray.getByLabelText('Cancel update'));
   await waitFor(() => expect(tray.queryByLabelText('Update')).toBeNull());
-  expect(applyCoreUpdate).not.toHaveBeenCalled();
+  expect(submitCoreUpdate).not.toHaveBeenCalled();
 });
 
 test('submits only the verified plan and retires both choices on approval', async () => {
-  vi.mocked(applyCoreUpdate).mockResolvedValue({ jobId: planId, state: 'running' });
+  vi.mocked(submitCoreUpdate).mockResolvedValue({ jobId: planId, state: 'running' });
   render(desktop()());
   fireEvent.click(screen.getByText('Download ready'));
   const confirm = screen.getByLabelText('Update');
   fireEvent.click(confirm);
   fireEvent.click(confirm);
-  await waitFor(() => expect(applyCoreUpdate).toHaveBeenCalledWith(planId, review.tag));
-  expect(applyCoreUpdate).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(submitCoreUpdate).toHaveBeenCalledWith(planId, review.tag));
+  expect(submitCoreUpdate).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(screen.queryByLabelText('Cancel update')).toBeNull());
 });
 
@@ -104,11 +103,11 @@ test('asks about unsaved work in the page windows first, and starts nothing when
   fireEvent.click(screen.getByText('Download ready'));
   fireEvent.click(screen.getByLabelText('Update'));
   await waitFor(() => expect(mayLeave).toHaveBeenCalledOnce());
-  expect(applyCoreUpdate).not.toHaveBeenCalled();
+  expect(submitCoreUpdate).not.toHaveBeenCalled();
   mayLeave.mockResolvedValue(true);
-  vi.mocked(applyCoreUpdate).mockResolvedValue({ jobId: planId, state: 'running' });
+  vi.mocked(submitCoreUpdate).mockResolvedValue({ jobId: planId, state: 'running' });
   fireEvent.click(screen.getByLabelText('Update'));
-  await waitFor(() => expect(applyCoreUpdate).toHaveBeenCalledOnce());
+  await waitFor(() => expect(submitCoreUpdate).toHaveBeenCalledOnce());
   close();
 });
 
@@ -121,5 +120,5 @@ test('an expired prompt cannot install and does not survive suspension', async (
   rerender(view(false, true));
   rerender(view());
   await waitFor(() => expect(screen.queryByLabelText('Update')).toBeNull());
-  expect(applyCoreUpdate).not.toHaveBeenCalled();
+  expect(submitCoreUpdate).not.toHaveBeenCalled();
 });

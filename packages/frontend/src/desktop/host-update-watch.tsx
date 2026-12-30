@@ -6,7 +6,14 @@ import { useIsMutating, useQuery, useQueryClient, type UseQueryResult } from '@t
 import { setupSession } from '@/components/setup/setup-session';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from './window-visibility';
-import { coreUpdateRequestPending, forgetAcceptedCoreUpdate, publishAcceptedCoreUpdate, useAcceptedCoreUpdate } from './core-update-request';
+import { applyCoreUpdate } from './core-update-api';
+import {
+  coreUpdateRequestPending,
+  duringCoreUpdateRequest,
+  forgetAcceptedCoreUpdate,
+  publishAcceptedCoreUpdate,
+  useAcceptedCoreUpdate,
+} from './core-update-request';
 import { observeCoreOperationProgress, readCoreOperationProgress } from './core-operation-progress';
 import {
   armStartedOperation,
@@ -63,6 +70,20 @@ export function rememberAcceptedCoreUpdate(id: string, targetTag: string, operat
   if (storage) armStartedOperation(id, operation, storage, Date.now(), targetTag);
   updatePending = true;
   publishAcceptedCoreUpdate({ id, targetTag, operation });
+}
+
+/** Sends a reviewed update once, and keeps watching it when the answer gets lost. */
+export function submitCoreUpdate(planId: string, tag: string, withoutBackup = false) {
+  return duringCoreUpdateRequest(
+    async (submitted) => {
+      submitted(planId);
+      const result = await applyCoreUpdate(planId, tag, withoutBackup);
+      if (result.jobId !== planId || !validCoreUpdate(result.jobId, tag)) throw new Error('The host returned an incomplete update response.');
+      rememberAcceptedCoreUpdate(result.jobId, tag);
+      return result;
+    },
+    { targetTag: tag },
+  );
 }
 
 async function readHost<T>(path: string, signal: AbortSignal): Promise<T> {

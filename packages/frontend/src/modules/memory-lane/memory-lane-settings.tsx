@@ -41,6 +41,7 @@ type Status = {
   tail?: string | undefined;
   more?: string | undefined;
   value?: string | undefined;
+  first?: boolean;
   action?: { label: string; run: () => void };
 };
 

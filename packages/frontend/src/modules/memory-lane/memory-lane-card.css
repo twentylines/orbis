@@ -330,7 +330,7 @@ button.mlc-fact:is(:hover, [aria-expanded="true"]) {
     font-size: 23px;
     line-height: 32px;
   }
-  .mlc[data-tone] .mlc-title {
+  .mlc:is([data-tone], [data-first]) .mlc-title {
     gap: 6px;
     font-size: 19px;
   }

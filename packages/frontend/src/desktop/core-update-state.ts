@@ -14,6 +14,7 @@ export type CoreUpdateJob = {
   phase?: string | null;
   download?: DownloadProgress;
   backupPolicy?: 'none' | 'automatic';
+  backupPercent?: number | null;
 };
 export type CoreUpdateStatus = {
   available: boolean;
@@ -42,14 +43,16 @@ export type CoreUpdateStatus = {
 export type CoreUpdateWatch = {
   id: string;
   targetTag: string;
-  phase: 'preparing' | 'downloading' | 'updating' | 'starting' | 'checking' | 'recovering' | 'failed' | 'ready' | 'returned';
+  phase: 'preparing' | 'backing-up' | 'downloading' | 'updating' | 'starting' | 'checking' | 'recovering' | 'failed' | 'ready' | 'returned';
   returnedTag?: string;
-  outcome?: 'rolled-back' | 'aborted' | 'interrupted';
+  outcome?: 'rolled-back' | 'aborted' | 'interrupted' | 'no-backup';
   message: string;
   refreshIssued: boolean;
   download?: DownloadProgress;
   operation?: CoreUpdateOperation;
   progressUnavailable?: true;
+  /** How far the backup before the update is. */
+  percent?: number;
 };
 export type CoreUpdateEvent =
   | { type: 'accepted'; id: string; targetTag: string; operation?: CoreUpdateOperation }
@@ -73,9 +76,11 @@ export const coreHostCanPlan = (host: CoreUpdateStatus | undefined, installed: s
   );
 export const coreWatchIsActive = (watch: CoreUpdateWatch | null) => Boolean(watch && !watch.refreshIssued && watch.phase !== 'failed');
 export const validCoreUpdate = (id: string, targetTag: string) => jobId.test(id) && releaseTag.test(targetTag);
-export function coreUpdateTitle(phase: CoreUpdateWatch['phase'] | 'interrupted', operation: CoreUpdateOperation = 'update') {
+export function coreUpdateTitle(phase: CoreUpdateWatch['phase'] | 'interrupted' | 'no-backup', operation: CoreUpdateOperation = 'update') {
   const titles = {
     preparing: operation === 'downgrade' ? 'Preparing downgrade' : 'Preparing update',
+    'backing-up': 'Backing up',
+    'no-backup': 'Backup failed',
     downloading: 'Downloading Orbis',
     updating: operation === 'downgrade' ? 'Downgrading Orbis' : 'Installing Orbis',
     starting: 'Starting Orbis',
@@ -94,6 +99,7 @@ export const preparingUpdateDetail = 'Checking the release and available storage
 export function coreUpdatePhaseMessage(phase?: string | null): string | undefined {
   const messages: Record<string, string> = {
     preparing: preparingUpdateDetail,
+    'backing-up': 'Memory Lane saves your apps and settings.',
     downloading: 'Downloading Orbis…',
     stopping: 'Your apps will keep running.',
     snapshotting: 'Backing up Orbis.',
@@ -106,7 +112,7 @@ export function coreUpdatePhaseMessage(phase?: string | null): string | undefine
 
 // During handoff the Host and the responder can deliver out-of-order samples.
 // Only gate ordinary forward progress. Recovery and terminal results always win.
-const forwardPhases = ['preparing', 'downloading', 'updating', 'starting', 'checking'];
+const forwardPhases = ['preparing', 'backing-up', 'downloading', 'updating', 'starting', 'checking'];
 export function advanceCoreUpdate(watch: CoreUpdateWatch | null, event: CoreUpdateEvent): CoreUpdateWatch | null {
   const next = applyObservation(watch, event);
   if (watch && next && event.type === 'status' && event.status.job?.id === watch.id && event.status.job.targetTag === watch.targetTag) {
@@ -159,10 +165,17 @@ function applyObservation(watch: CoreUpdateWatch | null, event: CoreUpdateEvent)
     outcome: undefined,
     download: readDownloadProgress(job.download),
     progressUnavailable: undefined,
+    percent: undefined,
   };
+  if (job.phase === 'backup-failed') return { ...next, phase: 'failed', outcome: 'no-backup', message: job.message?.trim() ?? '' };
   if (job.state === 'interrupted') return { ...next, phase: 'failed', outcome: 'interrupted', message: job.message?.trim() ?? '' };
   if (['failed', 'rolled-back'].includes(job.state)) {
-    const outcome = job.state === 'rolled-back' ? 'rolled-back' : job.state === 'failed' && job.phase === 'aborted' ? 'aborted' : undefined;
+    const outcome =
+      job.state === 'rolled-back'
+        ? 'rolled-back'
+        : job.state === 'failed' && ['aborted', 'backup-cancelled'].includes(job.phase ?? '')
+          ? 'aborted'
+          : undefined;
     const currentTag = typeof status.currentTag === 'string' ? status.currentTag : '';
     const healthyCurrent =
       status.enrolled === true &&
@@ -174,6 +187,8 @@ function applyObservation(watch: CoreUpdateWatch | null, event: CoreUpdateEvent)
       currentTag === buildTag;
     if (outcome && healthyCurrent) {
       const action = next.operation === 'downgrade' ? 'downgrade' : 'update';
+      if (job.phase === 'backup-cancelled')
+        return { ...next, phase: 'returned', returnedTag: currentTag, outcome, message: job.message?.trim() ?? '' };
       const reason = job.message ? `${job.message.trim()} ` : '';
       return {
         ...next,
@@ -196,6 +211,13 @@ function applyObservation(watch: CoreUpdateWatch | null, event: CoreUpdateEvent)
     return { ...next, phase: 'checking', message: coreUpdatePhaseMessage('verifying') ?? next.message };
   if (job.state === 'queued' || job.phase === 'preparing')
     return { ...next, phase: 'preparing', message: coreUpdatePhaseMessage('preparing') ?? next.message };
+  if (job.phase === 'backing-up')
+    return {
+      ...next,
+      phase: 'backing-up',
+      message: coreUpdatePhaseMessage('backing-up') ?? next.message,
+      ...(typeof job.backupPercent === 'number' ? { percent: job.backupPercent } : {}),
+    };
   if (job.state === 'running' && ['stopping', 'snapshotting', 'installing'].includes(job.phase ?? '')) {
     // Control services are deliberately offline during the protected cutover.
     // Their health cannot describe which step this matching active job is doing.

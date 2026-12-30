@@ -1,5 +1,6 @@
 import { leaveForGood } from '@/lib/departure';
 import { UpdateStages } from './update-stages';
+import { UpdateBackupProgress } from './update-backup-progress';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import {
   Suspense,
@@ -44,6 +45,7 @@ import {
   type CoreUpdateStatus,
   type CoreUpdateWatch,
 } from '@/desktop/core-update-state';
+import { hostRequest } from '@/desktop/core-update-api';
 import { OperationStartupContext } from '@/components/startup/operation-startup';
 import { StartupBoundary } from '@/components/startup/startup-boundary';
 import { StartupSurface } from '@/components/startup/startup-surface';
@@ -306,6 +308,21 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     if (operationAllowsDeparture(newest)) openOrbis(newest);
     else setAttempt((previous) => previous + 1);
   };
+  const act = async (work: () => Promise<unknown>) => {
+    setActionBusy(true);
+    setActionError(null);
+    try {
+      await work();
+      setAttempt((previous) => previous + 1);
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : 'Orbis did not answer. Try again.');
+    } finally {
+      setActionBusy(false);
+    }
+  };
+  const updateWithoutBackup = ({ id, targetTag }: { id: string; targetTag: string }) =>
+    act(async () => (await import('@/desktop/host-update-watch')).submitCoreUpdate(id, targetTag, true));
+  const cancelBackup = (jobId: string) => act(() => hostRequest('cancel', { jobId }));
   const followingUpdate = Boolean(preparation || accepted || core || resumedSubmission);
   const activeKind =
     snapshot?.operation ??
@@ -805,7 +822,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const kind = pendingPreparation?.operation ?? (pendingPreparation ? 'update' : (activeKind ?? 'restore'));
   const restoration = kind === 'restore' && job && server.state === 'idle' && matchingTerminal ? restorePresentation(job, false) : undefined;
   const cached = core?.phase === 'downloading' && core.download?.alreadyCached;
-  const corePhase = cached ? 'preparing' : core?.outcome === 'interrupted' ? 'interrupted' : core?.phase;
+  const corePhase = cached ? 'preparing' : core?.outcome === 'interrupted' || core?.outcome === 'no-backup' ? core.outcome : core?.phase;
   const coreStage = corePhase ? coreUpdateTitle(corePhase, core?.operation) : undefined;
   const reconnecting = core ? core.phase !== 'failed' && core.progressUnavailable === true : waiting;
   const unreadable = useUnreadableAddress();
@@ -819,11 +836,25 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const automaticReturn = core?.phase === 'recovering' || core?.phase === 'returned';
   const hostRecovery = server.state === 'recovery' && !automaticReturn && !job;
   const interrupted = kind !== 'restore' && core?.phase === 'failed';
+  const noBackup = interrupted && core?.outcome === 'no-backup';
+  const backingUp = core?.phase === 'backing-up' && !reconnecting;
   const recoveryLink = (
     <Button asChild>
       <a href="/recovery/">Open Sentinel</a>
     </Button>
   );
+  const backToUpdates = resumedSubmission ? (
+    <Button
+      variant={lostReply?.noBackup ? 'outline' : undefined}
+      onClick={() => {
+        forgetSubmittedCoreUpdate(resumedSubmission.id);
+        setReloaded(null);
+        setNotStarted(false);
+      }}
+    >
+      Back to Updates
+    </Button>
+  ) : undefined;
   const terminalHelp = (
     <p className="recovery-terminal">
       On the server, run <code>orbis</code> to recover and start Orbis.
@@ -840,12 +871,12 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       : kind !== 'restore' && core
         ? coreStage
         : (stageStatus ?? (server.state === 'restoring' ? 'Restoring your server' : 'Checking system operation')));
-  let progressStatus = download ? undefined : status;
+  let progressStatus = download || backingUp ? undefined : status;
   let progressDetail =
     actionError ??
     (interrupted ? core?.message || 'Open Sentinel to see what happened.' : undefined) ??
     (core?.phase === 'recovering' ? 'Orbis will reopen automatically.' : undefined) ??
-    (core && core.outcome !== 'interrupted' && ['failed', 'returned', 'updating', 'preparing'].includes(core.phase)
+    (core && core.outcome !== 'interrupted' && ['failed', 'returned', 'updating', 'preparing', 'backing-up'].includes(core.phase)
       ? core.message || undefined
       : undefined) ??
     (job && job.status !== 'succeeded' ? job.message : undefined) ??
@@ -912,7 +943,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           reason: undone ? 'update-undone' : 'update',
           target: 'orbis',
           step: progressStatus ?? coreStage ?? title,
-          progress: download?.totalBytes ? (download.currentBytes / download.totalBytes) * 100 : undefined,
+          progress: download?.totalBytes ? (download.currentBytes / download.totalBytes) * 100 : core?.percent,
           problem: (undone && core?.message) || (overdue ? 'This is taking longer than usual.' : undefined),
         }
       : null;
@@ -1032,7 +1063,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           ) : null
         }
         progressContent={
-          interrupted && core ? (
+          noBackup ? undefined : interrupted && core ? (
             <dl part="facts" className="recovery-report">
               <dt part="facts.name">Last step</dt>
               <dd part="facts.value">{report?.phase ? report.phase.replaceAll('-', ' ') : 'Not recorded'}</dd>
@@ -1045,6 +1076,8 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             </dl>
           ) : download ? (
             <UpdateDownloadProgress value={download} />
+          ) : backingUp ? (
+            <UpdateBackupProgress percentage={core.percent} />
           ) : undefined
         }
         active={
@@ -1065,15 +1098,27 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
                 Open new address
               </a>
             </Button>
-          ) : refused && resumedSubmission ? (
-            <Button
-              onClick={() => {
-                forgetSubmittedCoreUpdate(resumedSubmission.id);
-                setReloaded(null);
-                setNotStarted(false);
-              }}
-            >
-              Back to Updates
+          ) : refused && resumedSubmission && lostReply?.noBackup ? (
+            <>
+              <Button intent="primary" onClick={() => void updateWithoutBackup(resumedSubmission)}>
+                Update without backup
+              </Button>
+              {backToUpdates}
+            </>
+          ) : refused ? (
+            backToUpdates
+          ) : noBackup && core ? (
+            <>
+              <Button intent="primary" disabled={actionBusy} onClick={() => void updateWithoutBackup(core)}>
+                Update without backup
+              </Button>
+              <Button variant="outline" disabled={!usableAfterFailure} onClick={() => void openAnyway()}>
+                Back to Updates
+              </Button>
+            </>
+          ) : backingUp ? (
+            <Button variant="outline" disabled={actionBusy} onClick={() => void cancelBackup(core.id)}>
+              Cancel
             </Button>
           ) : interrupted || hostRecovery || overdue || doubtful ? (
             <>
