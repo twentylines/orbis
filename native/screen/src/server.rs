@@ -20,6 +20,9 @@ const GAP: f32 = 12.;
 const CODE: f32 = 288.;
 const KEEP: f32 = 158.;
 const RADIUS: f32 = 28.;
+/// The keys below the cards, and the space around everything in them.
+const CAP: f32 = 32.;
+const INSET: f32 = 12.;
 const EYE: (f32, f32) = (W * 0.36, TOP + TALL / 2.);
 const MIDDLE: (f32, f32) = (600., 380.);
 const MARK: (f32, f32) = (78., 111.);
@@ -32,6 +35,7 @@ const STAGE: Face = face(24., 660, -0.02);
 const SMALL: Face = face(17., 600, 0.);
 const TERM: Face = face(15., 600, 0.);
 const FACT: Face = face(22., 670, -0.02);
+const LETTER: Face = face(15., 680, 0.);
 const KEY: Face = face(27., 700, 0.);
 
 const LAND: f32 = 1.02;
@@ -512,7 +516,7 @@ impl Show {
             if s.resting() { s.snap() } else { busy = true }
         }
         let windows = self.wish == Wish::Windows;
-        self.pressed.to = (self.holding() && windows) as u8 as f32;
+        self.pressed.to = self.holding() as u8 as f32;
         if self.held.is_none() && self.gone.is_none() {
             self.full = (self.full - dt * 3.).max(0.);
         }
@@ -705,35 +709,51 @@ impl Show {
     }
 
     fn draw_hints(&self, c: &mut Canvas) {
-        let main = self.pages[0].x.clamp(0., 1.);
-        c.faded(main, |c| {
+        let main = self.pages[0].x;
+        let lit = |page: Page| unit(self.pages[page as usize].x * 3.);
+        c.faded(unit(main * 2. - 1.), |c| {
             let mut x = LEFT;
             if self.fixable() {
-                x = self.hint(c, x, "K", "Keep this address") + 28.;
+                x += self.hint(c, x, "K", "Keep this address", lit(Page::Router)) + GAP;
             }
             if self.code.is_some() {
-                x = self.hint(c, x, "P", "Open on a phone") + 28.;
+                x += self.hint(c, x, "P", "Open on a phone", lit(Page::Phone)) + GAP;
             }
-            self.hint(c, x, "H", "Options");
+            self.hint(c, x, "H", "Options", lit(Page::Options));
             let mut end = LEFT + WIDE;
-            for (key, text) in [("R", "Hold to restart"), ("S", "Hold to shut down")] {
-                let start = end - c.width(text, SMALL) - 10. - 32.;
-                self.hint(c, start, key, text);
-                end = start - 28.;
+            for (key, text, wish) in [
+                ("R", "Hold to restart", Wish::Restart),
+                ("S", "Hold to shut down", Wish::Off),
+            ] {
+                let down = if self.wish == wish { self.pressed.x } else { 0. };
+                end -= c.width(text, SMALL) + CAP + 3. * INSET;
+                self.hint(c, end, key, text, down);
+                end -= GAP;
             }
         });
-        c.faded(1. - main, |c| _ = self.hint(c, LEFT, "Esc", "Back"));
+        c.faded(unit(1. - main * 2.), |c| _ = self.hint(c, LEFT, "Esc", "Back", 0.));
     }
 
-    fn hint(&self, c: &mut Canvas, x: f32, key: &str, text: &str) -> f32 {
-        let end = self.cap(c, x, 606., key);
-        end + 10. + c.text(text, end + 10., SMALL.base(606., 32.), SMALL, PALE, 1.)
+    /// A key and what it does, on the same glass as the cards. Returns how wide it is.
+    fn hint(&self, c: &mut Canvas, x: f32, key: &str, text: &str, down: f32) -> f32 {
+        let cap = cap_width(c, key);
+        let r = rect(
+            x,
+            TOP + TALL + GAP,
+            cap + c.width(text, SMALL) + 3. * INSET,
+            CAP + 2. * INSET,
+        );
+        parts::card(c, &self.wall, &self.look, r, 20., None, |c| {
+            let y = r.y + INSET;
+            self.cap(c, x + INSET, y, key, down);
+            c.text(text, x + cap + 2. * INSET, SMALL.base(y, CAP), SMALL, self.look.ink, 1.);
+        });
+        r.w
     }
 
-    fn cap(&self, c: &mut Canvas, x: f32, y: f32, key: &str) -> f32 {
-        let f = face(15., 680, 0.);
-        let w = (c.width(key, f) + 18.).max(32.);
-        parts::key(c, rect(x, y, w, 32.), key, f, &self.look, 0.);
+    fn cap(&self, c: &mut Canvas, x: f32, y: f32, key: &str, down: f32) -> f32 {
+        let w = cap_width(c, key);
+        parts::key(c, rect(x, y, w, CAP), key, LETTER, &self.look, down);
         x + w
     }
 
@@ -869,7 +889,7 @@ impl Show {
             let (y, f) = (r.y + 109. + i as f32 * 52., face(20., 600, 0.));
             let mut at = x;
             for key in ["Ctrl", "Alt", key] {
-                at = self.cap(c, at, y, key) + 8.;
+                at = self.cap(c, at, y, key, 0.) + 8.;
             }
             c.text(text, at + 6., f.base(y, 32.), f, self.look.ink, 0.8);
         }
@@ -967,7 +987,7 @@ impl Show {
                     "W",
                     KEY,
                     &self.look,
-                    self.pressed.x,
+                    if windows { self.pressed.x } else { 0. },
                 );
                 c.faded(seen, |c| {
                     self.hold_says
@@ -976,6 +996,10 @@ impl Show {
             });
         });
     }
+}
+
+fn cap_width(c: &mut Canvas, key: &str) -> f32 {
+    (c.width(key, LETTER) + 18.).max(CAP)
 }
 
 fn everything(c: &Canvas) -> Rect {

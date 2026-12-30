@@ -1,5 +1,5 @@
 use crate::{
-    canvas::{Canvas, Face, Rect, Rgb, face, hex, over, rect},
+    canvas::{Canvas, Face, Rect, Rgb, face, hex, mix, over, rect},
     galaxy::arm,
     look::{DARK, Look, PALE, Wall},
     motion::{Pose, lerp, unit},
@@ -112,20 +112,22 @@ pub fn tick(c: &mut Canvas, x: f32, y: f32, size: f32, col: Rgb, a: f32) {
     );
 }
 
-/// A key as on a keyboard. `down` is how far it is pressed.
+/// A key on glass. `down` is how far it is pressed, then it lights up.
 pub fn key(c: &mut Canvas, r: Rect, text: &str, f: Face, look: &Look, down: f32) {
+    let k = down.clamp(0., 1.);
+    let r = r.scaled(1. - 0.06 * down);
     let radius = (r.h * 0.286).min(16.);
-    let deep = r.h * 0.071;
-    c.round(Rect { h: r.h + deep, ..r }, radius, PALE, 0.12 * (1. - down));
-    let r = Rect {
-        y: r.y + deep * down,
-        ..r
-    };
-    c.round(r, radius, if look.light { [255.; 3] } else { hex(0x20292b) }, 1.);
-    c.ring(r, radius, 1., PALE, 0.13);
+    c.round(r, radius, [255.; 3], look.fill.1 * (1. - k));
+    c.round(r, radius, look.accent, k);
     let w = c.width(text, f);
-    let base = f.base(r.y, r.h);
-    c.text(text, r.x + (r.w - w) / 2., base, f, look.ink, 1.);
+    c.text(
+        text,
+        r.x + (r.w - w) / 2.,
+        f.base(r.y, r.h),
+        f,
+        mix(look.ink, DARK, k),
+        1.,
+    );
 }
 
 /// The squares of a QR code, `size` wide on a white tile with a quiet edge of two squares.
