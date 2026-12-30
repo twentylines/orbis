@@ -15,8 +15,8 @@ function StoreRow({ appStore }: { appStore: AppStore }) {
   const [question, setQuestion] = useState<Question | null>(null);
   const ask = (kind: Question['kind']) => () => setQuestion({ kind, open: true });
   const choices: Choice[] = [
-    ['Rename', ask('rename')],
-    ['Delete', ask('delete')],
+    ['Rename', ask('rename'), 'asks'],
+    ['Delete', ask('delete'), 'asks'],
   ];
   const dialog = { appStore, anchor: menu, onOpenChange: (open: boolean) => setQuestion((current) => current && { ...current, open }) };
   return (

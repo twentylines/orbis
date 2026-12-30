@@ -2,7 +2,7 @@ import { Suspense, useEffect, useRef, useState, useSyncExternalStore, type React
 import { createLazy } from '@/lib/lazy-component';
 import { useIdlePreload } from '@/lib/idle-preload';
 import { taskName } from './desktop-activity-state';
-import { finishedTaskPill, runningTaskPill, type TaskPill } from './task-pill-state';
+import { finishedBackupPill, finishedTaskPill, runningTaskPill, type TaskPill } from './task-pill-state';
 import { useDesktopActivity } from './use-desktop-activity';
 import './task-pill.css';
 
@@ -16,15 +16,17 @@ const animatedTaskPillFace = createLazy(
 const AnimatedTaskPillFace = animatedTaskPillFace.Component;
 
 export function useTaskPill() {
-  const { tasks, names, groups } = useDesktopActivity();
+  const { tasks, names, groups, backup } = useDesktopActivity();
   const running = runningTaskPill(groups);
   const [pill, setPill] = useState<TaskPill | null>(null);
   const followed = useRef(new Map<string, string>());
   const openedAt = useRef(0);
   for (const task of tasks) if (task.status === 'queued' || task.status === 'running') followed.current.set(task.id, taskName(task, names));
+  const saving = useRef<string>(undefined);
+  if (backup?.status === 'running') saving.current = backup.id;
   const applications = groups.some((group) => group.kind === 'app');
-  const records = useRef(tasks);
-  records.current = tasks;
+  const records = useRef({ tasks, backup });
+  records.current = { tasks, backup };
   const label = running?.label;
   const name = running?.name;
   const percentage = running?.percentage;
@@ -38,8 +40,9 @@ export function useTaskPill() {
       return;
     }
     if (!visible.current) return;
-    const result = finishedTaskPill(records.current, followed.current);
+    const result = finishedTaskPill(records.current.tasks, followed.current) ?? finishedBackupPill(records.current.backup, saving.current);
     followed.current.clear();
+    saving.current = undefined;
     if (result) setPill(result);
     const timer = window.setTimeout(() => setPill(null), result ? resultTime : Math.max(0, openedAt.current + shortestVisit - performance.now()));
     return () => window.clearTimeout(timer);

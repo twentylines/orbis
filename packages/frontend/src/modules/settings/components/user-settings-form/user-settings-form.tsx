@@ -282,8 +282,8 @@ export const UserSettingsForm = (props: IProps) => {
         ) : null}
       </SettingCard>
       {advanced ? (
-        <SettingCard title="Diagnostics">
-          <SettingRow label="Log level" labelId="setting-logLevel-label" field>
+        <SettingCard title="Orbis log">
+          <SettingRow label="Detail" detail="What Orbis writes down under Logs" labelId="setting-logLevel-label" field>
             <Controller
               control={control}
               name="logLevel"
@@ -300,7 +300,7 @@ export const UserSettingsForm = (props: IProps) => {
                   }}
                 >
                   <SelectTrigger id="setting-logLevel" name="logLevel" aria-labelledby="setting-logLevel-label">
-                    <SelectValue placeholder="Log level" />
+                    <SelectValue placeholder="Detail" />
                   </SelectTrigger>
                   <SelectContent>
                     {logLevels.map((level) => (

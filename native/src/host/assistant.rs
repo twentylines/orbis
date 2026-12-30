@@ -323,6 +323,8 @@ struct Job {
     arguments: Vec<String>,
     rules: String,
     question: String,
+    /// It only looks up what is left of the plan.
+    plan: bool,
 }
 
 /// A program at work. Nothing of it is left once this is dropped.
@@ -803,6 +805,7 @@ impl Assistant {
                 arguments: program.check.iter().map(|word| (*word).to_owned()).collect(),
                 rules: String::new(),
                 question: String::new(),
+                plan: false,
             },
         )?;
         let mut out = running.child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
@@ -942,6 +945,7 @@ impl Assistant {
         let input = json!({
             "interactive":interactive,
             "file": inside, "arguments": job.arguments, "rules": job.rules, "question": job.question,
+            "plan": job.plan,
             "folder": program.sign_in.folder, "login": program.sign_in.file, "sign_in": sign_in.given(),
             "network": fs::read_link(NETWORK)?,
         });
@@ -1089,6 +1093,7 @@ impl Assistant {
                 file,
                 arguments,
                 rules: body["rules"].text().to_owned(),
+                plan: false,
                 question: if live {
                     String::new()
                 } else {
@@ -1462,6 +1467,14 @@ pub fn work() -> io::Error {
             .env("CLAUDE_CODE_MAX_RETRIES", "3")
             .env("MCP_TOOL_TIMEOUT", "1000000")
             .stdin(question);
+        // Claude counts this as traffic it can do without, and writes the times of the zone it is in.
+        if job["plan"] == true {
+            command
+                .env_remove("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")
+                .env("DISABLE_TELEMETRY", "1")
+                .env("DISABLE_ERROR_REPORTING", "1")
+                .env("TZ", "UTC");
+        }
         Ok(command.exec())
     };
     begin().unwrap_or_else(|error| error)
@@ -1913,6 +1926,7 @@ pub mod tests {
             "question": value("QUESTION"),
         });
         println!("{}", assistant.signed_in(&body, &theirs).unwrap());
+        println!("{}", assistant.limits(&body, &theirs).unwrap());
         std::thread::spawn(move || assistant.answer(&body, &mut theirs).unwrap());
         for line in BufReader::new(ours).lines() {
             println!("{}", line.unwrap());

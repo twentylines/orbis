@@ -382,3 +382,13 @@ it('shows how the desktop of an account was arranged then', async () => {
   owner = 3;
   await get(`/${moment}/desk`).expect(403);
 });
+
+it('says what is being saved without reading the history, and nothing on an older Host', async () => {
+  host.history.mockResolvedValue({ run });
+  expect((await get('/run').expect(200)).body.run).toMatchObject({ id: run.id, status: 'running', percent: 25 });
+  expect(host.history.mock.calls).toEqual([['/run']]);
+  host.history.mockRejectedValue(new Error('Unknown route'));
+  expect((await get('/run').expect(200)).body).toEqual({ run: null });
+  owner = 3;
+  await get('/run').expect(403);
+});

@@ -1,8 +1,9 @@
 import type { Sky } from '@runtipi/common/schemas/weather';
-import { dotSigns, dotText, dotWeather } from './bar-glyphs';
+import { dotSigns, dotText, dotWeather, endsWithDots } from './bar-glyphs';
+import { type DotGoal, DotTravel, type LitDot } from './bar-travel';
 import { fallsHere, moves } from './bar-weather';
 import { prefersReducedMotion } from './motion-setting';
-import { clamp, frameSeconds, mix } from './spring';
+import { clamp, frameSeconds, mix, Spring } from './spring';
 
 export type DotPicture = {
   /** The first one that has room is shown. */
@@ -27,6 +28,10 @@ const damping = 24;
 const filled = 0.44;
 const turn = Math.PI * 2;
 const flightTime = 0.78;
+const beside = 10;
+
+/** How much room a text needs. */
+export const roomFor = (text: string) => (dotText(text)?.[0]?.length ?? 0) * pitch + beside * 2;
 
 /** A row of dots over the whole bar. It is only seen where nothing else of the bar stands. */
 export class DotDisplay {
@@ -55,6 +60,11 @@ export class DotDisplay {
   private flow = 0;
   private flight: { from: number; began: number } | undefined;
   private ink = '#f5f8f2';
+  private readonly travel = new DotTravel();
+  /** The text that stands there, and its first column. */
+  private written: { rows: readonly string[]; first: number } | undefined;
+  /** New columns push the others aside, as many to the left and to the right as needed. */
+  private parting: { first: number; count: number; left: number; right: number; at: Spring } | undefined;
 
   constructor(private readonly canvas: HTMLCanvasElement) {}
 
@@ -76,6 +86,9 @@ export class DotDisplay {
       Float32Array<ArrayBuffer>,
     ];
     this.alive = new Uint8Array(count);
+    this.parting = undefined;
+    this.written = undefined;
+    this.travel.clear();
     this.shown = '';
     this.show(this.picture, true);
   }
@@ -99,21 +112,33 @@ export class DotDisplay {
     const drawn = picture.sign
       ? dotSigns[picture.sign]
       : [picture.weather && dotWeather(picture.weather.sky, picture.weather.day, picture.weather.text), ...(picture.texts?.map(dotText) ?? [])].find(
-          (text) => text && (text[0]?.length ?? 0) * pitch <= room - 20,
+          (text) => text && (text[0]?.length ?? 0) * pitch <= room - beside * 2,
         );
     const across = drawn?.[0]?.length ?? 0;
-    const first = Math.round(((this.aim.left + this.aim.right) / 2 - this.start) / pitch - (across - 1) / 2);
+    // It stays in the middle of the bar, whatever stands beside it, for as long as there is room.
+    const lowest = Math.ceil((this.aim.left + beside - this.start) / pitch);
+    const highest = Math.floor((this.aim.right - beside - this.start) / pitch) - across + 1;
+    const first = Math.min(Math.max(Math.round((this.columns - across) / 2), lowest), Math.max(lowest, highest));
     const { fill = 0, part = 1 } = picture;
     const key = [drawn?.join(''), first, fill.toFixed(3), part.toFixed(3), picture.flows].join();
     if (key === this.shown && !now) return;
     const same = this.shown.split(',')[0]?.length === drawn?.join('').length && (part < 1 || fill > 0);
+    const before = this.shown.split(',', 2);
     this.shown = key;
+    this.part(drawn && !picture.sign && !picture.weather && !fill ? { rows: drawn, first } : undefined, now);
+    const { parting } = this;
+    const closes = parting?.at.target === 0 ? parting : undefined;
     if (picture.weather) this.sky = { ...picture.weather, from: first - 2, to: first + across + 2 };
     const end = mix(this.aim.left, this.aim.right, fill);
+    const lit = now || same || parting || !across ? [] : this.litDots();
+    // Where a letter only changes, what stays the same stands still.
+    const stays = before[0]?.length === drawn?.join('').length && before[1] === String(first);
+    const goals: DotGoal[] = [];
+    if (!same) this.stopTravel(across > 0 && !parting);
     for (let row = 0; row < rows; row++)
       for (let column = 0; column < this.columns; column++) {
         const at = row * this.columns + column;
-        const inside = column - first;
+        const inside = closes ? column - closes.first - closes.count : column - first;
         let kind = '.';
         let light = fill > 0 && this.start + column * pitch < end ? filled : 0;
         if (across && inside >= -2 && inside < across + 2) {
@@ -121,13 +146,23 @@ export class DotDisplay {
           kind = drawn?.[row]?.[inside] ?? '.';
           if (kind !== '.') light = part < 1 && this.angle(inside, row, across) > part ? 0.3 : 1;
         }
+        if (lit.length && kind !== '.' && !(stays && (this.value[at] ?? 0) > 0.6)) {
+          goals.push({ x: this.start + column * pitch, y: this.height / 2 + (row - 3) * pitch, cell: at });
+          this.value[at] = 0;
+          this.speed[at] = 0;
+        }
         // A dot that goes dark keeps moving the way it did.
         if (light) this.alive[at] = picture.weather && kind !== '#' ? kind.charCodeAt(0) : 0;
-        if (this.target[at] === light) continue;
+        if (this.target[at] === light || this.travel.heads(at)) {
+          this.target[at] = light;
+          continue;
+        }
         this.target[at] = light;
         const away = picture.drawn ? inside * 0.028 : Math.abs(inside - across / 2) * 0.007;
-        this.wait[at] = now || !light || same ? 0 : Math.max(0, away) + Math.abs(row - 3) * 0.008;
+        const fresh = parting && !closes ? Math.max(0, parting.first + parting.count - column) * 0.0028 : Math.max(0, away);
+        this.wait[at] = now || !light || same ? 0 : fresh + Math.abs(row - 3) * 0.008;
       }
+    if (goals.length) this.travelTo(lit, goals);
     if (now) {
       this.value.set(this.target);
       this.speed.fill(0);
@@ -137,10 +172,102 @@ export class DotDisplay {
     this.wake();
   }
 
+  private place(at: number) {
+    return { x: this.start + (at % this.columns) * pitch, y: this.height / 2 + (Math.floor(at / this.columns) - 3) * pitch };
+  }
+
+  private lightOf(at: number) {
+    const kind = this.alive[at];
+    const light = this.target[at] ?? 0;
+    return kind ? light * moves(kind, at % this.columns, Math.floor(at / this.columns), this.clock) : light;
+  }
+
+  private litDots(): (LitDot & { cell?: number })[] {
+    const standing: (LitDot & { cell?: number })[] = [];
+    for (let at = 0; at < this.value.length; at++) {
+      const light = clamp(this.value[at] ?? 0);
+      if (light > 0.6) standing.push({ ...this.place(at), light, cell: at });
+    }
+    return [...standing, ...this.travel.now()];
+  }
+
+  /** What was on its way is asked again where it goes. Without a new place it goes out where it is. */
+  private stopTravel(goesOn: boolean) {
+    if (!this.travel.busy) return;
+    for (let at = 0; at < this.target.length; at++)
+      if (this.travel.heads(at)) {
+        this.target[at] = 0;
+        this.wait[at] = 0;
+      }
+    const left = this.travel.now();
+    this.travel.clear();
+    if (!goesOn) this.travel.begin(left, []);
+  }
+
+  private travelTo(lit: (LitDot & { cell?: number })[], goals: DotGoal[]) {
+    const going = new Set(goals.map(({ cell }) => cell));
+    const from = lit.filter(({ cell }) => cell === undefined || going.has(cell) || !this.target[cell]);
+    for (const { cell } of from)
+      if (cell !== undefined) {
+        this.value[cell] = 0;
+        this.speed[cell] = 0;
+      }
+    if (!from.length) return;
+    for (const { cell } of goals) this.wait[cell] = Number.POSITIVE_INFINITY;
+    this.travel.begin(from, goals);
+  }
+
+  /** Lets a longer text open in front of the one it ends with, or close again. */
+  private part(next: { rows: readonly string[]; first: number } | undefined, now: boolean) {
+    const before = this.written;
+    this.written = next;
+    const { parting } = this;
+    // What closes while the letters go dark still closes.
+    if (!next && !now && parting?.at.target === 0) return;
+    if (parting) {
+      const opens = next && next.rows[0]?.length !== before?.rows[0]?.length && next.first === parting.first && parting.at.target === 0;
+      if (opens && !now) {
+        parting.at.target = 1;
+        return;
+      }
+      if (parting.at.target === 0) this.shift(parting, false);
+      this.parting = undefined;
+    }
+    if (!next || !before || now) return;
+    const [long, short] = (next.rows[0]?.length ?? 0) > (before.rows[0]?.length ?? 0) ? [next, before] : [before, next];
+    if (!endsWithDots(long.rows, short.rows)) return;
+    const count = (long.rows[0]?.length ?? 0) - (short.rows[0]?.length ?? 0);
+    const right = long.first + count - short.first;
+    const at = new Spring(long === next ? 0 : 1, 230, 23);
+    at.target = long === next ? 1 : 0;
+    this.parting = { first: long.first, count, left: count - right, right, at };
+    if (long === next) this.shift(this.parting, true);
+  }
+
+  /** Moves every dot to the column it has with the new ones, or without them. */
+  private shift({ first, count, left, right }: { first: number; count: number; left: number; right: number }, opens: boolean) {
+    const { columns } = this;
+    const from = (column: number) => {
+      if (!opens) return column < first + left ? column - left : column + right;
+      if (column < first) return column + left;
+      return column < first + count ? -1 : column - right;
+    };
+    for (const dots of [this.value, this.speed, this.target, this.wait, this.alive]) {
+      const old = dots.slice();
+      for (let row = 0; row < rows; row++)
+        for (let column = 0; column < columns; column++) {
+          const source = from(column);
+          dots[row * columns + column] = source < 0 || source >= columns ? 0 : (old[row * columns + source] ?? 0);
+        }
+    }
+  }
+
   /** The dots of the setup ended in the mark. From there they run on into the bar. */
   arrive(from: number) {
     if (prefersReducedMotion() || !this.columns) return;
     this.flight = { from, began: performance.now() };
+    this.travel.clear();
+    this.wait.fill(0);
     this.value.set(this.target);
     this.wake();
   }
@@ -151,6 +278,8 @@ export class DotDisplay {
     this.value.fill(0);
     this.speed.fill(0);
     this.target.fill(0);
+    this.travel.clear();
+    this.wait.fill(0);
     this.shown = '';
     this.show(this.picture);
   }
@@ -186,6 +315,23 @@ export class DotDisplay {
     this.clock += seconds;
     let busy = flows || this.flight !== undefined || (!prefersReducedMotion() && (airy > 0 || this.air > 0.001));
     if (flows) this.flow = (this.flow + seconds / 2.6) % 1;
+    if (this.travel.busy) {
+      busy = true;
+      this.travel.step(seconds, (cell) => {
+        this.wait[cell] = 0;
+        this.value[cell] = this.target[cell] ?? 0;
+        this.speed[cell] = 5;
+      });
+    }
+    const { parting } = this;
+    if (parting) {
+      const goesOn = parting.at.step(seconds, prefersReducedMotion());
+      if (!goesOn || (parting.at.target === 0 && parting.at.value <= 0.002)) {
+        if (parting.at.target === 0) this.shift(parting, false);
+        this.parting = undefined;
+      }
+      busy = true;
+    }
     const slices = Math.max(1, Math.ceil(seconds / 0.006));
     const slice = seconds / slices;
     for (let at = 0; at < value.length; at++) {
@@ -231,15 +377,30 @@ export class DotDisplay {
     let any = false;
     const still = prefersReducedMotion();
     const around = this.sky && this.air > 0.001 && !still ? { ...this.sky, air: this.air } : undefined;
-    for (let column = 0; column < columns; column++) {
-      const x = start + column * pitch;
+    const { parting } = this;
+    const apart = parting?.at.value ?? 1;
+    const spare = [Math.max(0, parting?.left ?? 0), Math.max(0, parting?.right ?? 0)] as const;
+    for (let column = -spare[0]; column < columns + spare[1]; column++) {
+      let x = start + column * pitch;
+      let grown = 1;
+      if (parting) {
+        const inside = column - parting.first;
+        const pushed = (1 - apart) * pitch;
+        if (inside < 0) x += pushed * parting.left;
+        else if (inside >= parting.count) x -= pushed * parting.right;
+        else {
+          x = start + parting.first * pitch + pushed * parting.left + inside * pitch * apart;
+          grown = clamp(apart);
+        }
+      }
+      const outside = column < 0 || column >= columns;
       const seen = Math.min(clamp((x - left) / half), clamp((right - x) / half));
       if (seen <= 0) continue;
       const passes = flows ? filled * clamp(1 - Math.abs(x - crest) / 90) : 0;
       for (let row = 0; row < rows; row++) {
         const at = row * columns + column;
-        let light = clamp(this.value[at] ?? 0, 0, 1.25);
-        const kind = this.alive[at];
+        let light = outside ? 0 : clamp(this.value[at] ?? 0, 0, 1.25);
+        const kind = outside ? 0 : this.alive[at];
         if (kind && light > 0) light *= still ? 1 : moves(kind, column, row, this.clock);
         if (passes > light) light = passes;
         if (around) {
@@ -247,7 +408,9 @@ export class DotDisplay {
           if (falls > light && (column < around.from || column >= around.to)) light = falls;
         }
         const y = middle + (row - 3) * pitch;
-        const radius = 1.05 + 1.2 * light;
+        // At both ends the dots get smaller until they are gone. A letter stays whole up to the very edge.
+        const here = mix(seen, clamp(Math.min(x - left, right - x) / 8), clamp(light * 1.4));
+        const radius = (1.05 + 1.2 * light) * grown * mix(0.45, 1, here);
         if (flight) {
           const off = ((x - flight.from) / Math.max(1, this.width)) * 0.62 + ((at * 7919) % 97) / 97 / 9;
           const run = clamp((since - off) / flightTime);
@@ -255,16 +418,16 @@ export class DotDisplay {
           if (run <= 0) continue;
           const path = 1 - (1 - run) ** 3;
           const swing = Math.sin(run * Math.PI) * (((at * 31) % 23) - 11) * 0.9;
-          paint.globalAlpha = Math.min(1, (0.17 + 0.83 * Math.max(light, 1 - run)) * Math.min(1, run * 6)) * mix(1, seen, run);
+          paint.globalAlpha = Math.min(1, (0.17 + 0.83 * Math.max(light, 1 - run)) * Math.min(1, run * 6)) * mix(1, here, run);
           paint.beginPath();
           paint.arc(mix(flight.from, x, path), mix(middle, y, path) + swing, mix(1.5, radius, run), 0, turn);
           paint.fill();
-        } else if (light === 0 && seen === 1) {
+        } else if (light === 0 && seen === 1 && grown === 1) {
           quiet.moveTo(x + radius, y);
           quiet.arc(x, y, radius, 0, turn);
           any = true;
         } else {
-          paint.globalAlpha = Math.min(1, 0.17 + 0.83 * light) * (light > 0.7 ? Math.min(1, seen * 2.4) : seen);
+          paint.globalAlpha = Math.min(1, 0.17 + 0.83 * light) * here * grown;
           paint.beginPath();
           paint.arc(x, y, radius, 0, turn);
           paint.fill();
@@ -275,6 +438,7 @@ export class DotDisplay {
       paint.globalAlpha = 0.17;
       paint.fill(quiet);
     }
+    this.travel.draw(paint, left, right, (cell) => this.lightOf(cell));
     paint.globalAlpha = 1;
     if (flight && !flying && since > 0.2) this.flight = undefined;
   }

@@ -236,6 +236,7 @@ const excluded: Record<string, string[]> = {
     'POST system-backups/settings-bundles/:id/download',
     'POST system-backups/settings-bundles/imports',
     'PUT system-backups/settings-bundles/imports/:id/file',
+    'GET system-backups/history/run',
     'GET system-backups/history/:id/desk',
     'GET system-backups/history/:id/wallpaper/:hash',
     'POST system-backups/history/taken/:id/download',

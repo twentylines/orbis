@@ -6,9 +6,9 @@ import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import { useDecided } from '@/modules/themes/active-look';
 import { AskBar } from './ask-bar';
-import { BarDots, pictureOf } from './bar-clock';
+import { BarDots, clockTexts, pictureOf } from './bar-clock';
 import { BarContext, type Bar, type BarPart, useMedia, type Words } from './bar-context';
-import type { DotDisplay } from './bar-dots';
+import { type DotDisplay, roomFor } from './bar-dots';
 import { type BarMotion, createBarMotion } from './bar-motion';
 import { BarPower } from './bar-power';
 import { BarTasks } from './bar-tasks';
@@ -38,7 +38,10 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
   const motion = useRef<BarMotion | null>(null);
   const [asked, setOpen] = useState<BarPart | null>(null);
   const open = phone && (asked === 'clock' || asked === 'battery') ? null : asked;
-  const bar = useMemo<Bar>(() => ({ open, setOpen, phone, dots, motion }), [open, phone]);
+  const [searching, setSearching] = useState(false);
+  /** The open part for which the search field has to get smaller. */
+  const [crowded, setCrowded] = useState<BarPart | null>(null);
+  const bar = useMemo<Bar>(() => ({ open, setOpen, phone, searching, setSearching, dots, motion }), [open, phone, searching]);
   const attention = useTaskAttention(open === 'tasks');
   const pill = useTaskPill();
   const connection = useClusterConnection();
@@ -64,7 +67,7 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
     logout: phone && open === 'tasks',
     update: phone ? open !== null : power,
   };
-  const small = open !== null && !phone;
+  const small = open !== null && !phone && crowded === open;
   const parts = {
     mode: { 'data-gone': gone.mode || undefined },
     tasks: { 'data-gone': gone.tasks || undefined, 'data-wide': open === 'tasks' || undefined },
@@ -94,6 +97,12 @@ export function SystemBar({ page, leaving, onLogout }: { page: string; leaving: 
       motion.current = null;
     };
   }, []);
+  const hour12 = preferences.appearance.timeFormat === '12h';
+  useLayoutEffect(() => {
+    if (!open || phone) return setCrowded(null);
+    const least = open === 'clock' ? roomFor(clockTexts(new Date(), hour12)[1] ?? '') : 24;
+    if (motion.current?.isCrowded(least)) setCrowded(open);
+  }, [open, phone, hour12]);
   // Every part says in its styles how wide it is, so each change of the bar only has to be looked at once.
   useLayoutEffect(() => motion.current?.sync());
 

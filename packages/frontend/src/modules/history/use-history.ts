@@ -1,4 +1,5 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { backupRunQuery } from '@/desktop/backup-activity';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import {
   addMoment,
@@ -48,7 +49,14 @@ export function useHistoryActions(server?: string) {
     onError: () => client.invalidateQueries({ queryKey: key, exact: true }),
   };
   return {
-    add: useMutation({ mutationFn: () => (paired ? paired.add() : addMoment()), ...settled }),
+    add: useMutation({
+      mutationFn: () => (paired ? paired.add() : addMoment()),
+      ...settled,
+      onSuccess: async (history: HistorySnapshot) => {
+        await settled.onSuccess(history);
+        if (!server) void client.invalidateQueries({ queryKey: backupRunQuery.queryKey });
+      },
+    }),
     cancel: useMutation({ mutationFn: (id: string) => (paired ? paired.cancel(id) : cancelHistoryWork(id)), ...settled }),
     schedule: useMutation({ mutationFn: (schedule: HistorySchedule) => (paired ? paired.schedule(schedule) : chooseSchedule(schedule)), ...settled }),
     forget: useMutation({

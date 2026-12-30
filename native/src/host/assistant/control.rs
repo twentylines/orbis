@@ -1,3 +1,4 @@
+use super::limits::PLAN;
 use super::*;
 
 impl Assistant {
@@ -19,6 +20,7 @@ impl Assistant {
                 rules: String::new(),
                 login,
                 question: String::new(),
+                plan: request.contains(PLAN),
             },
         )?;
         if let Some(input) = running.input.as_mut() {

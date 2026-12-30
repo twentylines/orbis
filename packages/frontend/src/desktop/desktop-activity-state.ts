@@ -1,4 +1,6 @@
 import type { TaskRecord } from '@runtipi/common/schemas';
+import { MEMORY_LANE } from '@/modules/memory-lane/memory-lane-name';
+import type { BackupRun } from './backup-activity';
 import { coreUpdateTitle, coreWatchIsActive, type CoreUpdateWatch } from './core-update-state';
 import { formatOrbisVersion, orbisName } from './orbis-version';
 import { taskProgressLabel } from '@runtipi/common/schemas/task-labels';
@@ -6,7 +8,7 @@ import { taskProgressLabel } from '@runtipi/common/schemas/task-labels';
 export type PackageActivityJob = { id: string; kind?: 'refresh' | 'smart-tools' | 'setup'; state: string; operationCount?: number; message?: string };
 export type DesktopActivityItem = {
   id: string;
-  kind: 'drives' | 'app' | 'core' | 'packages';
+  kind: 'drives' | 'app' | 'core' | 'packages' | 'backup';
   title: string;
   detail: string;
   state: string;
@@ -128,6 +130,7 @@ export function desktopActivityGroups(
   packages: PackageActivityJob | null,
   checks: Parameters<typeof desktopActivity>[4] = [],
   drives: readonly { key: string; title: string; status: string; completed?: number }[] = [],
+  backup: BackupRun | null = null,
 ) {
   const groups: (DesktopActivity & { category: string })[] = [];
   const add = (category: string, activity: DesktopActivity | null) => {
@@ -163,6 +166,15 @@ export function desktopActivityGroups(
       percentage: drives.length === 1 ? drive.completed : undefined,
       count: drives.length,
       items: drives.map((item) => ({ id: item.key, kind: 'drives', title: item.title, detail: item.status, state: 'running' })),
+    });
+  if (backup?.status === 'running')
+    add('backup', {
+      kind: 'backup',
+      title: 'Backing up',
+      detail: MEMORY_LANE,
+      percentage: backup.percent ?? undefined,
+      count: 1,
+      items: [{ id: backup.id, kind: 'backup', title: `${MEMORY_LANE} backup`, detail: 'In progress', state: 'running' }],
     });
   const actions = new Set(tasks.filter((task) => ['queued', 'running'].includes(task.status)).map((task) => task.action));
   for (const action of actions)

@@ -139,6 +139,14 @@ export function createBarMotion(bar: HTMLElement, region: Region) {
       const after = bar.offsetWidth - room.end + sum('right', 'target', follows(node));
       return { after, most: room.end - room.start - others, natural: cell.natural, now: cell.width.value };
     },
+    /** Whether what is open has too little room, or leaves less than this in the middle. */
+    isCrowded(least: number) {
+      settle();
+      const wide = [...bar.querySelectorAll<HTMLElement>('[data-bar-cell][data-wide] :is(.bar-line, .bar-task)')];
+      const isCut = wide.some(({ scrollWidth, clientWidth }) => scrollWidth > clientWidth + 1);
+      sync();
+      return isCut || room.end - room.start - sum('left', 'target') - sum('right', 'target') < least;
+    },
     giveBack() {
       if (!lent) return;
       lent = undefined;

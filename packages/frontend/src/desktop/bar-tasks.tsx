@@ -58,6 +58,7 @@ export function BarTasks({ attention, pill }: { attention: ReturnType<typeof use
   const { tasks, alerts, activeTasks, pendingRequests, attentionState, attentionStatus } = attention;
   const running = records.find(taskIsActive);
   const system = groups.find(({ kind }) => kind !== 'app');
+  const saves = !running && system?.kind === 'backup';
   const recent = running ? [running] : [...records].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)).slice(0, phone ? 1 : 2);
   const count = pendingRequests || alerts;
   const share = pill?.tone === 'running' && pill.percentage !== undefined ? Math.round(pill.percentage) : undefined;
@@ -110,8 +111,8 @@ export function BarTasks({ attention, pill }: { attention: ReturnType<typeof use
             Retry
           </button>
         ) : null}
-        <Link to="/tasks" className="bar-action" onClick={() => setOpen(null)}>
-          View all
+        <Link to={saves ? '/settings?tab=backups#setting-memory-lane' : '/tasks'} className="bar-action" onClick={() => setOpen(null)}>
+          {saves ? 'Open' : 'View all'}
         </Link>
       </span>
     </BarTile>

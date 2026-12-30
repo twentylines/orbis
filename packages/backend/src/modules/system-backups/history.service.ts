@@ -165,6 +165,12 @@ export class HistoryService {
     return this.describe(history);
   }
 
+  /** What is being saved now, or was saved last. It is asked for all the time, so it wakes no disk. */
+  async last() {
+    const { run } = await this.host.history<Pick<HostHistory, 'run'>>('/run').catch(() => ({ run: null }));
+    return { run: run && running(run) };
+  }
+
   async start(owner: number) {
     await this.host.history('', { owner });
     return this.read();

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { TaskRecord } from '@runtipi/common/schemas';
 import type { DesktopActivity } from './desktop-activity-state';
-import { finishedTaskPill, pillWords, runningTaskPill, taskPillWidths } from './task-pill-state';
+import { finishedBackupPill, finishedTaskPill, pillWords, runningTaskPill, taskPillWidths } from './task-pill-state';
 
 const task = (id: string, status: string, action = 'update') => ({ id, status, action }) as unknown as TaskRecord;
 const group = (titles: string[], percentage?: number) =>
@@ -60,4 +60,13 @@ describe('task button width', () => {
   test('shortens a long label to the free room', () => expect(taskPillWidths(300, 40, 192)).toEqual({ label: 140, open: 192 }));
   test('keeps the ring alone when no readable label fits', () => expect(taskPillWidths(97, 60, 110)).toEqual({ label: 0, open: 60 }));
   test('never narrows a wide phone cell', () => expect(taskPillWidths(20, 82, 300)).toEqual({ label: 20, open: 82 }));
+});
+
+test('a backup of Memory Lane says how it ended, unless it was stopped or is another one', () => {
+  const run = { id: 'a', status: 'succeeded', percent: null } as const;
+  expect(finishedBackupPill(run, 'a')).toEqual({ label: 'Memory Lane saved', name: 'Memory Lane', tone: 'done' });
+  expect(finishedBackupPill({ ...run, status: 'failed' }, 'a')?.tone).toBe('failed');
+  expect(finishedBackupPill({ ...run, status: 'cancelled' }, 'a')).toBeNull();
+  expect(finishedBackupPill(run, 'b')).toBeNull();
+  expect(finishedBackupPill(run, undefined)).toBeNull();
 });

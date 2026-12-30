@@ -1,4 +1,6 @@
 import type { TaskRecord } from '@runtipi/common/schemas';
+import { MEMORY_LANE } from '@/modules/memory-lane/memory-lane-name';
+import type { BackupRun } from './backup-activity';
 import type { DesktopActivity } from './desktop-activity-state';
 import type { Words } from './bar-context';
 import { taskLabels } from './tasks';
@@ -48,6 +50,13 @@ export function finishedTaskPill(tasks: readonly TaskRecord[], names: ReadonlyMa
       : { label: `${results.length} tasks finished`, tone: 'done' };
   const name = names.get(task.id) ?? '';
   return { label: taskResult(task, name), name, tone: failures.length ? 'failed' : 'done' };
+}
+
+/** How the backup that was followed ended. One that was stopped says nothing. */
+export function finishedBackupPill(backup: BackupRun | null, id: string | undefined): TaskPill | null {
+  if (!id || backup?.id !== id || !['succeeded', 'failed'].includes(backup.status)) return null;
+  const failed = backup.status === 'failed';
+  return { label: `${MEMORY_LANE} ${failed ? 'backup failed' : 'saved'}`, name: MEMORY_LANE, tone: failed ? 'failed' : 'done' };
 }
 
 export function pillWords({ label, name }: TaskPill): Words {

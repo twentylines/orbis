@@ -345,6 +345,7 @@ impl Host {
             || serde_json::from_value(body.clone()).map_err(|_| packages::refuse("Choose something from the history."));
         match (method, path) {
             ("GET", "/v1/history") => Ok(backups.history()),
+            ("GET", "/v1/history/run") => Ok(backups.last_run()),
             ("POST", "/v1/history") => backups.remember(owner, "hand").map(|run| json!(run)),
             ("POST", "/v1/history/schedule") => backups.schedule(body),
             ("POST", "/v1/history/find") => crate::history::recovery::find(body["folder"].as_str()),

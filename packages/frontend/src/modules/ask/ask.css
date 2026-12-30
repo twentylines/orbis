@@ -1490,25 +1490,38 @@ form.ask-view {
     opacity 160ms,
     translate 420ms cubic-bezier(0.16, 1, 0.3, 1);
 }
-.ask-speed > svg {
+.ask-speed-bolt {
+  display: grid;
   justify-self: center;
 }
+.ask-speed-bolt > svg {
+  grid-area: 1 / 1;
+  transition:
+    opacity 200ms ease,
+    color 200ms ease,
+    scale 420ms var(--ask-bounce),
+    rotate 420ms var(--ask-bounce);
+}
+.ask-speed-bolt:not([data-lit]) > svg + svg {
+  opacity: 0;
+  scale: 0.3;
+  rotate: -30deg;
+}
+.ask-speed-bolt[data-lit] {
+  color: var(--desktop-ink);
+}
 /* The selection is measured on the buttons, so only what is in them grows. */
-.ask-speed > svg,
+.ask-speed-bolt,
 .ask-speed button > span {
   display: block;
   transition:
     opacity 240ms calc(90ms + var(--at, 0) * 55ms),
     scale 460ms calc(90ms + var(--at, 0) * 55ms) var(--ask-bounce);
 }
-.ask-speed-room[inert] :is(.ask-speed > svg, button > span) {
+.ask-speed-room[inert] :is(.ask-speed-bolt, button > span) {
   opacity: 0;
   scale: 0.7;
   transition-delay: 0ms;
-}
-.ask-speed > [data-lit] {
-  color: var(--desktop-ink);
-  animation: ask-pop 460ms var(--ask-bounce);
 }
 .ask-speed > .orbis-selection-group {
   --orbis-selection-radius: 9px;

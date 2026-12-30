@@ -60,6 +60,10 @@ export function dotText(text: string): string[] | undefined {
   return Array.from({ length: 7 }, (_, row) => glyphs.map((rows) => rows?.[row]).join('.'));
 }
 
+/** Whether a text ends with another one, so that only its beginning has to be added. */
+export const endsWithDots = (long: readonly string[], short: readonly string[]) =>
+  long.length === short.length && long.every((row, index) => row.length > (short[index]?.length ?? 0) && row.endsWith(short[index] ?? ' '));
+
 export const dotSigns = {
   done: ['........#', '.......##', '......##.', '#....##..', '##..##...', '.####....', '..##.....'],
   failed: ['##...##', '###.###', '.#####.', '..###..', '.#####.', '###.###', '##...##'],

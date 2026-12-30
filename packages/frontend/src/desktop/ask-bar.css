@@ -9,11 +9,11 @@
 .desktop-system-bar[data-ask="bar"] .desktop-brand > .orbis-logo {
   visibility: hidden;
 }
-/* The time makes room for what is looked for. How far an update is stays. */
-.desktop-system-bar[data-ask="bar"] > .bar-dots,
-.desktop-system-bar[data-ask] > .bar-dots:not([data-busy]) {
+
+/* While it closes, the field can be pressed again already. */
+.desktop-system-bar[data-ask="field"][data-ask-ends] .desktop-search-trigger {
+  visibility: visible;
   opacity: 0;
-  transition: opacity 170ms;
 }
 
 .ask-layer {
@@ -80,6 +80,15 @@
   font-size: 0.875rem;
   line-height: 1.25;
   white-space: nowrap;
+}
+.ask-rest > kbd {
+  position: absolute;
+  right: calc(var(--glide-right) + 13px);
+  padding: 0;
+  background: none;
+  color: var(--orbis-chrome-muted, rgb(244 249 244 / 75%));
+  font: 0.75rem / 1 inherit;
+  font-family: inherit;
 }
 .ask-bar-mark {
   position: absolute;
@@ -212,9 +221,30 @@
 .ask-pick-model > svg {
   animation: ask-bolt 420ms var(--ask-bounce);
 }
+.ask-pick-model > svg[data-leaves] {
+  animation: ask-bolt-away 340ms both;
+}
 @keyframes ask-bolt {
   from {
     width: 0;
+    margin-inline-start: -0.28em;
+    opacity: 0;
+    scale: 0.3;
+    rotate: -30deg;
+  }
+}
+@keyframes ask-bolt-away {
+  0% {
+    animation-timing-function: ease-out;
+  }
+  30% {
+    scale: 1.22;
+    rotate: 9deg;
+    animation-timing-function: cubic-bezier(0.5, 0, 0.7, 0.4);
+  }
+  100% {
+    width: 0;
+    margin-inline-start: -0.28em;
     opacity: 0;
     scale: 0.3;
     rotate: -30deg;
@@ -466,6 +496,9 @@
   .ask-bar-mark {
     translate: var(--glide-left);
   }
+  .ask-rest {
+    right: 0;
+  }
   .ask-rest > svg {
     left: 12px;
   }
@@ -476,15 +509,8 @@
   .ask-bar-mark {
     left: calc(var(--ask-edge) - var(--mark-size) * 3 / 28);
   }
-  .ask-field {
-    --field-inset: 4px;
-  }
-  :is(.ask-pick, .ask-go, .ask-context, .ask-context > button, .ask-context-more > span) {
-    height: 36px;
+  :is(.ask-pick, .ask-go, .ask-context, .ask-context > button) {
     border-radius: 9px;
-  }
-  .ask-go {
-    width: 36px;
   }
 }
 @media (max-width: 640px) {

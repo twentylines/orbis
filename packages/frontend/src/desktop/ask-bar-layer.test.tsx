@@ -2,12 +2,13 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Ask } from '@/modules/ask/use-ask';
 import { AskBarLayer } from './ask-bar-layer';
+import { type Bar, BarContext } from './bar-context';
 
 const state = vi.hoisted(() => ({ reduced: true, ask: {} as Partial<Ask>, tall: 0, resized: (): void => undefined }));
 vi.mock('@/modules/ask/use-ask', () => ({ useAsk: () => state.ask }));
 vi.mock('@/modules/ask/ask-chat', () => ({ AskChat: () => null }));
 vi.mock('@/modules/ask/ask-watch', () => ({ useWatched: () => ({ watchers: [], asking: [] }) }));
-vi.mock('@/modules/ask/ask-ring', () => ({ AskRing: () => null }));
+vi.mock('@/modules/ask/ask-ring', () => ({ AskRing: ({ state }: { state?: string }) => <i data-ring={state ?? 'none'} /> }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1 } }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('./motion-setting', () => ({ prefersReducedMotion: () => state.reduced }));
@@ -25,6 +26,7 @@ const idle = {
   choice: opus,
   shown: opus,
   isLoaded: true,
+  ring: { state: undefined, pulse: undefined },
   closed: vi.fn(),
 };
 const frames: FrameRequestCallback[] = [];
@@ -290,4 +292,20 @@ it('points to the selected result and lets the keyboard and pointer choose', () 
   expect(move).toHaveBeenCalledWith(1);
   fireEvent.click(screen.getByRole('option', { name: 'Ask Orbis about “jelly”' }));
   expect(run).toHaveBeenCalledWith(1);
+});
+
+it('lights the closed field while the assistant works and while a question waits', () => {
+  const small = () => document.querySelector('#small [data-ring]')?.getAttribute('data-ring');
+  document.body.innerHTML = '<div class="desktop-system-bar"><span id="small"><button id="trigger"></button></span></div>';
+  const bar = { motion: { current: null }, setSearching: vi.fn() } as unknown as Bar;
+  const shown = (open: boolean) => <BarContext.Provider value={bar}>{layer(undefined, open)}</BarContext.Provider>;
+  state.ask = { ...idle, ring: { state: 'works', pulse: undefined } } as unknown as Partial<Ask>;
+  const { rerender } = render(shown(false));
+  rerender(shown(false));
+  expect(small()).toBe('works');
+  state.ask = { ...idle, ring: { state: 'waits', pulse: undefined } } as unknown as Partial<Ask>;
+  rerender(shown(false));
+  expect(small()).toBe('waits');
+  rerender(shown(true));
+  expect(small()).toBe('none');
 });

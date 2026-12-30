@@ -75,7 +75,7 @@ export function ThemeStore({ search = '' }: { search?: string }) {
       if (isError) void installed.refetch();
     });
   const rest: Choice[] = [
-    ...(manage && shown ? [['Create your own', () => startOwn(menuButton)] as Choice] : []),
+    ...(manage && shown ? [['Create your own', () => startOwn(menuButton), 'asks'] as Choice] : []),
     ...(manage ? [['Add from a file', () => picker.current?.click()] as Choice] : []),
     ...(manage && choosesFolders ? [['Add a folder', () => folder.current?.click()] as Choice] : []),
     ...(user.operator ? [['Refresh', refresh] as Choice] : []),

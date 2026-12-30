@@ -36,6 +36,9 @@ const dayOf = (now: Date) => {
   return [`${part({ weekday: 'short' })} ${date}`, date];
 };
 
+/** What the dots say when somebody asks for the day. The first one that has room is shown. */
+export const clockTexts = (now: Date, hour12: boolean) => [...dayOf(now).map((day) => `${day}  ${clockOf(now, hour12)}`), clockOf(now, hour12)];
+
 /** Now and then the weather takes the place of the time, soon after its place was chosen. */
 function useWeatherTurn(place: string | undefined, free: boolean) {
   const [turn, setTurn] = useState(false);
@@ -66,14 +69,17 @@ function useWeatherTurn(place: string | undefined, free: boolean) {
 /** The dots of the bar: the time, how far a task is, or the sign of what is held. */
 export function BarDots({ picture, onPress, label, gone }: { picture: DotPicture | null; onPress: () => void; label: string; gone: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const { dots, open } = useBar();
+  const { dots, open, searching } = useBar();
   const { appearance, weather: place } = useDesktopPreferences().preferences;
   const now = useMinute();
   const hour12 = appearance.timeFormat === '12h';
   const time = clockOf(now, hour12);
-  const texts = open === 'clock' ? [...dayOf(now).map((day) => `${day}  ${time}`), time] : [time];
+  const texts = searching ? [] : open === 'clock' ? clockTexts(now, hour12) : [time];
   const weather = useWeather(place);
-  const turn = useWeatherTurn(weather && place ? `${place.latitude},${place.longitude}` : undefined, !picture && open === null && !gone);
+  const turn = useWeatherTurn(
+    weather && place ? `${place.latitude},${place.longitude}` : undefined,
+    !picture && open === null && !gone && !searching,
+  );
   const heat = weather && place ? degrees(weather.celsius, place.unit) : '';
   const shown: DotPicture = picture ?? (turn && weather ? { texts, weather: { sky: weather.sky, day: weather.day, text: heat } } : { texts });
   const key = JSON.stringify(shown);
@@ -99,7 +105,7 @@ export function BarDots({ picture, onPress, label, gone }: { picture: DotPicture
   useLayoutEffect(() => dots.current?.show(shown), [key, dots]);
   return (
     <>
-      <canvas ref={canvas} className="bar-dots" data-busy={picture?.fill !== undefined || undefined} />
+      <canvas ref={canvas} className="bar-dots" />
       <button
         type="button"
         className="bar-clock"
@@ -126,7 +132,8 @@ export function ClockDots() {
   const dots = useRef<DotDisplay | null>(null);
   const motion = useRef<BarMotion | null>(null);
   const [open, setOpen] = useState<BarPart | null>(null);
-  const bar = useMemo<Bar>(() => ({ open, setOpen, phone: false, dots, motion }), [open]);
+  const [searching, setSearching] = useState(false);
+  const bar = useMemo<Bar>(() => ({ open, setOpen, phone: false, searching, setSearching, dots, motion }), [open, searching]);
   const navigate = useNavigate();
   const pill = useTaskPill();
   useLayoutEffect(() => {

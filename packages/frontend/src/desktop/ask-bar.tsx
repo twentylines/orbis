@@ -1,6 +1,6 @@
 import { IconSearch } from '@tabler/icons-react';
 import type { AssistantReport } from '@runtipi/common/schemas/assistant';
-import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAppContext } from '@/context/app-context';
 import { createLazy } from '@/lib/lazy-component';
@@ -44,7 +44,9 @@ export function AskBar() {
   const early = useRef('');
   useIdlePreload(layer.preload, !wish);
 
-  const fold = useOptionalBar()?.setOpen;
+  const bar = useOptionalBar();
+  const fold = bar?.setOpen;
+  const setSearching = bar?.setSearching;
   const show = useCallback(
     (scope: AskWish['scope'], text = '', report?: AssistantReport) => {
       setWish((before) => ({ count: (before?.count ?? 0) + 1, scope, text, report }));
@@ -54,6 +56,10 @@ export function AskBar() {
     [fold],
   );
   const close = useCallback(() => setOpen(false), []);
+  useLayoutEffect(() => {
+    setSearching?.(open);
+    return () => setSearching?.(false);
+  }, [open, setSearching]);
   useEffect(() => {
     const search = (event: Event) => show(commandSearchScope(event) === 'apps' ? 'apps' : 'all');
     const ask = (event: Event) => show('all', assistantQuestion(event), assistantReport(event));

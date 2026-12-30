@@ -53,9 +53,9 @@ function OwnPresetCard({
   const menu = useRef<HTMLButtonElement>(null);
   const ask = (kind: 'rename' | 'reset' | 'delete') => () => onAsk(kind, menu.current);
   const choices: Choice[] = [
-    ['Rename', ask('rename')],
-    ...(preset.name === automaticName(preset.base) ? [] : [['Reset colours', ask('reset')] as Choice]),
-    ['Delete', ask('delete')],
+    ['Rename', ask('rename'), 'asks'],
+    ...(preset.name === automaticName(preset.base) ? [] : [['Reset colours', ask('reset'), 'asks'] as Choice]),
+    ['Delete', ask('delete'), 'asks'],
   ];
   return (
     <div className="appearance-own-preset">

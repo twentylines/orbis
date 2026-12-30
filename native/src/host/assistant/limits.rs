@@ -1,6 +1,8 @@
 use super::*;
 use crate::host::ai_usage::{claude_windows, codex_answer};
 
+/// What Claude Code is asked. It answers that by itself.
+pub(super) const PLAN: &str = "/usage";
 const FRESH: Duration = Duration::from_secs(60);
 
 fn windows(claude: bool, answer: &Value, now: i64) -> Option<Value> {
@@ -28,10 +30,7 @@ impl Assistant {
         let (args, request) = if claude {
             (
                 "-p --restricted --strict-mcp-config --tools= --setting-sources= --verbose --input-format stream-json --output-format stream-json --no-session-persistence",
-                format!(
-                    "{}\n",
-                    json!({"type":"user","message":{"role":"user","content":"/usage"}})
-                ),
+                format!("{}\n", json!({"type":"user","message":{"role":"user","content":PLAN}})),
             )
         } else {
             ("app-server", models::initialize("account/rateLimits/read", Value::Null))

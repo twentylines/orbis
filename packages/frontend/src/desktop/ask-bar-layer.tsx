@@ -60,18 +60,22 @@ type Place = {
   mark: { left: number; size: number; seen: boolean };
 };
 
-type Aside = { style: CSSStyleDeclaration; side: -1 | 0 | 1 };
+type Aside = { style: CSSStyleDeclaration; side: -1 | 0 | 1 | 'fades' };
 /** What the bar holds steps aside, each side with its own edge of the growing field. The glass in the middle stretches. */
 const asideIn = (bar: HTMLElement) =>
   (
     [
       [':scope > .desktop-brand > :not(.orbis-logo), :scope > .desktop-current', -1],
       [':scope > .desktop-system-material', 0],
+      [':scope > .bar-dots', 'fades'],
       ['.desktop-system-actions > :not(.desktop-toolbar-action), .desktop-toolbar-content > *', 1],
     ] as const
   ).flatMap(([selector, side]) => [...bar.querySelectorAll<HTMLElement>(selector)].map(({ style }): Aside => ({ style, side })));
 
 const widest = 640;
+const widestInside = 780;
+/** The open field is a little higher than the parts beside it. */
+const taller = 4;
 const least = 420;
 
 /** The field as a part of the bar, if it can grow large enough there. */
@@ -85,7 +89,7 @@ function measureInside(
   const room = motion.room(part);
   if (!room) return;
   const margin = Number.parseFloat(getComputedStyle(trigger.parentElement ?? part).marginInlineStart) || 0;
-  const width = Math.min(widest, room.most - margin - 16);
+  const width = Math.min(widestInside, room.most - margin - 16);
   if (width < least) return;
   return { left: bar.right - room.after - width, width, inside: { part, after: room.after, from: room.now - margin, margin } };
 }
@@ -149,7 +153,7 @@ function measure(trigger: HTMLElement, motion?: BarMotion | null): Place | null 
   return {
     ...whole,
     bar: whole,
-    ...(inside && { ...inside, top: field.top, height: field.height, radius }),
+    ...(inside && { ...inside, top: field.top - taller, height: field.height + taller * 2, radius: radius + 3 }),
     room: Math.max(120, floor - box.bottom - gap * 2),
     field: {
       left: field.left - box.left,
@@ -272,9 +276,9 @@ export function AskBarLayer({
     const { place: at, open: wanted } = current.current;
     const element = layer.current;
     if (!motion || !at || !element) return;
-    // Opening may overshoot by a few pixels, closing ends flat.
-    const left = Math.max(0, motion.left.value);
-    const right = Math.max(0, motion.right.value);
+    // Below zero the field is a little narrower than at rest, so it bounces when it closes as it does when it opens.
+    const left = motion.left.value;
+    const right = motion.right.value;
     const over = wanted ? 1 + (Math.max(0, left - 1) + Math.max(0, right - 1)) * 0.12 : 1;
     const { field: from } = at;
     const pixels = (value: number) => `${value.toFixed(2)}px`;
@@ -286,11 +290,11 @@ export function AskBarLayer({
     if (at.inside) {
       const { part, from: narrow, margin, after } = at.inside;
       const width = mix(narrow, at.width, left);
-      const beside = (bars?.current?.lend(part, width + margin, at.width + margin) ?? after) - after;
+      const beside = (bars?.current?.lend(part, width + margin, (wanted ? at.width : narrow) + margin) ?? after) - after;
       style.setProperty('--glide-left', pixels(at.width - width - beside));
       style.setProperty('--glide-right', pixels(beside));
-      style.setProperty('--glide-top', '0px');
-      style.setProperty('--glide-radius', pixels(at.radius));
+      style.setProperty('--glide-top', pixels(taller * clamp(1 - left)));
+      style.setProperty('--glide-radius', pixels(mix(from.radius, at.radius, clamp(left))));
     } else {
       style.scale = `${over.toFixed(5)} 1`;
       style.setProperty('--glide-left', pixels(Math.max(0, mix(from.left, 0, left))));
@@ -301,6 +305,10 @@ export function AskBarLayer({
     for (const { style: item, side } of aside.current) {
       if (!side) {
         item.scale = `${over.toFixed(5)} 1`;
+        continue;
+      }
+      if (side === 'fades') {
+        item.opacity = clamp(1 - left * 2.2).toFixed(3);
         continue;
       }
       const gone = side < 0 ? left : right;
@@ -351,6 +359,7 @@ export function AskBarLayer({
     const bar = barOf(trigger.current);
     if (bar) {
       bar.removeAttribute('data-ask');
+      bar.removeAttribute('data-ask-ends');
       bar.inert = false;
       bars?.current?.giveBack();
       for (const { style } of aside.current) for (const name of ['opacity', 'translate', 'scale']) style.removeProperty(name);
@@ -395,7 +404,8 @@ export function AskBarLayer({
         else land();
       }
       draw();
-      const flat = !current.current.open && motion.left.value < 0.004 && motion.right.value < 0.004 && motion.height.value < 0.5;
+      const rests = ({ value, velocity }: Spring) => Math.abs(value) < 0.002 && Math.abs(velocity) < 0.08;
+      const flat = !current.current.open && rests(motion.left) && rests(motion.right) && motion.height.value < 0.5;
       motion.frame = busy && !flat ? requestAnimationFrame(tick) : 0;
       if (!motion.frame && !current.current.open) {
         for (const spring of [motion.left, motion.right, motion.height, motion.scroll]) spring.snap(0);
@@ -500,6 +510,7 @@ export function AskBarLayer({
   useLayoutEffect(() => {
     const motion = springs.current;
     if (!shown || !motion) return;
+    barOf(trigger.current)?.toggleAttribute('data-ask-ends', !open);
     if (open) {
       draw();
       input.current?.focus({ preventScroll: true });
@@ -522,7 +533,7 @@ export function AskBarLayer({
     if (inside && natural && motion.left.value > 0.9) inside.from = natural - inside.margin;
     for (const spring of [motion.left, motion.right, motion.height]) spring.target = 0;
     wake();
-  }, [open, shown, draw, fit, wake, bars]);
+  }, [open, shown, draw, fit, wake, bars, trigger]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: What is shown decides the height.
   useLayoutEffect(() => {
@@ -599,6 +610,7 @@ export function AskBarLayer({
       const bar = document.querySelector<HTMLElement>(`.desktop-system-bar[data-ask], ${themeBars}[data-ask]`);
       if (!bar) return;
       bar.removeAttribute('data-ask');
+      bar.removeAttribute('data-ask-ends');
       bar.inert = false;
       bars?.current?.giveBack();
     },
@@ -665,11 +677,18 @@ export function AskBarLayer({
   }, [ask.selected, ask.view, id]);
 
   const removal = ask.removing ? <UninstallDialog anchor={trigger} info={ask.removing} isOpen={!shown} onClose={ask.removed} /> : null;
+  // The bar holds the closed field, so its light stands there too. The open one has its own.
+  const smallField = bars && trigger.current?.parentElement;
+  const smallState = waitingFor.length ? 'waits' : ask.ring.state;
+  const smallRing = smallField
+    ? createPortal(<AskRing {...(open ? undefined : { state: smallState, pulse: ask.ring.pulse })} radius={12} />, smallField)
+    : null;
   if (!shown || !place)
     return (
       <>
         {watchers}
         {removal}
+        {smallRing}
         <AskCall field={trigger} asking={open ? none : waitingFor} onOpen={onOpen} onShow={setAsking} />
       </>
     );
@@ -955,6 +974,7 @@ export function AskBarLayer({
         <span className="ask-rest" aria-hidden="true">
           <IconSearch size={20} />
           {field.label === null ? null : <span>{ask.ai ? 'Search or ask' : 'Search'}</span>}
+          {place.inside && field.label !== null ? <kbd>⌘/Ctrl K</kbd> : null}
         </span>
         <span className="ask-bar-mark" data-new={!mark.seen || undefined}>
           <AskMark size={mark.size} lit={ask.lit} />
@@ -971,6 +991,7 @@ export function AskBarLayer({
       </search>
       {panelBody}
       {modelMenu}
+      {smallRing}
       <output className="visually-hidden" aria-live="polite">
         {said}
       </output>

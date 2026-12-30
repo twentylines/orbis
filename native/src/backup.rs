@@ -1072,6 +1072,12 @@ impl Backups {
         Ok(backup)
     }
 
+    /// Only what was done last. The history itself, which may be on a sleeping disk, is left alone.
+    pub fn last_run(&self) -> Value {
+        self.tidy();
+        json!({ "run": self.store.last_run() })
+    }
+
     pub fn history(&self) -> Value {
         self.tidy();
         let schedule = Schedule::read(&self.store.root);

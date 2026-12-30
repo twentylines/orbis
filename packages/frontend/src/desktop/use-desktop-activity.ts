@@ -2,6 +2,7 @@ import { useMemo } from 'react';
 import { useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { getAppQueryKey, getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import type { GetAppDto } from '@/api-client';
+import { useBackupRun } from './backup-activity';
 import { desktopActivityGroups } from './desktop-activity-state';
 import { useDriveTestActivity } from './drive-test-activity';
 import { useHostUpdateWatch } from './host-update-watch';
@@ -40,10 +41,12 @@ export function useDesktopActivity() {
     },
   });
   const drives = useDriveTestActivity(true);
+  const backup = useBackupRun();
   const records = tasks.data?.tasks ?? [];
   return {
     tasks: records,
     names,
-    groups: desktopActivityGroups(records, names, watch, packageJob, checks, drives),
+    backup,
+    groups: desktopActivityGroups(records, names, watch, packageJob, checks, drives, backup),
   };
 }

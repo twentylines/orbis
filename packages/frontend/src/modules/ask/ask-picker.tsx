@@ -17,6 +17,7 @@ import {
 import type { AssistantChoice, AssistantFavourite, AssistantMode, AssistantProgram } from '@runtipi/common/schemas/assistant';
 import { useQueries } from '@tanstack/react-query';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
+import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { assistantLimits } from '@/modules/assistant/assistant-access';
 import { ProviderMark } from '@/modules/widgets/provider-mark';
@@ -44,7 +45,10 @@ function AskSpeed({ choice, onChoose }: { choice: UsableChoice; onChoose: (choic
   return (
     <div className="ask-speed-room" inert={!has || !isReady}>
       <div className="ask-speed">
-        {speed ? <IconBoltFilled key="lit" data-lit="" size={18} aria-hidden="true" /> : <IconBolt key="usual" size={18} aria-hidden="true" />}
+        <span className="ask-speed-bolt" data-lit={speed ? '' : undefined} aria-hidden="true">
+          <IconBolt size={18} />
+          <IconBoltFilled size={18} />
+        </span>
         <Turning>{speed?.about || 'Speed'}</Turning>
         <SelectionGroup role="radiogroup" aria-orientation="horizontal" aria-label="Speed" data-selection-joined="">
           {[undefined, ...(model.speeds ?? [])].map((one, index) => (
@@ -66,6 +70,14 @@ function AskSpeed({ choice, onChoose }: { choice: UsableChoice; onChoose: (choic
       </div>
     </div>
   );
+}
+
+/** Goes the way it came. */
+function Bolt({ lit }: { lit: boolean }) {
+  const [stays, setStays] = useState(lit);
+  if (lit && !stays) setStays(true);
+  if (!lit && (!stays || prefersReducedMotion())) return null;
+  return <IconBoltFilled size={14} aria-hidden="true" data-leaves={lit ? undefined : ''} onAnimationEnd={lit ? undefined : () => setStays(false)} />;
 }
 
 export function AskModelButton({
@@ -110,7 +122,7 @@ export function AskModelButton({
       <span className="ask-pick-model">
         <span>{name ?? 'Model'}</span>
         {effort ? <em>{effort}</em> : null}
-        {choice?.speed ? <IconBoltFilled size={14} aria-hidden="true" /> : null}
+        <Bolt lit={Boolean(choice?.speed)} />
       </span>
       {free ? <em data-mode={mode}>{free}</em> : null}
       <IconChevronDown width={10} height={6} viewBox="4.5 7.5 15 9" stroke={2.6} aria-hidden="true" />

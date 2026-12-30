@@ -7,6 +7,9 @@ export type Bar = {
   open: BarPart | null;
   setOpen: (part: BarPart | null) => void;
   phone: boolean;
+  /** While something is looked for, the time is away. */
+  searching: boolean;
+  setSearching: (searching: boolean) => void;
   dots: RefObject<DotDisplay | null>;
   motion: RefObject<BarMotion | null>;
 };

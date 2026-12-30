@@ -391,7 +391,7 @@ describe('saved appearance applied before hydration and to live materials', () =
         const dock = rgb(properties.get('--orbis-dock-surface') ?? properties.get('--orbis-chrome') ?? '');
         expect(dock[3]).toBe(0.3);
         const [saturate, pull, dim] = (properties.get('--orbis-dock-backdrop-brightness')?.match(/[\d.]+/g) ?? []).map(Number);
-        expect(saturate).toBe(1.5);
+        expect(saturate).toBe(1.8);
         expect(rgb(properties.get('--orbis-pane-surface') ?? '')[3]).toBe(0.9);
         for (const wallpaper of [0, 255]) {
           const seen = ((wallpaper - 127.5) * (pull ?? 1) + 127.5) * (dim ?? 1);

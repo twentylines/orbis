@@ -13,7 +13,6 @@
   height: 100%;
   color: var(--desktop-chrome-ink);
   pointer-events: none;
-  transition: opacity 260ms 90ms;
 }
 .bar-clock {
   flex: 1 1 0;
@@ -135,6 +134,11 @@
 }
 .desktop-system-bar[data-moving] .desktop-toolbar-content {
   flex: 1 1 0;
+}
+/* The light of the assistant goes round the field in it. */
+.desktop-system-bar .desktop-toolbar-content:has(> .desktop-search-trigger) {
+  position: relative;
+  border-radius: 12px;
 }
 .desktop-system-bar .desktop-system-actions .desktop-toolbar-action:has(> .desktop-toolbar-content:empty) {
   display: none;
@@ -366,7 +370,7 @@
   flex: 1 1 auto;
   justify-content: flex-start;
   gap: 12px;
-  width: 236px;
+  width: clamp(236px, 17vw, 320px);
   min-width: 0;
   padding: 0 13px 0 12px;
   overflow: hidden;
@@ -375,6 +379,9 @@
 .desktop-system-bar .desktop-search-trigger > :is(span:not(.ask-mark), kbd) {
   display: block;
   transition: opacity 140ms;
+}
+.desktop-system-bar .desktop-search-trigger[data-news] > kbd {
+  display: none;
 }
 .desktop-system-bar .desktop-search-trigger > span:not(.ask-mark) {
   overflow: hidden;

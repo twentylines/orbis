@@ -129,3 +129,11 @@ test('drive pill follows reported progress and separates simultaneous self-tests
   expect(group([drive, { ...drive, key: 'b', completed: 42 }])).toMatchObject({ count: 2, percentage: undefined });
   expect(group([])).toBeUndefined();
 });
+
+test('a running backup of Memory Lane is shown with how far it is', () => {
+  const groups = (status: 'running' | 'succeeded', percent: number | null) =>
+    desktopActivityGroups([], new Map(), null, null, [], [], { id: 'a', status, percent });
+  expect(groups('running', 12)).toMatchObject([{ category: 'backup', detail: 'Memory Lane', percentage: 12 }]);
+  expect(groups('running', null)[0]?.percentage).toBeUndefined();
+  expect(groups('succeeded', null)).toEqual([]);
+});

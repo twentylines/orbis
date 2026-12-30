@@ -26,7 +26,8 @@ const publishDialog = createLazy(
   () => import('./theme-publish'),
   ({ PublishTheme }) => PublishTheme,
 );
-export type Choice = [label: string, run: () => void];
+/** What opens a question says so, because the menu then stays open under it. */
+export type Choice = [label: string, run: () => void, asks?: 'asks'];
 export type AnyTheme = InstalledTheme | StoreTheme;
 export const inStore = (theme: AnyTheme): theme is StoreTheme => 'newest' in theme;
 
@@ -84,7 +85,7 @@ export function useThemeActions() {
     const url = publishing?.sent.find(({ id, issue }) => id === theme.id && issue)?.issue?.url;
     return url ? [['View on GitHub', () => void window.open(url, '_blank', 'noopener,noreferrer')]] : [];
   };
-  const withdrawal = (theme: AnyTheme): Choice[] => (isPublic(theme.id) ? [['Withdraw', () => share(theme, 'withdraw')]] : []);
+  const withdrawal = (theme: AnyTheme): Choice[] => (isPublic(theme.id) ? [['Withdraw', () => share(theme, 'withdraw'), 'asks']] : []);
   const restFor = (theme: AnyTheme, menu: RefObject<HTMLButtonElement | null>): Choice[] =>
     manage
       ? inStore(theme)
@@ -103,7 +104,7 @@ export function useThemeActions() {
                   ] as Choice,
                 ]
               : []),
-            ...(theme.source === 'file' && publishing?.available ? [['Publish', () => share(theme, 'publish')] as Choice] : []),
+            ...(theme.source === 'file' && publishing?.available ? [['Publish', () => share(theme, 'publish'), 'asks'] as Choice] : []),
             ...review(theme),
             ...withdrawal(theme),
             ...(theme.source === 'file' ? [['Download', () => void run('download', () => themeRequests.download(theme))] as Choice] : []),
@@ -114,6 +115,7 @@ export function useThemeActions() {
                 setMessage('');
                 setRemoval({ theme, open: true });
               },
+              'asks',
             ],
           ]
       : [];
@@ -210,8 +212,6 @@ export function ThemeButtons({ theme, actions, lead = false }: { theme: AnyTheme
   ) : null;
 }
 
-const asking = new Set(['Publish', 'Withdraw', 'Remove']);
-
 export function More({
   name,
   button,
@@ -231,8 +231,8 @@ export function More({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {choices.map(([label, run]) => (
-          <DropdownMenuItem asks={asking.has(label)} key={label} onSelect={run}>
+        {choices.map(([label, run, asks]) => (
+          <DropdownMenuItem asks={asks !== undefined} key={label} onSelect={run}>
             {label}
           </DropdownMenuItem>
         ))}

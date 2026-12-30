@@ -133,3 +133,16 @@ it('leaves the colours of a built-in preset alone when there is no room for a co
   expect(editor().hasAttribute('inert')).toBe(false);
   screen.getByText('You have 24 own presets. Delete one to add another.');
 });
+
+it('keeps the menu of a preset open under the questions of its entries', async () => {
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(300, 200, 140, 30));
+  vi.spyOn(Element.prototype, 'getClientRects').mockReturnValue([new DOMRect(300, 200, 140, 30)] as unknown as DOMRectList);
+  document.documentElement.dataset.orbisEffects = 'low';
+  render(<Page />);
+  fireEvent.change(hex(), { target: { value: '#7c3aed' } });
+  await choose('Delete', 'Graphite (edited)');
+  await screen.findByLabelText('Delete');
+  expect(document.querySelector('[role="menu"][data-state="open"]')?.hasAttribute('inert')).toBe(true);
+  delete document.documentElement.dataset.orbisEffects;
+  vi.restoreAllMocks();
+});

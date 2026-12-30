@@ -20,6 +20,13 @@ export class HistoryController {
     return this.history.read();
   }
 
+  @Get('run')
+  last(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    backupOperator(request);
+    response.setHeader('Cache-Control', 'no-store');
+    return this.history.last();
+  }
+
   @Post()
   @HttpCode(202)
   start(@Req() request: Request) {
