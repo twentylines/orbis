@@ -176,9 +176,14 @@
     column-gap: 4px;
   }
   :root:not([data-notices]) .orbis-notification-message:has(> .orbis-notification-actions):not(:has(> [part~="notification.title"])) {
-    grid-template-columns: minmax(0, 1fr) auto;
+    display: flex;
+    flex-wrap: wrap;
     margin-inline-start: calc(var(--notice-gap) - 4px);
     column-gap: 22px;
+  }
+  /* The button stands beside words that fit in one line, and under longer ones. */
+  :root:not([data-notices]) .orbis-notification-message:not(:has(> [part~="notification.title"])) > :is([part~="notification.text"], span) {
+    flex: 1 1 auto;
   }
 }
 .orbis-notification-message .btn {

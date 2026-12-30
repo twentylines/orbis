@@ -257,7 +257,7 @@ function StaticNotificationCard({
 }) {
   const alert = item.type === 'error' || item.ariaProps.role === 'alert';
   const kind = item.type;
-  const { message, named } = noticeText(kind, item.type === 'prompt' ? item.message : resolveValue(item.message, item));
+  const { message, named } = noticeText(kind, item.type === 'prompt' ? item.message : resolveValue(item.message, item), () => onDismiss(item.id));
   useEffect(() => {
     if (kind === 'loading' || kind === 'prompt') return;
     if (kind === 'error') publishThemeSound('notification.error');

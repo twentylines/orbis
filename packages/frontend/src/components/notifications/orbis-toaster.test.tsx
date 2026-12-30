@@ -1,12 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render } from '@testing-library/react';
 import toast, { useToasterStore } from 'react-hot-toast';
+import { appContextOptions } from '@/api-client/@tanstack/react-query.gen';
+import { assistantEvent } from '@/modules/assistant/assistant-access';
 import { OrbisToaster } from './orbis-toaster';
 
 vi.mock('@/desktop/preferences', () => ({ useDesktopDisplay: () => ({ preferences: { preset: 'test' }, resolvedMode: 'dark' }) }));
 vi.mock('@/desktop/motion-preferences', () => ({ useReducedMotion: () => true }));
 vi.mock('@/modules/interface-theme/theme-sound-events', () => ({ publishThemeSound: () => {} }));
 
+const client = new QueryClient();
 let state: ReturnType<typeof useToasterStore>;
 function View() {
   state = useToasterStore();
@@ -27,15 +31,18 @@ const first = () => state.toasts.find((item) => item.id === 'first');
 beforeEach(() => {
   vi.useFakeTimers();
   render(
-    <OrbisToaster>
-      <View />
-    </OrbisToaster>,
+    <QueryClientProvider client={client}>
+      <OrbisToaster>
+        <View />
+      </OrbisToaster>
+    </QueryClientProvider>,
   );
   add('first');
   advance(1000);
 });
 afterEach(() => {
   cleanup();
+  client.clear();
   toast.remove();
   vi.useRealTimers();
 });
@@ -108,4 +115,20 @@ it('shows the latest three, one of each, and the older ones once there is room',
   expect(shown()).toEqual(['four', 'three', 'two']);
   fireEvent.click(element('.orbis-notification-dismiss'));
   expect(shown()).toEqual(['three', 'two', 'one']);
+});
+
+it('lets the assistant look at every plain error, once it is set up', async () => {
+  vi.useRealTimers();
+  const text = 'Flightlog on Cassiopeia: The install of this app did not finish.';
+  act(() => void toast.error(text, { id: 'refused' }));
+  const card = element('[data-notification-id="refused"]');
+  expect(card.textContent).toBe(text);
+  act(() => void client.setQueryData(appContextOptions().queryKey, { user: { id: 1, operator: true }, assistantReady: true } as never));
+  await vi.waitFor(() => expect(card.querySelector('.orbis-notification-action')?.textContent).toBe('Ask Orbis'));
+  const asked = new Promise<CustomEvent>((resolve) =>
+    window.addEventListener(assistantEvent, (event) => resolve(event as CustomEvent), { once: true }),
+  );
+  fireEvent.click(element('.orbis-notification-action', card));
+  expect((await asked).detail).toMatchObject({ send: true, question: expect.stringContaining(text) });
+  await vi.waitFor(() => expect(state.toasts.find(({ id }) => id === 'refused')?.visible).toBe(false));
 });

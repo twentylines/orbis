@@ -16,7 +16,7 @@ export type ErrorContext = {
 export type AskErrorDetail = { question: string; send: true; context: ErrorContext };
 
 /** Messages stand outside the signed-in workspace, so its context is only read from what is already loaded. */
-function useAssistantReady() {
+export function useAssistantReady() {
   const { data } = useQuery({ ...appContextOptions(), enabled: false });
   return data?.assistantReady === true && data.user.operator === true;
 }

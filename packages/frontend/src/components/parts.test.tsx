@@ -73,7 +73,7 @@ const within = (children: ReactNode) => (
 );
 
 it('notification with its icon, text and close button', () => {
-  const view = render(<OrbisToaster />);
+  const view = render(within(<OrbisToaster />));
   act(() => void toast('Saved', { id: 'a' }));
   expect(view.container.contains(part('notification'))).toBe(false);
   expectStates('notification', part('notification'));
@@ -101,32 +101,33 @@ it('notification with the choices of a prompt', () => {
 
 it('names the animated notifications like the still ones', () => {
   const nothing = () => undefined;
-  const card = (type: 'error' | 'success', role: 'status' | 'alert') => (
-    <AnimatedNotificationCards
-      prompt={{ message: 'Restart now?', disabled: false, confirmLabel: 'Restart', cancelLabel: 'Later', onCancel: nothing, onConfirm: nothing }}
-      promptId="prompt"
-      visibleToasts={[
-        {
-          type,
-          id: 'a',
-          message: 'Text',
-          pauseDuration: 0,
-          removeDelay: 0,
-          createdAt: 0,
-          visible: true,
-          dismissed: false,
-          height: 0,
-          position: 'top-right',
-          ariaProps: { role, 'aria-live': 'polite' },
-        },
-      ]}
-      reducedMotion
-      onHoverStart={nothing}
-      onHoverEnd={nothing}
-      onDismiss={nothing}
-      onDismissPrompt={nothing}
-    />
-  );
+  const card = (type: 'error' | 'success', role: 'status' | 'alert') =>
+    within(
+      <AnimatedNotificationCards
+        prompt={{ message: 'Restart now?', disabled: false, confirmLabel: 'Restart', cancelLabel: 'Later', onCancel: nothing, onConfirm: nothing }}
+        promptId="prompt"
+        visibleToasts={[
+          {
+            type,
+            id: 'a',
+            message: 'Text',
+            pauseDuration: 0,
+            removeDelay: 0,
+            createdAt: 0,
+            visible: true,
+            dismissed: false,
+            height: 0,
+            position: 'top-right',
+            ariaProps: { role, 'aria-live': 'polite' },
+          },
+        ]}
+        reducedMotion
+        onHoverStart={nothing}
+        onHoverEnd={nothing}
+        onDismiss={nothing}
+        onDismissPrompt={nothing}
+      />,
+    );
   const view = render(card('error', 'status'));
   const [prompt, message] = parts('notification');
   if (!prompt || !message) throw new Error('A prompt and a message belong here.');
