@@ -192,14 +192,16 @@ pub fn machine() -> Server {
         .unwrap_or_default()
         .trim()
         .to_owned();
-    let space = unsafe {
+    let (space, free) = unsafe {
         let mut s: libc::statvfs = std::mem::zeroed();
         libc::statvfs(c"/".as_ptr(), &mut s);
-        s.f_blocks as f64 * s.f_frsize as f64 / 1e9
+        let gb = |blocks| (blocks as f64 * s.f_frsize as f64 / 1e9).round() as f32;
+        (gb(s.f_blocks), gb(s.f_bavail))
     };
     Server {
         host,
-        space: space as f32,
+        space,
+        free,
         ..Default::default()
     }
 }

@@ -1,6 +1,7 @@
 //! The screen of a server that shows its own address. Where it draws and which keys it hears is decided in `tty`.
 use crate::{
     canvas::{Canvas, Face, Rect, Rgb, face, hex, over, rect},
+    field::{App, Field, SIDE},
     galaxy::{Galaxy, Tones},
     look::{Look, PALE, Wall},
     motion::{Rng, Spring, ease, lerp, smooth, swoop, trail, unit},
@@ -79,12 +80,13 @@ impl State {
 pub struct Server {
     /// The name it got when somebody set it up.
     pub name: Option<String>,
-    pub apps: Option<usize>,
+    pub apps: Vec<App>,
     pub look: Option<String>,
     /// SSH can be turned on in its settings.
     pub switch: bool,
     pub host: String,
     pub space: f32,
+    pub free: f32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -99,6 +101,7 @@ pub enum Page {
     Main,
     Router,
     Options,
+    Phone,
 }
 
 /// A line that fades when it changes. Unlike `Words` it can be centred or end at the right.
@@ -158,8 +161,10 @@ pub struct Show {
     under: Words,
     address: Words,
     hold_says: Words,
+    has: Words,
+    field: Field,
     /// How far each page is there.
-    pages: [Spring; 3],
+    pages: [Spring; 4],
     code: Option<qrcodegen::QrCode>,
     pull: Spring,
     /// How long W is down, from 0 to 1.
@@ -197,7 +202,9 @@ impl Show {
             under: Words::default(),
             address: Words::default(),
             hold_says: Words::now("Hold W\nto start\nWindows"),
-            pages: [1., 0., 0.].map(|x| Spring::new(x, 150., 22.)),
+            has: Words::default(),
+            field: Field::new(still),
+            pages: [1., 0., 0., 0.].map(|x| Spring::new(x, 150., 22.)),
             code: None,
             pull: Spring::new(0., 120., 13.),
             held: None,
@@ -240,6 +247,9 @@ impl Show {
                 self.next = Some(at)
             }
         }
+        let used = 1. - server.free / server.space.max(1.);
+        let still = self.scene == Scene::Rest && self.age == 0.;
+        self.field.learn(&server.apps, used, still);
         self.server = server;
         self.words();
     }
@@ -248,6 +258,9 @@ impl Show {
         (self.scene, self.t) = (to, 0.);
         if to != Scene::Wake {
             self.cards = 1.;
+        }
+        if to == Scene::Land {
+            self.field.begin(1.25);
         }
     }
 
@@ -269,7 +282,8 @@ impl Show {
             (27, _) => Page::Main,
             (b'r', Page::Main) if self.fixable() => Page::Router,
             (b'h', Page::Main) => Page::Options,
-            (b'r', Page::Router) | (b'h', Page::Options) => Page::Main,
+            (b'p', Page::Main) if self.code.is_some() => Page::Phone,
+            (b'r', Page::Router) | (b'h', Page::Options) | (b'p', Page::Phone) => Page::Main,
             _ => return false,
         };
         self.words();
@@ -324,7 +338,7 @@ impl Show {
         }
         self.note.set(&s.note);
         match self.page {
-            Page::Main => match &self.server.name {
+            Page::Main | Page::Phone => match &self.server.name {
                 Some(name) => {
                     self.top.say(format!("{name} is at"));
                     self.under.say("");
@@ -340,6 +354,17 @@ impl Show {
             }
             Page::Options => {}
         }
+        let running = self.server.apps.iter().filter(|a| a.running).count();
+        let (off, noun) = (
+            self.server.apps.len() - running,
+            if running == 1 { "app" } else { "apps" },
+        );
+        self.has.say(match (self.page, running, off) {
+            (Page::Phone, ..) => "Scan with\nyour phone".into(),
+            (_, 0, 0) => format!("*{}\u{a0}GB*\nfree", self.server.free.round()),
+            (_, _, 0) => format!("*{running}\u{a0}{noun}*\nrunning"),
+            _ => format!("*{running}\u{a0}{noun}* running,\n{off} stopped"),
+        });
         if s.ready {
             self.address.set("address", format!("*{}*", s.address));
         }
@@ -349,12 +374,15 @@ impl Show {
     }
 
     fn facts(&self) -> [(&'static str, String); 3] {
-        let space = ("Space", format!("{}\u{a0}GB", self.server.space.round()));
-        let user = ("Linux user", self.state.user.clone());
-        match (&self.server.name, self.server.apps) {
-            (Some(_), Some(n)) => [user, ("Apps", format!("{n}\u{a0}running")), space],
-            _ => [("PC name", self.server.host.clone()), user, space],
-        }
+        [
+            ("PC name", self.server.host.clone()),
+            ("Linux user", self.state.user.clone()),
+            if self.server.apps.is_empty() {
+                ("Space", format!("{}\u{a0}GB", self.server.space.round()))
+            } else {
+                ("Free space", format!("{}\u{a0}GB", self.server.free.round()))
+            },
+        ]
     }
 
     pub fn step(&mut self, dt: f32) -> bool {
@@ -373,9 +401,18 @@ impl Show {
         for line in [&mut self.stage, &mut self.about, &mut self.note] {
             busy |= line.step(dt);
         }
-        for words in [&mut self.top, &mut self.under, &mut self.address, &mut self.hold_says] {
+        for words in [
+            &mut self.top,
+            &mut self.under,
+            &mut self.address,
+            &mut self.hold_says,
+            &mut self.has,
+        ] {
             words.step(dt);
             busy |= words.moving();
+        }
+        if self.scene != Scene::Wake {
+            busy |= self.field.step(dt);
         }
         let turn = TAU / 3.;
         match self.scene {
@@ -613,6 +650,9 @@ impl Show {
             if self.fixable() {
                 x = self.hint(c, x, "R", "Keep this address") + 28.;
             }
+            if self.code.is_some() {
+                x = self.hint(c, x, "P", "Open on a phone") + 28.;
+            }
             self.hint(c, x, "H", "Options");
         });
         c.faded(1. - main, |c| _ = self.hint(c, LEFT, "Esc", "Back"));
@@ -675,7 +715,7 @@ impl Show {
                     if i == 0 {
                         self.draw_main(c, r, scale, calm, (dx, seen))
                     } else {
-                        self.draw_code(c, r, (dx, seen))
+                        self.draw_field(c, r, (dx, seen))
                     }
                     c.round(r, RADIUS, [0.; 3], 0.7 * away);
                 });
@@ -761,23 +801,27 @@ impl Show {
         draw_facts(c, &self.look, &[ssh, how], x, r.y + r.h - 21., r.w - 54.);
     }
 
-    fn draw_code(&self, c: &mut Canvas, r: Rect, (dx, seen): (f32, f32)) {
-        let side = r.w - 44.;
-        if let Some(code) = &self.code {
-            parts::code(c, rect(r.x + 21., r.y + 21., side, side), code, 1.);
-        }
+    fn draw_field(&self, c: &mut Canvas, r: Rect, (dx, seen): (f32, f32)) {
+        let (x, y, phone) = (r.x + 21., r.y + 21., self.pages[3].x);
+        let there = phone.clamp(0., 1.);
+        c.zoomed((r.w - 42.) / SIDE, x, y, |c| {
+            let middle = (x + SIDE / 2., y + SIDE / 2.);
+            if there < 1. {
+                c.faded(1. - there, |c| {
+                    c.zoomed(1. - 0.12 * phone, middle.0, middle.1, |c| {
+                        self.field.draw(c, x, y, &self.look)
+                    })
+                });
+            }
+            if let Some(code) = self.code.as_ref().filter(|_| there > 0.) {
+                c.zoomed(0.88 + 0.12 * phone, middle.0, middle.1, |c| {
+                    parts::code(c, rect(x, y, SIDE, SIDE), code, there)
+                });
+            }
+        });
         c.faded(seen, |c| {
-            _ = block(
-                c,
-                "or scan this",
-                r.x + 21. + dx,
-                r.y + r.h - 15.,
-                9e3,
-                CARD,
-                30.,
-                true,
-                self.tint(),
-            )
+            self.has
+                .draw(c, x + dx, r.y + r.h - 15., 9e3, CARD, 30., true, self.tint())
         });
     }
 
@@ -944,6 +988,9 @@ mod tests {
             (27, Page::Main),
             (b'h', Page::Options),
             (b'h', Page::Main),
+            (b'p', Page::Phone),
+            (b'r', Page::Phone),
+            (b'p', Page::Main),
             (b'r', Page::Router),
         ] {
             s.key(key);
@@ -964,11 +1011,23 @@ mod tests {
             let mut s = Show::new(false, 3);
             s.learn(Server {
                 name: Some("A server with a very long name".into()),
-                apps: Some(4),
+                apps: (0..12)
+                    .map(|i| App {
+                        name: format!("app-{i}"),
+                        running: i > 0,
+                        picture: (i % 2 == 0).then(|| {
+                            std::sync::Arc::new(crate::field::Picture {
+                                side: 128,
+                                px: vec![0xff336699; 128 * 128],
+                            })
+                        }),
+                    })
+                    .collect(),
                 look: Some("ocean".into()),
                 switch: true,
                 host: "a".repeat(63),
                 space: 2000.,
+                free: 1200.,
             });
             s.tell(State::read(
                 &READY
