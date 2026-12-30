@@ -1,5 +1,5 @@
 import { resultText } from '../agent-access/result-text';
-import { isFileTool, filePlan, scopeOf, siteKey, sitesOf } from './assistant-file-tools';
+import { isFileTool, filePlan, scopeOf, siteKey, sitesOf, namedSites } from './assistant-file-tools';
 import { FileChannel } from './assistant-file-channel';
 import { inputFiles } from './assistant-input-files';
 import { attachments } from './assistant-attachments';
@@ -1504,8 +1504,11 @@ export class AssistantService implements OnModuleDestroy {
     const raw = JSON.stringify(input);
     if (secrets.mask(raw) !== raw || raw.includes('{{secret:')) throw new ToolError('Keep private values out of file arguments.');
     const plan = await filePlan(tool, input, api, peer?.name);
-    const said = conversation.messages.flatMap((m) => (m.role === 'person' ? m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])) : []));
-    const sites = sitesOf(tool, input).filter((site) => !said.some((text) => text.toLowerCase().includes(site)));
+    const requested = sitesOf(tool, input);
+    const named = requested.length
+      ? namedSites(conversation.messages.flatMap((m) => (m.role === 'person' ? m.parts.flatMap((p) => (p.type === 'text' ? [p.text] : [])) : [])))
+      : undefined;
+    const sites = requested.filter((site) => !named?.has(site));
     const suggestion: Suggestion = { tool, input, plan, era, filePeer: peer, sites };
     const subject = peer ? undefined : await subjectOf(input, api).catch(() => undefined);
     const card = await approval(randomUUID(), suggestion, this.marketplace, api, subject);
@@ -2537,7 +2540,7 @@ ${JSON.stringify({ requested, outcomes })}`;
           run.fileReads.add(similarity(suggestion));
         }
         if (conversation.mode === 'auto' && !suggestion.automatic && !suggestion.filePeer?.ask) {
-          const keys = (suggestion.sites ?? []).map(siteKey);
+          const keys = (suggestion.sites ?? []).map((site) => siteKey(site, suggestion.filePeer?.pairing));
           if (scopeOf(tool, input) === 'server') keys.push(similarity(suggestion));
           conversation.always = [...new Set([...(conversation.always ?? []), ...keys])];
         }

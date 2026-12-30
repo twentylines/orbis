@@ -1,4 +1,4 @@
-import { scopeOf, listed, isFileTool, siteKey } from './assistant-file-tools';
+import { scopeOf, listed, isFileTool, siteKey, siteOf } from './assistant-file-tools';
 import { actionFor } from '../agent-access/orbis-actions';
 import { onlyLook } from '../agent-access/desktop-changes';
 import { isRecord } from '@/common/values';
@@ -53,7 +53,7 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
   if (requiresConfirmation(suggestion) || (personal && mode !== 'unattended')) return false;
   if (isFileTool(tool)) {
     const scope = scopeOf(tool, input);
-    const site = suggestion.sites?.find((s) => !always.includes(siteKey(s)));
+    const site = suggestion.sites?.find((s) => !always.includes(siteKey(s, suggestion.filePeer?.pairing)));
     if (site !== undefined && mode !== 'full' && mode !== 'unattended') {
       if (tool === 'read_file') action.similar = `Open ${site}`;
       return false;
@@ -144,8 +144,8 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
 /** What Auto would not do alone is confirmed outside of a theme that nobody has reviewed. */
 export const isSerious = (action: AssistantAction, suggestion: Suggestion) => !automatic('auto', { ...action }, suggestion, []);
 
-export function similarity({ tool, input, plan, filePeer, sites }: Suggestion) {
-  if (tool === 'read_file' && sites?.[0] !== undefined) return siteKey(sites[0]);
+export function similarity({ tool, input, plan, filePeer }: Suggestion) {
+  if (tool === 'read_file' && input.url) return siteKey(siteOf(input.url), filePeer?.pairing);
   if (isFileTool(tool)) return JSON.stringify(['files', filePeer?.pairing, scopeOf(tool, input), input.app, plan.targets]);
   if (tool === 'run_on_server') return JSON.stringify([tool, input.access, input.command, input.timeout ?? 30, input.stdin]);
   return JSON.stringify([

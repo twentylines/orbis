@@ -69,7 +69,18 @@ export const sources = (tool: string, input: Input): Input[] =>
 export const outsideApp = (source: Input) => !source.app && !source.upload && !source.url && source.text === undefined;
 export const siteOf = (address: unknown) => URL.parse(String(address))?.hostname ?? '';
 export const sitesOf = (tool: string, input: Input) => [...new Set(sources(tool, input).flatMap((s) => (s.url ? [siteOf(s.url)] : [])))].sort();
-export const siteKey = (site: string) => `site:${site}`;
+export const siteKey = (site: string, pairing?: string) => (pairing ? `site:${pairing}:${site}` : `site:${site}`);
+export function namedSites(messages: string[]) {
+  const sites = new Set<string>();
+  for (const message of messages) {
+    for (const word of message.split(/[\s<>"'(),`]+/u)) {
+      if (!word.includes('://') && !/^[\p{L}\p{N}][\p{L}\p{N}.-]*\.[\p{L}\p{N}]/u.test(word)) continue;
+      const url = URL.parse(word.includes('://') ? word : `https://${word}`);
+      if (url && ['https:', 'http:'].includes(url.protocol) && !url.username && !url.password) sites.add(url.hostname.replace(/\.$/, ''));
+    }
+  }
+  return sites;
+}
 export const listed = (tool: string, input: Input) => tool === 'list_app_files' && !input.mount && !input.container && !input.service;
 export function scopeOf(tool: string, input: Input) {
   const items = sources(tool, input);

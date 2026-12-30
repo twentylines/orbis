@@ -17,6 +17,7 @@ import { pairingId } from '../../cluster/cluster-certificate';
 import type { ClusterStateService } from '../../cluster/cluster-state.service';
 import { automatic, similarity } from '../assistant-policy';
 import type { Suggestion } from '../assistant-store';
+import { namedSites } from '../assistant-file-tools';
 import { inputFiles } from '../assistant-input-files';
 
 let root: string;
@@ -164,6 +165,11 @@ it('uses separate read scopes and checks every download in Ask', () => {
     expect(automatic('full', fromPartial({}), item, [])).toBe(true);
   }
   expect(automatic('ask', fromPartial({}), { ...open, sites: [] }, [])).toBe(true);
+  const peer = { id: 'id', name: 'name', pairing: 'other', ask: false };
+  expect(automatic('auto', fromPartial({}), { ...fetched, filePeer: peer }, [similarity(open)])).toBe(false);
+  const named = namedSites(['Read Example.com. Then visit (https://cdn.test/mods/files.test).']);
+  expect(named).toEqual(new Set(['example.com', 'cdn.test']));
+  expect(named.has('ample.com')).toBe(false);
 });
 
 it('hands the program only supported attachments, inline text and references', async () => {
