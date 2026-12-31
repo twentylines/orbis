@@ -5,6 +5,7 @@ import { useReducedMotion, useReducedTransparency } from '@/desktop/motion-prefe
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useCovered } from '@/modules/themes/session/session-cover';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
+import { StarPassage } from './star-passage';
 import { useRestoreFlies } from './restore-hold';
 import { RecoveryProgressBar } from './recovery-progress';
 import { formationProgress } from '@/components/startup/dot-formation';
@@ -19,7 +20,7 @@ const restoreSpace = createLazy(
 );
 const RestoreSpace = restoreSpace.Component;
 
-export function RecoverySpace() {
+export function RecoverySpace({ children }: { children?: ReactNode }) {
   const clouds = useId();
   return (
     <div className="orbit-sky" aria-hidden="true">
@@ -39,6 +40,7 @@ export function RecoverySpace() {
         </div>
       </div>
       <div className="orbit-passage" />
+      {children}
     </div>
   );
 }
@@ -139,7 +141,9 @@ export function RecoveryScene({
   );
   const plain = (
     <>
-      <RecoverySpace />
+      <RecoverySpace>
+        {updating && !reduced && document.documentElement.dataset.orbisEffects !== 'low' ? <StarPassage departing={departing} /> : null}
+      </RecoverySpace>
       <div className="recovery-scene-content" data-wake={mark ? '' : undefined}>
         {mark ?? <OrbisLogo part="shutdown.icon" size={84} plain />}
         <DialogTitle>{title}</DialogTitle>

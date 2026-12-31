@@ -1,4 +1,5 @@
 import { useLayoutEffect, type RefObject } from 'react';
+import { landsInStars } from '@/components/startup/star-landing';
 import { prefersReducedMotion } from './motion-setting';
 
 export function replayStartupChrome(root: HTMLElement, reduced: boolean) {
@@ -21,7 +22,8 @@ export function useDockStartupReveal(root: RefObject<HTMLElement | null>, enable
   useLayoutEffect(() => {
     if (!enabled) return;
     const reveal = () => {
-      if (root.current) replayStartupChrome(root.current, prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low');
+      if (root.current && !landsInStars())
+        replayStartupChrome(root.current, prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low');
     };
     window.addEventListener('orbis-startup-reveal', reveal);
     return () => window.removeEventListener('orbis-startup-reveal', reveal);

@@ -6,6 +6,7 @@ import { DesktopWallpaper } from '@/desktop/wallpaper';
 import { useReducedTransparency } from '@/desktop/motion-preferences';
 import { useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties, type PropsWithChildren } from 'react';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
+import { landsInStars } from '@/components/startup/star-landing';
 import { hasActiveSessionMorph, noSessionMorph, subscribeSessionMorph } from '@/components/startup/session-morph';
 import { ErrorBoundary } from 'react-error-boundary';
 import { lookBroke, useLook } from '@/modules/themes/active-look';
@@ -33,7 +34,14 @@ export const AuthLayout = ({ children }: PropsWithChildren) => {
     const animations: Animation[] = [];
     const enter = () => {
       const content = container.current;
-      if (!content?.animate || prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low' || hasActiveSessionMorph()) return;
+      if (
+        !content?.animate ||
+        prefersReducedMotion() ||
+        document.documentElement.dataset.orbisEffects === 'low' ||
+        hasActiveSessionMorph() ||
+        landsInStars()
+      )
+        return;
       const timing = { duration: 460, easing: 'cubic-bezier(.2, .7, .2, 1)' };
       animations.push(content.animate([{ transform: 'translateY(14px)' }, { transform: 'none' }], timing));
       // An opacity animation on the container makes it a backdrop root and

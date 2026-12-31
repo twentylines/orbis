@@ -2,7 +2,7 @@ import { validCoreUpdate, type CoreUpdateWatch } from '@/desktop/core-update-sta
 import { operationIsSafeTerminal } from './operation-status';
 
 export const operationContinuityStorageName = 'orbis-operation-continuity-v1';
-export const operationDepartureMs = 1100;
+export const operationDepartureMs = 1500;
 export const operationBootFragment = '#orbis-operation-boot';
 export type MaintenanceOperation = 'restore' | 'update' | 'downgrade';
 export type OperationJob = { id: string; operation: MaintenanceOperation; status: string; needsRecovery: boolean };

@@ -90,25 +90,34 @@ test('setup and ordinary loading show one status and a scan without duplicate br
   expect(setup).toContain('data-centered-loading="true"');
 });
 
-test('initial loading uses the black starfield and shared scanning light without particles', () => {
+test('initial loading is a sky of stars without a mark, a bar or a text to look at', () => {
   const loading = renderToStaticMarkup(<StartupSurface initial appearance={defaultDesktopPreferences} />);
-  expect(loading).toContain('orbis-startup-loading-space');
-  expect(loading).toContain('orbis-startup-mark');
-  expect(loading).not.toContain('orbis-startup-orbit');
-  expect(loading).toContain('orbis-session-galaxy');
-  expect(loading).toContain('desktop-wallpaper-layer');
+  expect(loading).toContain('data-starry="true"');
   expect(loading).toContain('data-desktop-mode="dark"');
-  expect(loading).toContain('orbis-interstellar');
-  expect(loading).toContain('orbit-sky');
-  expect(loading).not.toContain('orbit-limb');
-  expect(loading).not.toContain('interstellar-v2-');
-  expect(loading).not.toContain('orbis-interstellar-near');
-  expect(loading).not.toContain('/startup/starfield-v1.svg');
-  expect(loading).toContain('orbis-startup-scan');
-  expect(loading).toContain('data-known="false"');
-  expect(loading).not.toContain('loading-galaxy-particles');
   expect(loading).toContain('data-workspace-space="true"');
+  expect(loading).toMatch(/<div class="orbis-interstellar orbit-sky" data-star-sky="" aria-hidden="true"><\/div>/);
+  expect(loading).toContain('orbis-startup-title visually-hidden');
+  expect(loading).toContain('Loading your workspace');
+  expect(loading).not.toContain('orbis-startup-mark');
+  expect(loading).not.toContain('orbis-startup-scan');
   expect(loading).not.toContain('<canvas');
+});
+
+test('a load that failed says so in front of the stars', () => {
+  const slow = renderToStaticMarkup(<StartupSurface initial attention status={{ title: 'Not finished', message: 'Try the connection.' }} />);
+  expect(slow).toContain('data-star-sky');
+  expect(slow).toContain('orbis-startup-mark');
+  expect(slow).toContain('Not finished');
+  expect(slow).toContain('Try the connection.');
+  expect(slow).not.toContain('visually-hidden');
+});
+
+test('signing in, logging off and the first setup keep their own space', () => {
+  for (const screen of [<StartupSurface key="in" signingIn />, <StartupSurface key="off" loggingOff />, <StartupSurface key="new" setupSpace />]) {
+    const html = renderToStaticMarkup(screen);
+    expect(html).not.toContain('data-star-sky');
+    expect(html).toContain('orbis-startup-mark');
+  }
 });
 
 test('measured loading uses a real progress bar and percentage while leaving the product logo intact', () => {
@@ -122,12 +131,8 @@ test('measured loading uses a real progress bar and percentage while leaving the
   expect(unknown).not.toContain('aria-valuenow=');
 });
 
-test('workspace and first setup use the same dot mark while measured operations keep the product mark intact', () => {
-  const workspace = renderToStaticMarkup(<StartupSurface />);
+test('the first setup uses the dot mark', () => {
   const setup = renderToStaticMarkup(<StartupSurface setupSpace label="Preparing Orbis" />);
-  expect(workspace).toContain('data-variation="workspace"');
-  expect(workspace.match(/class="orbis-logo-dot-group"/g)).toHaveLength(16);
-  expect(workspace).not.toContain('data-animated="true"');
   expect(setup.match(/class="orbis-logo-dot-group"/g)).toHaveLength(16);
   expect(setup).toContain('data-variation="workspace"');
   expect(setup).toContain('orbis-interstellar');

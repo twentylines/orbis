@@ -9,7 +9,7 @@ const source = new Bun.Transpiler({ loader: 'ts' }).transformSync(
     .replace(/^export /gm, ''),
 );
 
-function fixture({ startup = true, fromWorkspace = false, reduced = false, lowEffects = false, startupStyle = false } = {}) {
+function fixture({ startup = true, fromWorkspace = false, reduced = false, lowEffects = false, startupStyle = false, stars = false } = {}) {
   const events = new Map<string, () => void>();
   const calls: {
     name: string;
@@ -111,6 +111,7 @@ function fixture({ startup = true, fromWorkspace = false, reduced = false, lowEf
     innerWidth: 1200,
     innerHeight: 720,
     prefersReducedMotion: () => reduced,
+    landsInStars: () => stars,
     useRef: (value: unknown) => {
       const ref = refs[refIndex] ?? { current: value };
       refs[refIndex] = ref;
@@ -163,6 +164,14 @@ test('workspace reveal lifts glass and apps gently without the sign-in rotation'
   expect(home.calls[0]?.frames.map((frame) => frame['--widget-wallpaper-inset'])).toEqual(['-80px auto auto -30px', '-80px auto auto -30px']);
   expect(home.calls[2]?.frames[0]?.opacity).toBe(0);
   expect(home.calls.every(({ options }) => Number(options.duration) + Number(options.delay) < 700)).toBe(true);
+  home.cleanup();
+});
+
+test('cards that the stars bring stay in their places', () => {
+  const home = fixture({ fromWorkspace: true, stars: true });
+  home.addApp(100, 120);
+  home.reveal();
+  expect(home.calls).toHaveLength(0);
   home.cleanup();
 });
 

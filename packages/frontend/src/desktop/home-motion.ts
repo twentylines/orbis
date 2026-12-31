@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from 'react';
+import { landsInStars } from '@/components/startup/star-landing';
 import { prefersReducedMotion } from './motion-setting';
 import { sectionMotionTiming, sectionTravel, sectionTravelEasing } from './section-motion-geometry';
 
@@ -50,6 +51,7 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
       }
       if (cover && !cover.hasAttribute('data-revealing')) return;
       const fromWorkspace = cover?.getAttribute('data-session-state') === 'loading';
+      const still = fromWorkspace && landsInStars();
       const view = root.querySelector<HTMLElement>('.desktop-view-home');
       if (!view) return;
       view.dataset.homeEntry = key;
@@ -93,7 +95,8 @@ export function useHomeMotion(key: string, active: boolean, startupStyle: boolea
       });
       for (const { tile, appTile, delay, glass } of positions) {
         entered.add(tile);
-        if (typeof tile.animate !== 'function') continue;
+        // The stars bring the cards, which are in their places already.
+        if (still || typeof tile.animate !== 'function') continue;
         // Opacity on a widget wrapper isolates its backdrop, hiding the wallpaper
         // from the glass until the animation finishes. Only fade non-glass elements.
         const fade = appTile || tile.matches('.workspace-heading');

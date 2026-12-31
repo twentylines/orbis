@@ -54,6 +54,7 @@ const surfaces: Record<string, Surface> = {
   'components/startup/carried-home.ts': { unseen: 'The Home of the page before, after a restore. It is left out while a theme is on.' },
   'components/startup/reset-sky.tsx': { unseen: 'The sky of Orbis while it is reset. The start screen of a theme stands there.' },
   'components/startup/session-wallpaper-ink.ts': reads,
+  'components/startup/star-sky.ts': { unseen: 'The night sky of Orbis while it loads. The start screen of a theme stands there.' },
   'components/startup/startup-boundary.tsx': { inside: 'components/startup/startup-surface.tsx' },
   'components/startup/startup-surface.tsx': { parts: ['startup', 'startup.title', 'shutdown', 'shutdown.title'], template: 'startup' },
   'components/setup/setup-bridge.tsx': { unseen: 'The first setup keeps its own look until Home opens.' },

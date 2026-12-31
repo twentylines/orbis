@@ -22,6 +22,7 @@ import {
 } from 'react';
 import { readCachedAppearance, appearanceCacheEvent, type CachedAppearance } from '@/desktop/appearance-cache';
 import { readServerAppearance, serverAppearanceSnapshot, subscribeServerAppearance } from '@/desktop/restore-readiness';
+import { starSky } from './star-sky';
 import { isLoggingOff } from '@/desktop/session-motion';
 import { createPortal } from 'react-dom';
 import { useResolvedColourMode } from '@/desktop/colour-mode';
@@ -54,6 +55,7 @@ export function StartupSurface({
   overlay = false,
   revealing = false,
   completing = false,
+  starsLand = false,
   initial = false,
   freshAppearance = false,
   setupSpace = false,
@@ -77,6 +79,7 @@ export function StartupSurface({
   overlay?: boolean;
   revealing?: boolean;
   completing?: boolean;
+  starsLand?: boolean;
   initial?: boolean;
   freshAppearance?: boolean;
   setupSpace?: boolean;
@@ -179,6 +182,14 @@ export function StartupSurface({
   const isBehind = useFirstScreenIsUp();
   const themed = Boolean(useOwnTheme()) || isBehind;
   const workspaceSpace = !morph && !setupSpace && !loggingOff && !resumingLogout && !status && !needsDetail && progress === undefined;
+  const starry = !themed && !signingIn && (workspaceSpace || (attention && !morph && !setupSpace && !loggingOff && !resumingLogout));
+  const night = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!starry || !night.current) return;
+    const sky = starSky();
+    if (sky) sky.place(night.current);
+    else night.current.dataset.starSky = 'plain';
+  }, [starry]);
   const scanning = !morph && !loggingOff && !resumingLogout && !signingIn && !needsDetail && progress === undefined;
   const percentage = formationProgress(progress);
   const title =
@@ -202,6 +213,7 @@ export function StartupSurface({
       data-session-state={loggingOff || resumingLogout ? 'logging-out' : signingIn ? 'signing-in' : status ? 'updating' : 'loading'}
       data-themed={themed || undefined}
       data-workspace-space={workspaceSpace || undefined}
+      data-starry={starry || undefined}
       data-centered-loading={!needsDetail || undefined}
       data-landing={landing || undefined}
       data-workspace-entrance={workspaceEntrance || undefined}
@@ -210,6 +222,7 @@ export function StartupSurface({
       data-reset-ready={resetting || undefined}
       data-revealing={revealing || undefined}
       data-completing={completing || undefined}
+      data-stars-land={starsLand || undefined}
       data-initial-startup={initial || undefined}
       style={
         morph
@@ -242,8 +255,17 @@ export function StartupSurface({
       ) : null}
       {themed ? null : resetting && !needsDetail && !morph ? (
         resetPhase === 'accepted' && <ResetSky elapsed={elapsed} />
-      ) : morph || resetting ? null : workspaceSpace && !signingIn ? (
-        <div className="orbis-interstellar orbit-sky" aria-hidden="true" />
+      ) : morph || resetting ? null : starry ? (
+        // React leaves alone what stands in an element with markup of its own. The sky is drawn there before React is loaded.
+        <div
+          ref={night}
+          className="orbis-interstellar orbit-sky"
+          data-star-sky=""
+          aria-hidden="true"
+          suppressHydrationWarning
+          // biome-ignore lint/security/noDangerouslySetInnerHtml: Nothing is written into it.
+          dangerouslySetInnerHTML={{ __html: '' }}
+        />
       ) : (
         <InterstellarBackdrop variant={setupSpace ? 'nebula' : 'ambient'} />
       )}
@@ -258,7 +280,7 @@ export function StartupSurface({
           }
           aria-hidden="true"
         >
-          {resetting || themed ? null : (
+          {resetting || themed || (starry && !needsDetail) ? null : (
             <StartupMark
               {...screen.icon}
               ready={morphVisible}
@@ -270,11 +292,11 @@ export function StartupSurface({
           )}
         </div>
         <div className="orbis-startup-copy">
-          <h1 {...screen.title} className="orbis-startup-title" id={titleId}>
+          <h1 {...screen.title} className={`orbis-startup-title${starry && !needsDetail ? ' visually-hidden' : ''}`} id={titleId}>
             <span className="orbis-startup-message-loading">{title}</span>
             <span className="orbis-startup-message-reset">{resetTitle}</span>
           </h1>
-          {scanning || progress !== undefined ? (
+          {(scanning && !starry) || progress !== undefined ? (
             <div className={percentage === undefined ? 'orbis-startup-scan' : 'orbis-startup-progress-meter'}>
               <RecoveryProgressBar label={title} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />
               {percentage !== undefined ? <span aria-hidden="true">{Math.floor(percentage)}%</span> : null}

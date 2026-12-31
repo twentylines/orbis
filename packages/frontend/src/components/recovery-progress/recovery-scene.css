@@ -340,6 +340,27 @@ body[data-has-orbis-theme] .orbis-dialog-content.recovery-scene {
     animation: orbit-leave 460ms ease-in both;
   }
 }
+/* The view rises from the planet to the stars, which come out of the mark. */
+.star-passage {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .recovery-scene[data-rising] .orbit-sky .orbit-limb {
+    translate: -65% calc(-32% + 95vh);
+    scale: 1;
+    opacity: 1;
+    transition: translate 1.25s cubic-bezier(0.5, 0, 0.5, 1);
+  }
+  .recovery-scene[data-rising] .orbit-passage {
+    display: none;
+  }
+  .recovery-scene[data-rising] .recovery-scene-content > .orbis-logo {
+    opacity: 0;
+    transition: opacity 220ms ease-in-out;
+  }
+}
 @keyframes orbit-pass {
   0% {
     opacity: 0;

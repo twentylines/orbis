@@ -211,12 +211,11 @@ test('Apps bounces only when its contents overflow', async ({ page, browserName,
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
-test('a dashboard reload keeps the original loader when the status check finishes mid-animation', async ({ page }) => {
-  test.skip(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), 'No animated scan with reduced motion');
+test('a dashboard reload keeps the original sky when the status check finishes late', async ({ page }) => {
   await page.goto('/dashboard');
   await expect(page.locator('.workspace[data-startup-ready="true"]')).toBeVisible();
 
-  // Hold only this reload's status response until the first loader is visibly moving.
+  // Hold only this reload's status response until the first loader is on the screen.
   let release!: () => void;
   const gate = new Promise<void>((resolve) => {
     release = resolve;
@@ -226,26 +225,24 @@ test('a dashboard reload keeps the original loader when the status check finishe
     await route.fulfill({ json: { state: 'idle' } });
   });
   await page.addInitScript(() => {
-    const starts = { scan: 0, formation: 0 };
-    Object.assign(window, { loaderStarts: starts });
-    document.addEventListener('animationstart', (event) => {
-      if (!(event.target instanceof Element) || !event.target.closest('.orbis-startup')) return;
-      if (event.animationName === 'recovery-glint-track') starts.scan++;
-      if (event.animationName === 'orbis-galaxy-gather') starts.formation++;
-    });
+    const skies = new Set<Element>();
+    const canvases = new Set<Element>();
+    Object.assign(window, { loader: () => [skies.size, canvases.size <= 1] });
+    new MutationObserver(() => {
+      for (const sky of document.querySelectorAll('[data-star-sky]')) skies.add(sky);
+      for (const canvas of document.querySelectorAll('[data-star-sky] canvas')) canvases.add(canvas);
+    }).observe(document, { childList: true, subtree: true });
   });
   await page.reload({ waitUntil: 'commit' });
   try {
-    await page.waitForFunction(() => {
-      const scan = document.querySelector('.orbis-startup-scan .recovery-progress-scan');
-      return Number(scan?.getAnimations()[0]?.currentTime) > 150 && document.querySelector('.orbis-startup-mark[data-ready]');
-    });
+    await expect(page.locator('[data-initial-startup] [data-star-sky]')).toBeVisible();
+    await page.waitForTimeout(400);
   } finally {
     release();
   }
   await expect(page.locator('.workspace[data-startup-ready="true"]')).toBeVisible();
   await expect(page.locator('.orbis-startup')).toHaveCount(0);
-  expect(await page.evaluate(() => Reflect.get(window, 'loaderStarts'))).toEqual({ scan: 1, formation: 16 });
+  expect(await page.evaluate(() => Reflect.get(window, 'loader')())).toEqual([1, true]);
 });
 
 test('quick dock switches paint a single destination without a blank glass frame', async ({ page }) => {

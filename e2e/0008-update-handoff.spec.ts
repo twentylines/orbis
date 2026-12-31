@@ -5,42 +5,15 @@ test('the update fades in place and stays gone while the new dashboard checks re
   await expect(page.locator('.desktop-auth')).toBeVisible();
 });
 
-test('the signed-in workspace opens even if the update tab stops animating', async ({ page }) => {
+test('the signed-in workspace opens even if the update tab stops drawing', async ({ page }) => {
   await page.addInitScript(() => {
-    const getAnimations = Element.prototype.getAnimations;
-    Element.prototype.getAnimations = function (options) {
-      const animations = getAnimations.call(this, options);
-      if (this.matches('.orbis-startup-mark .orbis-logo-dot-layer')) {
-        for (const animation of animations) animation.pause();
-      }
-      return animations;
-    };
+    if (location.pathname === '/updates') return;
+    const later = requestAnimationFrame;
+    window.requestAnimationFrame = (then) => (document.querySelector('[data-stars-land]') ? 0 : later(then));
   });
   await returnFromUpdate(page, 'signed-in');
   await expect(page.locator('.workspace[data-startup-ready="true"]')).toBeVisible();
   await expect(page).toHaveURL(/\/dashboard$/);
-});
-
-test('a slow but moving logo finishes before the updated workspace opens', async ({ page }) => {
-  test.skip(await page.evaluate(() => matchMedia('(prefers-reduced-motion: reduce)').matches), 'Reduced motion skips the formation');
-  await page.addInitScript(() => {
-    if (location.pathname === '/updates') return;
-    const finished = new Set<EventTarget>();
-    document.addEventListener('animationstart', (event) => {
-      if (event.animationName !== 'orbis-galaxy-gather' || !(event.target instanceof Element)) return;
-      if (!event.target.closest('.orbis-startup-overlay')) return;
-      for (const animation of event.target.getAnimations()) animation.playbackRate = 0.25;
-    });
-    document.addEventListener('animationend', (event) => {
-      if (event.animationName !== 'orbis-galaxy-gather' || !(event.target instanceof Element)) return;
-      if (!event.target.closest('.orbis-startup-overlay:not([data-completing])')) return;
-      finished.add(event.target);
-      sessionStorage.setItem('formed', String(finished.size));
-    });
-  });
-  await returnFromUpdate(page, 'signed-in');
-  expect(await page.evaluate(() => sessionStorage.getItem('formed'))).toBe('16');
-  await expect(page.locator('.workspace[data-startup-ready="true"]')).toBeVisible();
 });
 
 test('an unresponsive session after verification gets one fresh dashboard request', async ({ page }) => {
