@@ -9,7 +9,7 @@ const source = new Bun.Transpiler({ loader: 'ts' }).transformSync(
     .replace(/^export /gm, ''),
 );
 
-function fixture({ startup = true, fromWorkspace = false, reduced = false, lowEffects = false, startupStyle = false, stars = false } = {}) {
+function fixture({ startup = true, fromWorkspace = false, reduced = false, lowEffects = false, startupStyle = false, globe = false } = {}) {
   const events = new Map<string, () => void>();
   const calls: {
     name: string;
@@ -111,7 +111,7 @@ function fixture({ startup = true, fromWorkspace = false, reduced = false, lowEf
     innerWidth: 1200,
     innerHeight: 720,
     prefersReducedMotion: () => reduced,
-    landsInStars: () => stars,
+    insideGlobe: () => globe,
     useRef: (value: unknown) => {
       const ref = refs[refIndex] ?? { current: value };
       refs[refIndex] = ref;
@@ -167,8 +167,8 @@ test('workspace reveal lifts glass and apps gently without the sign-in rotation'
   home.cleanup();
 });
 
-test('cards that the stars bring stay in their places', () => {
-  const home = fixture({ fromWorkspace: true, stars: true });
+test('cards that come in the ball make no entrance of their own', () => {
+  const home = fixture({ fromWorkspace: true, globe: true });
   home.addApp(100, 120);
   home.reveal();
   expect(home.calls).toHaveLength(0);

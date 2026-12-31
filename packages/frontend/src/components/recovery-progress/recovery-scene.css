@@ -340,8 +340,8 @@ body[data-has-orbis-theme] .orbis-dialog-content.recovery-scene {
     animation: orbit-leave 460ms ease-in both;
   }
 }
-/* The view rises from the planet to the stars, which come out of the mark. */
-.star-passage {
+/* The planet goes down while the mark becomes the ball. */
+.globe-passage {
   position: absolute;
   z-index: 2;
   inset: 0;

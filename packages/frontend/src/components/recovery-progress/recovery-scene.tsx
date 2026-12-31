@@ -5,7 +5,7 @@ import { useReducedMotion, useReducedTransparency } from '@/desktop/motion-prefe
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useCovered } from '@/modules/themes/session/session-cover';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
-import { StarPassage } from './star-passage';
+import { GlobePassage } from './globe-passage';
 import { useRestoreFlies } from './restore-hold';
 import { RecoveryProgressBar } from './recovery-progress';
 import { formationProgress } from '@/components/startup/dot-formation';
@@ -142,7 +142,7 @@ export function RecoveryScene({
   const plain = (
     <>
       <RecoverySpace>
-        {updating && !reduced && document.documentElement.dataset.orbisEffects !== 'low' ? <StarPassage departing={departing} /> : null}
+        {updating && !reduced && document.documentElement.dataset.orbisEffects !== 'low' ? <GlobePassage departing={departing} /> : null}
       </RecoverySpace>
       <div className="recovery-scene-content" data-wake={mark ? '' : undefined}>
         {mark ?? <OrbisLogo part="shutdown.icon" size={84} plain />}

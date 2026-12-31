@@ -315,6 +315,8 @@ export class WakeSpace {
   private end = 0;
   private way = 0;
   private speed = 0;
+  /** How the galaxy is seen: its size on the screen, how much from the side, and how it leans. */
+  shape = { reach: 0, sink: 0.27, roll: -0.2 };
 
   constructor(canvas: HTMLCanvasElement, light: Rgb, tint: Rgb) {
     const gl = canvas.getContext('webgl2', { antialias: false, depth: false, powerPreference: 'low-power', failIfMajorPerformanceCaveat: true });
@@ -368,7 +370,7 @@ export class WakeSpace {
     this.litFor = step > 1 ? this.litFor + seconds : 0;
     this.end = state === 'ending' ? Math.min(1, this.end + seconds / 0.55) : 0;
     const rush = smooth(0.25, 0.7, this.age) * Math.exp(-Math.max(0, this.age - 0.7) * 2.2);
-    this.speed = 0.007 * smooth(0.2, 1, this.age) + 0.15 * rush + 0.12 * smooth(0, 0.5, this.end) * (1 - smooth(0.5, 1, this.end));
+    this.speed = 0.007 * smooth(0.2, 1, this.age) + 0.15 * rush;
     this.way += this.speed * seconds;
     return true;
   }
@@ -384,10 +386,11 @@ export class WakeSpace {
     const born = Math.max(0, age - 0.25);
     const spread = Math.min(Math.max(width * 0.19, 100), height * 0.5, Math.max(120, (words.y - words.height - focus.y) * 4));
     const arrive = 1 - Math.exp(-Math.max(0, age - 0.45) / 1.3);
-    const zoom = (0.72 + 0.28 * arrive + 0.05 * (1 - Math.exp(-age / 45))) * (1 - end * 0.9) * (0.5 + 0.5 * here);
+    const zoom = (0.72 + 0.28 * arrive + 0.05 * (1 - Math.exp(-age / 45))) * (1 - end * 0.38) * (0.5 + 0.5 * here);
     const unit = Math.max(1, spread * zoom);
-    const sink = 0.27 + 0.012 * Math.sin(age * 0.07) + 0.04 * (1 - arrive);
-    const roll = -0.2 + 0.02 * Math.sin(age * 0.06) - 0.14 * (1 - arrive) + end * 0.7;
+    const sink = 0.27 + 0.012 * Math.sin(age * 0.07) + 0.04 * (1 - arrive) + 0.17 * end;
+    const roll = -0.2 + 0.02 * Math.sin(age * 0.06) - 0.14 * (1 - arrive) - 0.15 * end;
+    this.shape = { reach: unit, sink, roll };
     const bloom = born > 0 ? smooth(0, 0.18, born) * Math.exp(-born * 2.6) : 0;
     const star = Math.max(2.6, Math.min(height, width * 1.4) * 0.0044) * (1 + 0.12 * this.lit) * (1 + bloom * 0.9);
     const wake = this.litFor > 0 && this.litFor < born ? this.litFor : born;

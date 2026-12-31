@@ -139,6 +139,7 @@ test('only erasing managed apps adds a warning before typed confirmation', async
 
 test('Apps lets the browser handle overscroll inside a stationary card', async ({ page }) => {
   await page.goto('/apps');
+  await expect(page.locator('[data-initial-startup]')).toHaveCount(0);
   await expect(page.locator('.docker-apps-section')).toBeVisible();
   const result = await page.locator('.desktop-route-page').evaluate(async (card) => {
     const pane =
@@ -211,7 +212,7 @@ test('Apps bounces only when its contents overflow', async ({ page, browserName,
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
-test('a dashboard reload keeps the original sky when the status check finishes late', async ({ page }) => {
+test('a dashboard reload keeps the original ball when the status check finishes late', async ({ page }) => {
   await page.goto('/dashboard');
   await expect(page.locator('.workspace[data-startup-ready="true"]')).toBeVisible();
 
@@ -225,17 +226,17 @@ test('a dashboard reload keeps the original sky when the status check finishes l
     await route.fulfill({ json: { state: 'idle' } });
   });
   await page.addInitScript(() => {
-    const skies = new Set<Element>();
+    const hosts = new Set<Element>();
     const canvases = new Set<Element>();
-    Object.assign(window, { loader: () => [skies.size, canvases.size <= 1] });
+    Object.assign(window, { loader: () => [hosts.size, canvases.size <= 1] });
     new MutationObserver(() => {
-      for (const sky of document.querySelectorAll('[data-star-sky]')) skies.add(sky);
-      for (const canvas of document.querySelectorAll('[data-star-sky] canvas')) canvases.add(canvas);
+      for (const host of document.querySelectorAll('[data-globe]')) hosts.add(host);
+      for (const canvas of document.querySelectorAll('[data-globe] canvas')) canvases.add(canvas);
     }).observe(document, { childList: true, subtree: true });
   });
   await page.reload({ waitUntil: 'commit' });
   try {
-    await expect(page.locator('[data-initial-startup] [data-star-sky]')).toBeVisible();
+    await expect(page.locator('[data-initial-startup] [data-globe]')).toBeVisible();
     await page.waitForTimeout(400);
   } finally {
     release();

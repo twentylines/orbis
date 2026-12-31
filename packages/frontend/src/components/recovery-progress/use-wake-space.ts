@@ -22,7 +22,7 @@ const picture = (width: number, height: number) => {
 };
 
 /** The last picture of the scene and its words, so that the first one of the dashboard goes on from there. */
-function keep(surface: HTMLCanvasElement, star: Element) {
+function keep(surface: HTMLCanvasElement, star: Element, { reach, sink, roll }: WakeSpace['shape']) {
   const { clientWidth: width, clientHeight: height } = surface;
   const at = star.getBoundingClientRect();
   const scale = Math.min(1, 1280 / width);
@@ -47,7 +47,7 @@ function keep(surface: HTMLCanvasElement, star: Element) {
     words.fillText(text, box.left + box.width / 2, box.top - top + (box.height + above - below) / 2);
   });
   const urls = [view.canvas.toDataURL('image/jpeg', 0.85), words.canvas.toDataURL()];
-  sessionStorage.setItem(wakeArrivalKey, [Date.now(), Math.round(at.top + at.height / 2), top, ...urls].join(' '));
+  sessionStorage.setItem(wakeArrivalKey, [Date.now(), Math.round(at.top + at.height / 2), top, ...urls, reach, sink, roll].join(' '));
 }
 
 function coloursOf(element: Element) {
@@ -78,7 +78,7 @@ export function useWakeSpace({
   const reduced = useReducedMotion();
   const now = useRef({ state, step });
   const run = useRef<() => void>(undefined);
-  const redraw = useRef<() => void>(undefined);
+  const redraw = useRef<() => WakeSpace['shape'] | undefined>(undefined);
   now.current = { state, step };
 
   useEffect(() => {
@@ -170,7 +170,10 @@ export function useWakeSpace({
         observer = new ResizeObserver(start);
         observer.observe(surface);
         run.current = start;
-        redraw.current = () => space?.draw();
+        redraw.current = () => {
+          space?.draw();
+          return space?.shape;
+        };
         setReady(true);
       } catch {
         give();
@@ -193,8 +196,8 @@ export function useWakeSpace({
         const [surface, star] = [canvas.current, button.current];
         try {
           if (!surface || !star) return;
-          redraw.current?.();
-          keep(surface, star);
+          const shape = redraw.current?.();
+          if (shape) keep(surface, star, shape);
         } catch {
           // The dashboard then starts without the light.
         }

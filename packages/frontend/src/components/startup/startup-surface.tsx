@@ -22,7 +22,7 @@ import {
 } from 'react';
 import { readCachedAppearance, appearanceCacheEvent, type CachedAppearance } from '@/desktop/appearance-cache';
 import { readServerAppearance, serverAppearanceSnapshot, subscribeServerAppearance } from '@/desktop/restore-readiness';
-import { starSky } from './star-sky';
+import { globe } from './globe';
 import { isLoggingOff } from '@/desktop/session-motion';
 import { createPortal } from 'react-dom';
 import { useResolvedColourMode } from '@/desktop/colour-mode';
@@ -42,7 +42,7 @@ const screens = {
 };
 const viewportGutterProperty = '--orbis-startup-viewport-gutter';
 
-export const startupViewportBootstrap = `${resetStartupBootstrap};try{const k='orbis-update-arrival',t=Number(sessionStorage.getItem(k));sessionStorage.removeItem(k);if(t>0&&t<=Date.now()&&Date.now()-t<15000)document.documentElement.dataset.orbisUpdateArrival='true'}catch{};try{const k='orbis-wake-arrival',[t,y,z,a,b]=(sessionStorage.getItem(k)??'').split(' '),r=document.documentElement;sessionStorage.removeItem(k);if(b&&Date.now()-t<15000){const s={star:y+'px',words:z+'px',scene:'url('+a+')',text:'url('+b+')'};for(const n in s)r.style.setProperty('--wake-'+n,s[n]);r.dataset.orbisWakeArrival='true';setTimeout(()=>{delete r.dataset.orbisWakeArrival;for(const n in s)r.style.removeProperty('--wake-'+n)},1400)}}catch{};requestAnimationFrame(()=>document.documentElement.style.setProperty('${viewportGutterProperty}',Math.max(0,window.innerWidth-document.documentElement.clientWidth)+'px'));
+export const startupViewportBootstrap = `${resetStartupBootstrap};try{const k='orbis-update-arrival',t=Number(sessionStorage.getItem(k));sessionStorage.removeItem(k);if(t>0&&t<=Date.now()&&Date.now()-t<15000)document.documentElement.dataset.orbisUpdateArrival='true'}catch{};try{const k='orbis-wake-arrival',[t,y,z,a,b,g,h,l]=(sessionStorage.getItem(k)??'').split(' '),r=document.documentElement;sessionStorage.removeItem(k);if(b&&Date.now()-t<15000){const s={star:y+'px',words:z+'px',scene:'url('+a+')',text:'url('+b+')',reach:g,sink:h,roll:l};for(const n in s)r.style.setProperty('--wake-'+n,s[n]);r.dataset.orbisWakeArrival='true';setTimeout(()=>{delete r.dataset.orbisWakeArrival;for(const n in s)r.style.removeProperty('--wake-'+n)},1400)}}catch{};requestAnimationFrame(()=>document.documentElement.style.setProperty('${viewportGutterProperty}',Math.max(0,window.innerWidth-document.documentElement.clientWidth)+'px'));
 `;
 
 export function StartupSurface({
@@ -55,7 +55,7 @@ export function StartupSurface({
   overlay = false,
   revealing = false,
   completing = false,
-  starsLand = false,
+  opening = false,
   initial = false,
   freshAppearance = false,
   setupSpace = false,
@@ -79,7 +79,7 @@ export function StartupSurface({
   overlay?: boolean;
   revealing?: boolean;
   completing?: boolean;
-  starsLand?: boolean;
+  opening?: boolean;
   initial?: boolean;
   freshAppearance?: boolean;
   setupSpace?: boolean;
@@ -182,14 +182,33 @@ export function StartupSurface({
   const isBehind = useFirstScreenIsUp();
   const themed = Boolean(useOwnTheme()) || isBehind;
   const workspaceSpace = !morph && !setupSpace && !loggingOff && !resumingLogout && !status && !needsDetail && progress === undefined;
-  const starry = !themed && !signingIn && (workspaceSpace || (attention && !morph && !setupSpace && !loggingOff && !resumingLogout));
+  const round = !themed && !signingIn && (workspaceSpace || (attention && !morph && !setupSpace && !loggingOff && !resumingLogout));
   const night = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (!starry || !night.current) return;
-    const sky = starSky();
-    if (sky) sky.place(night.current);
-    else night.current.dataset.starSky = 'plain';
-  }, [starry]);
+    if (!round || !night.current) return;
+    const ball = globe();
+    if (ball) ball.place(night.current);
+    else night.current.dataset.globe = 'plain';
+  }, [round]);
+  useLayoutEffect(() => {
+    const [ball, element] = [round && needsDetail ? globe() : null, galaxy.current];
+    if (!ball || !element) return;
+    // The words stand under the ball.
+    const float = () => {
+      const { x, y, width } = element.getBoundingClientRect();
+      ball.float({ x: x + width / 2, y: y + width / 2, r: width * 0.42 });
+    };
+    float();
+    // The box takes a moment to become as small as it stays.
+    const observer = new ResizeObserver(float);
+    observer.observe(element);
+    window.addEventListener('resize', float);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', float);
+      ball.float(null);
+    };
+  }, [round, needsDetail]);
   const scanning = !morph && !loggingOff && !resumingLogout && !signingIn && !needsDetail && progress === undefined;
   const percentage = formationProgress(progress);
   const title =
@@ -213,7 +232,7 @@ export function StartupSurface({
       data-session-state={loggingOff || resumingLogout ? 'logging-out' : signingIn ? 'signing-in' : status ? 'updating' : 'loading'}
       data-themed={themed || undefined}
       data-workspace-space={workspaceSpace || undefined}
-      data-starry={starry || undefined}
+      data-round={round || undefined}
       data-centered-loading={!needsDetail || undefined}
       data-landing={landing || undefined}
       data-workspace-entrance={workspaceEntrance || undefined}
@@ -222,7 +241,7 @@ export function StartupSurface({
       data-reset-ready={resetting || undefined}
       data-revealing={revealing || undefined}
       data-completing={completing || undefined}
-      data-stars-land={starsLand || undefined}
+      data-opening={opening || undefined}
       data-initial-startup={initial || undefined}
       style={
         morph
@@ -255,12 +274,12 @@ export function StartupSurface({
       ) : null}
       {themed ? null : resetting && !needsDetail && !morph ? (
         resetPhase === 'accepted' && <ResetSky elapsed={elapsed} />
-      ) : morph || resetting ? null : starry ? (
-        // React leaves alone what stands in an element with markup of its own. The sky is drawn there before React is loaded.
+      ) : morph || resetting ? null : round ? (
+        // React leaves alone what stands in an element with markup of its own. The ball is drawn there before React is loaded.
         <div
           ref={night}
           className="orbis-interstellar orbit-sky"
-          data-star-sky=""
+          data-globe=""
           aria-hidden="true"
           suppressHydrationWarning
           // biome-ignore lint/security/noDangerouslySetInnerHtml: Nothing is written into it.
@@ -272,6 +291,7 @@ export function StartupSurface({
       <div className="orbis-startup-content">
         <div
           ref={galaxy}
+          {...(round && needsDetail ? screen.icon : undefined)}
           className="orbis-session-galaxy"
           style={
             morph
@@ -280,7 +300,7 @@ export function StartupSurface({
           }
           aria-hidden="true"
         >
-          {resetting || themed || (starry && !needsDetail) ? null : (
+          {resetting || themed || round ? null : (
             <StartupMark
               {...screen.icon}
               ready={morphVisible}
@@ -292,11 +312,11 @@ export function StartupSurface({
           )}
         </div>
         <div className="orbis-startup-copy">
-          <h1 {...screen.title} className={`orbis-startup-title${starry && !needsDetail ? ' visually-hidden' : ''}`} id={titleId}>
+          <h1 {...screen.title} className={`orbis-startup-title${round && !needsDetail ? ' visually-hidden' : ''}`} id={titleId}>
             <span className="orbis-startup-message-loading">{title}</span>
             <span className="orbis-startup-message-reset">{resetTitle}</span>
           </h1>
-          {(scanning && !starry) || progress !== undefined ? (
+          {(scanning && !round) || progress !== undefined ? (
             <div className={percentage === undefined ? 'orbis-startup-scan' : 'orbis-startup-progress-meter'}>
               <RecoveryProgressBar label={title} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />
               {percentage !== undefined ? <span aria-hidden="true">{Math.floor(percentage)}%</span> : null}

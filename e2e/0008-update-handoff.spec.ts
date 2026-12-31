@@ -9,7 +9,7 @@ test('the signed-in workspace opens even if the update tab stops drawing', async
   await page.addInitScript(() => {
     if (location.pathname === '/updates') return;
     const later = requestAnimationFrame;
-    window.requestAnimationFrame = (then) => (document.querySelector('[data-stars-land]') ? 0 : later(then));
+    window.requestAnimationFrame = (then) => (document.querySelector('[data-opening]') ? 0 : later(then));
   });
   await returnFromUpdate(page, 'signed-in');
   await expect(page.locator('.workspace[data-startup-ready="true"]')).toBeVisible();

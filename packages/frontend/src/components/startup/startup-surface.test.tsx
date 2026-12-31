@@ -90,12 +90,12 @@ test('setup and ordinary loading show one status and a scan without duplicate br
   expect(setup).toContain('data-centered-loading="true"');
 });
 
-test('initial loading is a sky of stars without a mark, a bar or a text to look at', () => {
+test('initial loading is a ball without a bar or a text to look at', () => {
   const loading = renderToStaticMarkup(<StartupSurface initial appearance={defaultDesktopPreferences} />);
-  expect(loading).toContain('data-starry="true"');
+  expect(loading).toContain('data-round="true"');
   expect(loading).toContain('data-desktop-mode="dark"');
   expect(loading).toContain('data-workspace-space="true"');
-  expect(loading).toMatch(/<div class="orbis-interstellar orbit-sky" data-star-sky="" aria-hidden="true"><\/div>/);
+  expect(loading).toMatch(/<div class="orbis-interstellar orbit-sky" data-globe="" aria-hidden="true"><\/div>/);
   expect(loading).toContain('orbis-startup-title visually-hidden');
   expect(loading).toContain('Loading your workspace');
   expect(loading).not.toContain('orbis-startup-mark');
@@ -103,10 +103,10 @@ test('initial loading is a sky of stars without a mark, a bar or a text to look 
   expect(loading).not.toContain('<canvas');
 });
 
-test('a load that failed says so in front of the stars', () => {
+test('a load that failed says so under the ball', () => {
   const slow = renderToStaticMarkup(<StartupSurface initial attention status={{ title: 'Not finished', message: 'Try the connection.' }} />);
-  expect(slow).toContain('data-star-sky');
-  expect(slow).toContain('orbis-startup-mark');
+  expect(slow).toContain('data-globe');
+  expect(slow).not.toContain('orbis-startup-mark');
   expect(slow).toContain('Not finished');
   expect(slow).toContain('Try the connection.');
   expect(slow).not.toContain('visually-hidden');
@@ -115,7 +115,7 @@ test('a load that failed says so in front of the stars', () => {
 test('signing in, logging off and the first setup keep their own space', () => {
   for (const screen of [<StartupSurface key="in" signingIn />, <StartupSurface key="off" loggingOff />, <StartupSurface key="new" setupSpace />]) {
     const html = renderToStaticMarkup(screen);
-    expect(html).not.toContain('data-star-sky');
+    expect(html).not.toContain('data-globe');
     expect(html).toContain('orbis-startup-mark');
   }
 });

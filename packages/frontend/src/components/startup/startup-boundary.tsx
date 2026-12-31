@@ -3,8 +3,8 @@ import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { dropCarriedHome, homeIsCarried } from './carried-home';
 import { useOperationStartup } from './operation-startup';
 import { StartupSurface } from './startup-surface';
-import { landsInStars, starBoxes, starsGone, starsLight, whenStars } from './star-landing';
-import { starSkyOf } from './star-sky';
+import { globeOf } from './globe';
+import { globeGone, globeShows, insideGlobe, openGlobe, settleInside, whenGlobe } from './globe-landing';
 import { waitForStartupWallpaper, waitForStartupWallpapers } from './wallpaper-ready';
 import { transitionSessionAppearance } from './session-appearance';
 import { waitForWorkspaceReady } from './workspace-ready';
@@ -65,7 +65,7 @@ export function StartupBoundary({
   const [morph, setMorph] = useState<SessionMorph | null>(null);
   const morphRef = useRef<SessionMorph | null>(null);
   const [authDestination, setAuthDestination] = useState<HTMLElement | null>(null);
-  const [starsLand, setStarsLand] = useState(false);
+  const [opening, setOpening] = useState(false);
   const [homeLanding, setHomeLanding] = useState(false);
   const [workspaceEntrance, setWorkspaceEntrance] = useState(false);
   const readinessResuming = useRef(false);
@@ -91,6 +91,7 @@ export function StartupBoundary({
     expansionController.current = null;
     restoreAuth.current?.();
     restoreAuth.current = null;
+    settleInside();
     const nextMorph = drawsStart() ? null : beginSessionMorph(transition);
     morphRef.current = nextMorph;
     setMorph(nextMorph);
@@ -172,8 +173,8 @@ export function StartupBoundary({
     let stopFormation: (() => void) | undefined;
     const reveal = () => {
       setWorkspaceSlow(false);
-      const sky = morph || reduced ? null : starSkyOf(surface.current);
-      setWorkspaceEntrance(tileEntrance && !sky);
+      const ball = morph || reduced ? null : globeOf(surface.current);
+      setWorkspaceEntrance(tileEntrance && !ball);
       setHomeLanding(Boolean(document.querySelector('.desktop-view-home, .desktop-guest')));
       const shell = surface.current?.querySelector<HTMLElement>('.orbis-session-galaxy');
       if (!tileEntrance && morph && authTarget && shell && !morph.cancelled) {
@@ -192,9 +193,9 @@ export function StartupBoundary({
         });
         return;
       }
-      if (sky) {
-        sky.land(starBoxes());
-        setStarsLand(true);
+      if (ball) {
+        openGlobe(ball);
+        setOpening(true);
         setPhase('finishing');
       } else if (tileEntrance) setPhase(morph && !morph.cancelled ? 'finishing' : 'revealing');
       else timer = window.setTimeout(() => setPhase(directPage ? 'revealing' : 'finishing'), 0);
@@ -256,8 +257,8 @@ export function StartupBoundary({
     if (authExpansion) return;
     const reduced = isStill();
     const advance = () => setPhase(phase === 'finishing' ? 'revealing' : 'complete');
-    const sky = starSkyOf(surface.current);
-    if (sky?.landing) return whenStars(sky, phase === 'finishing' ? starsLight : starsGone, advance);
+    const ball = globeOf(surface.current);
+    if (ball?.opening) return whenGlobe(ball, phase === 'finishing' ? globeShows : globeGone, advance);
     if (phase === 'finishing' && workspaceEntrance && !reduced) return waitForSignInDot(surface.current, advance);
     const timer = window.setTimeout(
       advance,
@@ -270,7 +271,7 @@ export function StartupBoundary({
 
   useLayoutEffect(() => {
     const root = document.documentElement;
-    if (phase === 'revealing' && homeLanding && !isStill() && !landsInStars()) root.dataset.orbisStartupLanding = 'true';
+    if (phase === 'revealing' && homeLanding && !isStill() && !insideGlobe()) root.dataset.orbisStartupLanding = 'true';
     else delete root.dataset.orbisStartupLanding;
   }, [phase, homeLanding]);
   useLayoutEffect(() => {
@@ -293,7 +294,7 @@ export function StartupBoundary({
       morphRef.current = null;
       setMorph(null);
       setAuthExpansion(false);
-      setStarsLand(false);
+      setOpening(false);
       setSessionTransition(null);
       setWorkspaceEntrance(false);
       operationBoot.complete();
@@ -320,7 +321,7 @@ export function StartupBoundary({
               freshAppearance={operationBoot.operation === 'restore'}
               setupSpace={pendingScene === 'setup' || showSetupSpace(firstSetup, sessionTransition, operationBoot.operation)}
               landing={homeLanding}
-              starsLand={starsLand}
+              opening={opening}
               workspaceEntrance={workspaceEntrance}
               morph={morph}
               formationOwner={workspaceFormationOwner.current}

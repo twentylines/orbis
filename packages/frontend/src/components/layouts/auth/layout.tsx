@@ -6,7 +6,7 @@ import { DesktopWallpaper } from '@/desktop/wallpaper';
 import { useReducedTransparency } from '@/desktop/motion-preferences';
 import { useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties, type PropsWithChildren } from 'react';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
-import { landsInStars } from '@/components/startup/star-landing';
+import { insideGlobe } from '@/components/startup/globe-landing';
 import { hasActiveSessionMorph, noSessionMorph, subscribeSessionMorph } from '@/components/startup/session-morph';
 import { ErrorBoundary } from 'react-error-boundary';
 import { lookBroke, useLook } from '@/modules/themes/active-look';
@@ -39,7 +39,7 @@ export const AuthLayout = ({ children }: PropsWithChildren) => {
         prefersReducedMotion() ||
         document.documentElement.dataset.orbisEffects === 'low' ||
         hasActiveSessionMorph() ||
-        landsInStars()
+        insideGlobe()
       )
         return;
       const timing = { duration: 460, easing: 'cubic-bezier(.2, .7, .2, 1)' };

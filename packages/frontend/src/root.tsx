@@ -22,7 +22,7 @@ import { claimPreloadRetry } from './components/startup/preload-retry';
 import { interruptedOpening, reloadDestination } from './components/startup/reload-destination';
 import { recoverNavigation } from './components/startup/navigation-recovery';
 import { carriedHomeBootstrap } from './components/startup/carried-home';
-import { starSkyBootstrap } from './components/startup/star-sky';
+import { globeBootstrap } from './components/startup/globe';
 import { startupViewportBootstrap } from './components/startup/startup-surface';
 import { OperationBoundary } from './components/recovery-progress/operation-boundary';
 import { useShutdown } from './lib/shutdown';
@@ -201,8 +201,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <script data-orbis-startup-viewport dangerouslySetInnerHTML={{ __html: startupViewportBootstrap }} />
         <main id="root" tabIndex={-1}>
           {shutdown ? <SentinelShutdown host={shutdown === 'shutdown'} /> : <OperationBoundary>{children}</OperationBoundary>}
-          {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code draws the night sky of the loading screen. */}
-          <script data-orbis-star-sky suppressHydrationWarning dangerouslySetInnerHTML={{ __html: starSkyBootstrap }} />
+          {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code draws the ball of the loading screen. */}
+          <script data-orbis-globe suppressHydrationWarning dangerouslySetInnerHTML={{ __html: globeBootstrap }} />
           <SessionCoverHost />
           <ScrollRestoration />
           <Scripts />
