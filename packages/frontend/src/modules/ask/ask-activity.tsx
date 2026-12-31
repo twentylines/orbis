@@ -245,10 +245,16 @@ function useGlide() {
     const answer = element?.parentElement;
     if (!element?.animate || !answer) return;
     let top = element.offsetTop;
+    const boxes = () => new Map([...answer.querySelectorAll<HTMLElement>('[data-grow]:not([data-grow] *)')].map((box) => [box, box.offsetHeight]));
+    let known = boxes();
     const watch = new ResizeObserver(() => {
-      const moved = element.offsetTop - top;
+      const now = boxes();
+      let moved = element.offsetTop - top;
+      // A card that folds already moves smoothly, and the line goes along with it.
+      for (const [box, height] of now) moved -= height - (known.get(box) ?? height);
+      known = now;
       top = element.offsetTop;
-      if (!moved || prefersReducedMotion() || document.documentElement.dataset.orbisTheme) return;
+      if (Math.abs(moved) < 1 || prefersReducedMotion() || document.documentElement.dataset.orbisTheme) return;
       const style = getComputedStyle(element);
       const rest = Number.parseFloat(style.translate.split(' ')[1] ?? '0') || 0;
       const easing = style.getPropertyValue('--ask-bounce').trim() || 'ease-out';

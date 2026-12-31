@@ -906,3 +906,35 @@ it('names the target first and never offers to enable local root for a paired co
   await userEvent.click(screen.getByRole('button', { name: 'Run: On Blue · Run as root' }));
   expect(onDecide).toHaveBeenCalledExactlyOnceWith(card, true, false);
 });
+
+it('fades what was asked while the card folds, and nothing of it can be pressed any more', async () => {
+  const onDecide = vi.fn();
+  const drawn = (state: AssistantAction['state']) => (
+    <AskChat
+      messages={[message([action({ state, similar: 'changing Jellyfin' })])]}
+      queued={[]}
+      running={false}
+      from={99}
+      deciding={new Set()}
+      nameOf={() => undefined}
+      openerOf={() => undefined}
+      onSend={vi.fn()}
+      onReply={vi.fn()}
+      onTakeBack={vi.fn()}
+      onPage={vi.fn()}
+      onDecide={onDecide}
+      onClaim={vi.fn()}
+      onAnswer={vi.fn()}
+      reveal={vi.fn()}
+    />
+  );
+  const { container, rerender } = render(drawn('waiting'), { wrapper });
+  expect(screen.getByRole('checkbox', { name: /Always allow/ })).toBeEnabled();
+  rerender(drawn('done'));
+  const leaving = container.querySelector('[data-leaves]');
+  expect(leaving).toHaveTextContent('Daily');
+  expect(leaving).toHaveAttribute('inert');
+  expect(screen.queryByRole('button', { name: /Decline/ })).toBeNull();
+  await waitFor(() => expect(container.querySelector('[data-leaves]')).toBeNull());
+  expect(container.querySelector('.ask-permission-rest')).toBeEmptyDOMElement();
+});

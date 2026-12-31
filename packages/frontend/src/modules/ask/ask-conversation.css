@@ -512,13 +512,23 @@
     background: color-mix(in srgb, var(--desktop-ink) 6%, transparent);
   }
 
-  .ask-permission-grow > div > div {
+  .ask-permission-grow > div > div,
+  .ask-permission-rest[data-leaves] {
     display: grid;
     gap: var(--chat-pad, 18px);
   }
-  .ask-permission-grow > div > div > * {
+  .ask-permission-grow > div > div {
+    position: relative;
+  }
+  .ask-permission-grow > div > div > *,
+  .ask-permission-rest > * {
     min-width: 0;
     margin: 0;
+  }
+  .ask-permission-rest[data-leaves] {
+    position: absolute;
+    inset: calc(100% + var(--chat-pad, 18px)) 0 auto;
+    animation: ask-folds 200ms ease-out forwards;
   }
 
   /* Now and new, the same size beside each other. */
@@ -779,7 +789,8 @@
     gap: 8px;
     min-width: 0;
   }
-  .ask-permission-grow > div > div > * {
+  .ask-permission-grow > div > div > *,
+  .ask-permission-rest > * {
     min-width: 0;
     margin: 0;
   }
@@ -958,6 +969,15 @@
 }
 .ask-beside ins {
   font-weight: 650;
+}
+.ask-permission-rest:not([data-leaves]) {
+  display: contents;
+}
+@keyframes ask-folds {
+  to {
+    opacity: 0;
+    translate: 0 -8px;
+  }
 }
 @keyframes ask-ended {
   0% {

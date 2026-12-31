@@ -185,3 +185,40 @@ it('has a sign of its own instead of the mark, and themes keep theirs', () => {
   expect(themed.container.querySelector('[part="chat.note"] .ask-mark')).not.toBeNull();
   delete document.documentElement.dataset.orbisTheme;
 });
+
+it('goes along with a card that folds above it, and glides only for what is new', () => {
+  const watchers: (() => void)[] = [];
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(told: () => void) {
+        watchers.push(told);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const glide = vi.fn();
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  const place = { top: 300, card: 190 };
+  vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(() => place.top);
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => place.card);
+  HTMLElement.prototype.animate = glide;
+  render(
+    <article>
+      <div data-grow="" />
+      <Now />
+    </article>,
+  );
+  glide.mockClear();
+  place.card = 120;
+  place.top = 230;
+  for (const told of watchers) told();
+  expect(glide).not.toHaveBeenCalled();
+  place.top = 270;
+  for (const told of watchers) told();
+  expect(glide).toHaveBeenCalledOnce();
+  Reflect.deleteProperty(HTMLElement.prototype, 'animate');
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});

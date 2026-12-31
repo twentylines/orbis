@@ -18,6 +18,7 @@ export function Grow({ open = true, step, className, children }: { open?: boolea
   const moved = useRef(false);
   if (step !== start.current) moved.current = true;
   const follows = step !== undefined;
+  const follow = useRef<() => void>(undefined);
 
   useLayoutEffect(() => {
     const outer = box.current;
@@ -26,7 +27,7 @@ export function Grow({ open = true, step, className, children }: { open?: boolea
     height.current = first.current ? inner.offsetHeight : 0;
     first.current = false;
     let animation: Animation | undefined;
-    const follow = () => {
+    const fit = () => {
       const from = animation?.playState === 'running' ? outer.offsetHeight : (height.current ?? 0);
       const to = inner.offsetHeight;
       if (Math.abs(to - from) < 1 && height.current === to) return;
@@ -37,15 +38,19 @@ export function Grow({ open = true, step, className, children }: { open?: boolea
       animation = outer.animate([{ height: `${from}px` }, { height: `${to}px` }], timing);
       animation.onfinish = () => delete outer.dataset.growing;
     };
-    follow();
+    fit();
     if (!follows) return () => animation?.cancel();
-    const observer = new ResizeObserver(follow);
+    follow.current = fit;
+    const observer = new ResizeObserver(fit);
     observer.observe(inner);
     return () => {
+      follow.current = undefined;
       observer.disconnect();
       animation?.cancel();
     };
   }, [present, follows]);
+  // At once, so that nothing below measures its place at the new height before the box starts from the old one.
+  useLayoutEffect(() => follow.current?.());
 
   useEffect(() => {
     const outer = box.current;

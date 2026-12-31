@@ -30,8 +30,9 @@ import type {
   AssistantQueued,
   AssistantRequest,
 } from '@runtipi/common/schemas/assistant';
-import { Fragment, memo, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, type ReactNode, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
+import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { ErrorDetails } from '@/components/error-details/error-details';
 import { readErrorQuestion } from '@/components/error-details/error-question';
 import { useUnfold } from '@/components/error-details/use-unfold';
@@ -181,6 +182,19 @@ function Changes({ changes, children }: { changes: AssistantApproval['changes'];
   );
 }
 
+/** What was asked fades while the card folds, instead of leaving an empty card behind at once. */
+function useFold(asks: boolean) {
+  const [fold, setFold] = useState<'open' | 'leaves' | 'gone'>(asks ? 'open' : 'gone');
+  if (asks && fold !== 'open') setFold('open');
+  if (!asks && fold === 'open') setFold(prefersReducedMotion() || document.documentElement.dataset.orbisTheme ? 'gone' : 'leaves');
+  useEffect(() => {
+    if (fold !== 'leaves') return;
+    const timer = window.setTimeout(() => setFold('gone'), 200);
+    return () => window.clearTimeout(timer);
+  }, [fold]);
+  return fold;
+}
+
 /** Facts from Orbis about one change, and the two answers. Nothing in here was written by the AI except the title. */
 function Permission({
   action,
@@ -219,7 +233,9 @@ function Permission({
   const advice = action.reviewing ? undefined : adviceOf(action);
   const [shown, setShown] = useState(false);
   const id = useId();
+  const fold = useFold(state === 'waiting' && !action.reviewing);
   const open = state === 'waiting' || action.reviewing;
+  const isSeen = open || fold === 'leaves';
   const isDrawn = hasPreview(approval?.look);
   const verb = isDrawn ? 'Apply' : (verbs[approval?.tool ?? ''] ?? 'Allow');
   const no = isDrawn ? 'Cancel' : 'Decline';
@@ -277,62 +293,80 @@ function Permission({
             <Changes changes={made} />
           </div>
         ) : null}
-        {open && (changes.length > 0 || access.length > 0 || rows.length > 0) ? (
-          <Changes changes={changes}>
-            {rows.map(({ label, value }, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: The rows of a suggestion never change, and two can have the same label.
-              <div key={index}>
-                <dt part="facts.name">{label}</dt>
-                <dd part="facts.value" data-side="after" tabIndex={value.length > 400 ? 0 : undefined}>
-                  {value}
-                </dd>
-              </div>
-            ))}
-            {access.length ? (
-              <div data-wide="">
-                <dt part="facts.name">Can use</dt>
-                <dd part="facts.value" data-side="after" className="ask-access">
-                  {access.map(({ text, names, warning }) =>
-                    warning ? (
-                      <strong key={text}>{text}</strong>
-                    ) : names.length ? (
-                      <Counted key={text} text={text} names={names} />
-                    ) : (
-                      <span key={text}>{text}</span>
-                    ),
-                  )}
-                </dd>
-              </div>
-            ) : null}
-          </Changes>
-        ) : null}
-        {open && action.code ? (
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: Long commands need keyboard scrolling.
-          <pre part="code" className="ask-code" tabIndex={0}>
-            {action.code}
-          </pre>
-        ) : null}
-        {open && (action.reviewing || action.similar) ? effect : null}
-        {action.reviewing ? (
-          <AppearanceReview action={action} pending={pending} onClaim={() => onClaim(action)} onDone={(confirm) => onDecide(action, confirm)} />
-        ) : state === 'waiting' ? (
-          <div part="chat.permission.actions" className="ask-answers">
-            {action.similar ? (
-              <label>
-                <input part="checkbox" type="checkbox" checked={always} disabled={pending} onChange={(event) => setAlways(event.target.checked)} />
-                Always allow {action.similar} here
-              </label>
-            ) : (
-              effect
-            )}
-            <button part="button" type="button" disabled={pending} aria-label={`${no}: ${heading}`} onClick={() => onDecide(action, false)}>
-              {no}
-            </button>
-            {action.rootCommand && !action.server ? <RootCommands>{allow}</RootCommands> : allow}
-          </div>
-        ) : ran ? (
-          <Looks looks={[action]} isOpen={wentWrong(state)} />
-        ) : null}
+        <div
+          className="ask-permission-rest"
+          data-leaves={fold === 'leaves' || undefined}
+          aria-hidden={fold === 'leaves' || undefined}
+          inert={fold === 'leaves'}
+        >
+          {isSeen && (changes.length > 0 || access.length > 0 || rows.length > 0) ? (
+            <Changes changes={changes}>
+              {rows.map(({ label, value }, index) => (
+                // biome-ignore lint/suspicious/noArrayIndexKey: The rows of a suggestion never change, and two can have the same label.
+                <div key={index}>
+                  <dt part="facts.name">{label}</dt>
+                  <dd part="facts.value" data-side="after" tabIndex={value.length > 400 ? 0 : undefined}>
+                    {value}
+                  </dd>
+                </div>
+              ))}
+              {access.length ? (
+                <div data-wide="">
+                  <dt part="facts.name">Can use</dt>
+                  <dd part="facts.value" data-side="after" className="ask-access">
+                    {access.map(({ text, names, warning }) =>
+                      warning ? (
+                        <strong key={text}>{text}</strong>
+                      ) : names.length ? (
+                        <Counted key={text} text={text} names={names} />
+                      ) : (
+                        <span key={text}>{text}</span>
+                      ),
+                    )}
+                  </dd>
+                </div>
+              ) : null}
+            </Changes>
+          ) : null}
+          {isSeen && action.code ? (
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: Long commands need keyboard scrolling.
+            <pre part="code" className="ask-code" tabIndex={0}>
+              {action.code}
+            </pre>
+          ) : null}
+          {isSeen && (action.reviewing || action.similar) ? effect : null}
+          {action.reviewing ? (
+            <AppearanceReview action={action} pending={pending} onClaim={() => onClaim(action)} onDone={(confirm) => onDecide(action, confirm)} />
+          ) : isSeen ? (
+            <div part="chat.permission.actions" className="ask-answers">
+              {action.similar ? (
+                <label>
+                  <input
+                    part="checkbox"
+                    type="checkbox"
+                    checked={always}
+                    disabled={pending || !open}
+                    onChange={(event) => setAlways(event.target.checked)}
+                  />
+                  Always allow {action.similar} here
+                </label>
+              ) : (
+                effect
+              )}
+              <button
+                part="button"
+                type="button"
+                disabled={pending || !open}
+                aria-label={`${no}: ${heading}`}
+                onClick={() => onDecide(action, false)}
+              >
+                {no}
+              </button>
+              {action.rootCommand && !action.server ? <RootCommands>{allow}</RootCommands> : allow}
+            </div>
+          ) : null}
+        </div>
+        {ran ? <Looks looks={[action]} isOpen={wentWrong(state)} /> : null}
         {action.result && !ran && (state === 'failed' || state === 'unsure') && !action.reviewing ? (
           <div className="ask-reason">
             <ErrorDetails error={action.result} />
