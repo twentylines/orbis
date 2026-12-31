@@ -44,7 +44,7 @@ export default function SearchAppActionDialog({ request, onClose, run }: Props) 
         if (!open && !mutation.isPending) onClose();
       }}
     >
-      <PressedDialogContent kind="question" busy={mutation.isPending} size="sm" aria-describedby={undefined}>
+      <PressedDialogContent kind="question" inPlace busy={mutation.isPending} size="sm" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>
             {labels[request.action]} {request.name}?

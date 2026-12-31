@@ -45,7 +45,7 @@ export const AppLifecycleDialog = ({ action, run, anchor, info, isOpen, onClose 
 
   return (
     <Dialog modal={false} open={isOpen} onOpenChange={onClose}>
-      <AnchoredDialogContent action anchor={anchor} size="sm" data-action-tint="warning" aria-describedby={undefined}>
+      <AnchoredDialogContent action inPlace={action !== 'update'} anchor={anchor} size="sm" data-action-tint="warning" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t(labels[action][0], { name: info.name })}</DialogTitle>
         </DialogHeader>

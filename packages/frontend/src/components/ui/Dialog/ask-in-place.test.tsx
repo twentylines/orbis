@@ -1,7 +1,9 @@
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
+import { ActionConfirmationChoices } from './ActionConfirmationChoices';
+import { Dialog, DialogDescription, DialogHeader, DialogTitle } from './Dialog';
+import { PressedDialogContent } from './PressedDialogContent';
 
 beforeEach(() => {
   document.documentElement.dataset.orbisEffects = 'low';
@@ -16,26 +18,30 @@ afterEach(() => {
 });
 
 const yes = vi.fn();
-function App({ text }: { text?: string }) {
+function App({ text, inPlace = true }: { text?: string; inPlace?: boolean }) {
   const [asking, setAsking] = useState(false);
   return (
     <>
       <button type="button" onClick={() => setAsking(true)}>
         Stop
       </button>
-      <ConfirmDialog
-        title="Stop Jellyfin?"
-        submitLabel="Stop it"
-        intent="danger"
-        isOpen={asking}
-        onClose={() => setAsking(false)}
-        onConfirm={() => {
-          yes();
-          setAsking(false);
-        }}
-      >
-        {text}
-      </ConfirmDialog>
+      <Dialog open={asking} onOpenChange={setAsking}>
+        <PressedDialogContent kind="question" inPlace={inPlace} {...(!text && { 'aria-describedby': undefined })}>
+          <DialogHeader>
+            <DialogTitle>Stop Jellyfin?</DialogTitle>
+          </DialogHeader>
+          {text ? <DialogDescription>{text}</DialogDescription> : null}
+          <ActionConfirmationChoices
+            confirmLabel="Stop it"
+            cancelLabel="Cancel"
+            onCancel={() => setAsking(false)}
+            onConfirm={() => {
+              yes();
+              setAsking(false);
+            }}
+          />
+        </PressedDialogContent>
+      </Dialog>
     </>
   );
 }
@@ -54,6 +60,14 @@ it('puts a short question on the line of its button and hides the button under i
   expect(button.hasAttribute('data-asking')).toBe(true);
   await act(async () => fireEvent.click(view.getByRole('button', { name: 'Cancel' })));
   await waitFor(() => expect(question()).toBeNull());
+  expect(button.hasAttribute('data-asking')).toBe(false);
+});
+
+it('opens a popup out of the button unless the button is told to ask itself', async () => {
+  const view = render(<App inPlace={false} />);
+  const button = await ask(view);
+  expect(question()?.dataset).toMatchObject({ confirmationMorph: 'true' });
+  expect(question()?.hasAttribute('data-in-place')).toBe(false);
   expect(button.hasAttribute('data-asking')).toBe(false);
 });
 

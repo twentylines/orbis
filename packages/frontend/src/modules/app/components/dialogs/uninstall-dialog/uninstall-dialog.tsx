@@ -48,7 +48,7 @@ export const UninstallDialog = ({ anchor, info, run, isOpen, onClose }: IProps) 
         if (!open) closeDialog();
       }}
     >
-      <AnchoredDialogContent data-dialog="uninstall" kind="question" anchor={anchor} hideClose type="danger" size="sm">
+      <AnchoredDialogContent data-dialog="uninstall" kind="question" inPlace anchor={anchor} hideClose type="danger" size="sm">
         <DialogHeader>
           <DialogTitle>{t('APP_UNINSTALL_FORM_TITLE', { name: info.name })}</DialogTitle>
         </DialogHeader>

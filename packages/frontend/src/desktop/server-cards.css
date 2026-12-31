@@ -1,5 +1,6 @@
 .server-cards {
   --server-fill: var(--desktop-content-fill, var(--desktop-surface));
+  --readings: 348px;
   display: flex;
   gap: 10px;
   min-width: 0;
@@ -257,7 +258,7 @@ body[data-has-orbis-theme] .server-card > .server-card-hit {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 16px;
-  width: 348px;
+  width: var(--readings);
   opacity: 0;
   pointer-events: none;
   translate: 26px 0;
@@ -385,7 +386,18 @@ body[data-has-orbis-theme] .server-cards > .server-card[data-chosen]:only-child 
   line-height: 24px;
 }
 
+/* The name takes the room the readings leave. */
+.server-cards[data-look="tall"] .server-card[data-chosen] .server-card-face {
+  max-width: max(108px, calc(100% - 48px - var(--readings)));
+}
+
 /* A low row: a popup, or many servers on a phone. */
+.server-cards[data-look="low"] {
+  --readings: 276px;
+}
+.server-cards[data-look="low"][data-narrow] {
+  --readings: 104px;
+}
 body[data-has-orbis-theme] .server-cards[data-look="low"] > .server-card {
   min-width: 66px;
   height: 94px;
@@ -401,7 +413,7 @@ body[data-has-orbis-theme] .server-cards[data-look="low"] > .server-card[data-ch
   max-width: none;
 }
 .server-cards[data-look="low"] .server-card[data-chosen] .server-card-face {
-  max-width: 88px;
+  max-width: max(88px, calc(100% - 38px - var(--readings)));
 }
 .server-cards[data-look="low"] .server-card-face > .server-mark {
   width: 26px;
@@ -420,7 +432,7 @@ body[data-has-orbis-theme] .server-cards[data-look="low"] > .server-card[data-ch
   inset: 12px;
   inset-inline-start: auto;
   gap: 14px;
-  width: 276px;
+  width: var(--readings);
 }
 .server-cards[data-look="low"] .server-card-readings b {
   margin: 0;
@@ -431,12 +443,12 @@ body[data-has-orbis-theme] .server-cards[data-look="low"][data-narrow] > .server
   flex-grow: 2.5;
 }
 .server-cards[data-look="low"][data-narrow] .server-card[data-chosen] .server-card-face {
-  max-width: 62px;
+  max-width: max(62px, calc(100% - 36px - var(--readings)));
 }
 .server-cards[data-look="low"][data-narrow] .server-card-readings {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
-  width: 104px;
+  width: var(--readings);
 }
 .server-cards[data-look="low"][data-narrow] .server-card-readings > :nth-child(3) {
   display: none;

@@ -44,6 +44,10 @@
   opacity: 0;
   touch-action: pinch-zoom;
 }
+:root[data-orbis-transparency="glass"]:not([data-orbis-effects="low"]) .ask-dim {
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
 .ask-bar {
   position: absolute;
   top: var(--bar-top);
@@ -58,17 +62,18 @@
   --glide-progress: clamp(0, var(--ask-left, 0), 1);
   position: absolute;
   inset: var(--glide-top) var(--glide-right) var(--glide-top) var(--glide-left);
-  border: 1px solid rgb(255 255 255 / calc(14% - 6% * var(--glide-progress)));
+  border: 1px solid rgb(255 255 255 / calc(8% * min(1, var(--glide-progress) * 4)));
   border-radius: var(--glide-radius);
-  background: rgb(255 255 255 / calc(9% * (1 - var(--glide-progress))));
+  background: rgb(255 255 255 / calc(9.5% * (1 - var(--glide-progress))));
 }
 .ask-rest {
   position: absolute;
-  inset: 0 auto 0 0;
+  inset: 0;
   display: flex;
   align-items: center;
   opacity: calc(1 - var(--ask-left, 0) * 3.2);
-  translate: calc(var(--ask-left, 0) * var(--field-icon) * -0.5);
+  /* When it bounces at the end, the words stay inside the field. */
+  translate: calc((max(0, var(--ask-left, 0)) * 0.5 + min(0, var(--ask-left, 0))) * var(--field-icon) * -1);
   pointer-events: none;
 }
 .ask-rest > :is(svg, .ask-mark) {
@@ -79,8 +84,19 @@
   position: absolute;
   left: var(--field-label);
   color: var(--orbis-chrome-muted, rgb(244 249 244 / 75%));
-  font-size: 0.875rem;
+  font-size: 1rem;
   line-height: 1.25;
+  white-space: nowrap;
+}
+.ask-rest > kbd {
+  position: absolute;
+  right: calc(var(--glide-right) + 13px);
+  border: 0;
+  background: none;
+  color: var(--orbis-chrome-muted, rgb(244 249 244 / 66%));
+  font-family: inherit;
+  font-size: 0.75rem;
+  box-shadow: none;
   white-space: nowrap;
 }
 .ask-rest > span[data-says] {
@@ -448,16 +464,28 @@
   opacity: 0.6;
 }
 .ask-panel {
+  --panel-width: var(--bar-width);
   position: absolute;
   top: var(--ask-below);
-  left: var(--bar-left);
+  left: calc(var(--bar-left) + (var(--bar-width) - var(--panel-width)) / 2);
   box-sizing: border-box;
-  width: var(--bar-width);
+  width: var(--panel-width);
   height: 0;
   overflow: hidden;
   border-radius: 18px;
   background: var(--desktop-menu-surface);
   backdrop-filter: var(--desktop-search-menu-filter);
+}
+/* A conversation is as wide as its lines, so the panel has no empty sides. */
+.ask-panel[data-chat] {
+  --panel-width: min(var(--bar-width), var(--ask-column) + 32px);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-orbis-motion="reduced"]) .ask-panel {
+    transition:
+      left 520ms var(--ask-bounce),
+      width 520ms var(--ask-bounce);
+  }
 }
 .ask-scroll {
   overflow: hidden auto;
@@ -474,6 +502,12 @@
   margin-inline: auto;
   padding-inline: 12px;
   padding-block-end: 12px;
+}
+/* A problem before the first question stands beside the buttons. */
+.ask-chat > .ask-note:first-child {
+  min-height: 32px;
+  margin-block-start: 8px;
+  padding-inline-start: 82px;
 }
 .ask-tools {
   position: absolute;

@@ -1,23 +1,57 @@
-.orbis-dialog-content > .app-update-action-body {
+.app-update-action-body {
   display: grid;
-  gap: 8px;
+  gap: 0.75rem;
+  justify-items: stretch;
+  grid-column: 1 / -1;
+  margin-block-start: 0.4rem;
+  padding-block-start: 0.4rem;
+}
+
+.app-update-action-review[data-placement="top"] > .app-update-action-body {
+  grid-row: -3 / -2;
+  margin-block: 0 0.4rem;
+  padding-block: 0 0.4rem;
+}
+
+.app-update-action-review[data-placement="top"]:has(> .modal-body) > .app-update-action-body {
+  grid-row: -4 / -3;
+}
+
+.app-update-action-review.app-update-action-review.app-update-action-review:has(> .orbis-named-choices) > .app-update-action-body {
+  grid-row: auto;
+  margin: 4px 0 0;
+  padding: 0;
 }
 .app-update-action-error {
   display: grid;
-  gap: 8px;
+  gap: 0.4rem;
+  justify-items: stretch;
 }
-.app-update-action-body :is(.app-update-review-action, .btn) {
+
+.app-update-action-review {
+  --confirmation-start: 18px;
+}
+
+.orbis-dialog-content.app-update-action-review .modal-title {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.app-update-action-body .app-update-review-action {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  min-height: 40px;
-  padding: 8px 12px;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.4rem 0.75rem;
   border: 1px solid var(--desktop-line);
-  border-radius: 8px;
+  border-radius: var(--orbis-confirmation-radius);
   color: var(--desktop-ink);
   background: color-mix(in srgb, var(--desktop-preset-tint) 8%, transparent);
   text-decoration: none;
+}
+.app-update-action-review:has(> .orbis-named-choices) .app-update-review-action {
+  border-radius: 12px;
 }
 .app-update-action-body .app-update-review-action:is(:hover, :focus-visible) {
   background: color-mix(in srgb, var(--desktop-preset-tint) 18%, transparent);

@@ -30,7 +30,7 @@ export function RenameAppStoreDialog({ appStore, anchor, open, onOpenChange }: P
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <AnchoredDialogContent action inPlace={false} busy={rename.isPending} anchor={anchor} size="sm" className="app-store-dialog">
+      <AnchoredDialogContent action busy={rename.isPending} anchor={anchor} size="sm" className="app-store-dialog">
         <DialogHeader>
           <DialogTitle>Rename app store</DialogTitle>
         </DialogHeader>

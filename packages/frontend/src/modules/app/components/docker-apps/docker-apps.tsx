@@ -460,7 +460,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
         }}
       >
         {anchoredReview ? (
-          <AnchoredDialogContent {...reviewContentProps} inPlace={false} anchor={reviewOpener} hideClose>
+          <AnchoredDialogContent {...reviewContentProps} anchor={reviewOpener} hideClose>
             {reviewContent}
           </AnchoredDialogContent>
         ) : (

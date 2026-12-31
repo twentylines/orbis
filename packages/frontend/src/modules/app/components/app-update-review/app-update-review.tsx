@@ -74,6 +74,7 @@ export function AppUpdateReview({
       <AnchoredDialogContent
         size="sm"
         action
+        alignChoices
         {...(!currentVersion && !review.access && !elsewhere && { 'aria-describedby': undefined })}
         anchor={anchor}
         closeDisabled={update.isPending}

@@ -8,6 +8,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   position: relative;
   z-index: 2147483001;
   overflow: clip;
+  border-radius: var(--ml-lift-corner, 0);
   transform-origin: 0 0;
   will-change: transform, opacity;
 }

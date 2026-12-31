@@ -123,6 +123,17 @@ type CardProps = {
 const tickY = (at: number, total: number, height: number) => height - 6 - (at / Math.max(1, total - 1)) * (height - 12);
 
 const frontTransform = (geo: Geometry) => `translate(${geo.left}px, ${geo.top}px) scale(${geo.k.toFixed(5)})`;
+/** The page gets the corners of the card it turns into, at their size before the shrink. */
+const liftPage = (app: HTMLElement, lane: HTMLElement, geo: Geometry) => {
+  const card = lane.querySelector('.ml-card[data-now]');
+  const corner = card ? Number.parseFloat(getComputedStyle(card).borderTopLeftRadius) || 0 : 0;
+  app.style.setProperty('--ml-lift-corner', `${corner / geo.k}px`);
+  app.classList.add('ml-lift');
+};
+const dropPage = (app: HTMLElement) => {
+  app.classList.remove('ml-lift');
+  app.style.removeProperty('--ml-lift-corner');
+};
 
 const Card = memo(
   function Card({ lane, source, scope, stop, index, phone, shots, register }: CardProps) {
@@ -572,7 +583,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
     motion.current.spread.snap(0);
     render();
     const [easing, duration] = springEasing(...OPEN, 1, 0.0003);
-    app.classList.add('ml-lift');
+    liftPage(app, element, geo);
     element.dataset.entering = '';
     motion.current.held = [
       // Anything but the transform in here makes the browser draw the whole page again in every frame.
@@ -613,7 +624,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
         if (!open || motion.current.leaving) return;
         lift.cancel();
         motion.current.held = [swap];
-        app.classList.remove('ml-lift');
+        dropPage(app);
         if (laneRef.current.start) goTo(laneRef.current.start);
       };
       swap.finished.then(swapped, () => undefined);
@@ -633,7 +644,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       motion.current.raf = 0;
       for (const animation of motion.current.held) animation.cancel();
       const app = document.getElementById('root');
-      app?.classList.remove('ml-lift');
+      if (app) dropPage(app);
       app?.removeAttribute('inert');
       delete document.documentElement.dataset.mlOpen;
     },
@@ -662,7 +673,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
     /** The page is drawn again before the way back, not at its end. */
     const prepare = () => {
       ready = true;
-      app.classList.add('ml-lift');
+      liftPage(app, element, geometryRef.current);
       const before = motion.current.held;
       const there = { transform: frontTransform(geometryRef.current), opacity: BARELY };
       motion.current.held = [app.animate([there, there], { duration: 1, fill: 'both' })];
@@ -685,7 +696,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       } else {
         const repaint = ready ? 0 : REPAINT_MS;
         wait = repaint + SWAP_MS;
-        app.classList.add('ml-lift');
+        liftPage(app, element, geo);
         grow = app.animate([{ transform: frontTransform(geo) }, { transform: 'none' }], { duration, delay: wait, easing, fill: 'both' });
         const swap = app.animate([{ opacity: Math.max(BARELY, motion.current.swap ? Number(getComputedStyle(app).opacity) : 0) }, { opacity: 1 }], {
           duration: SWAP_MS,

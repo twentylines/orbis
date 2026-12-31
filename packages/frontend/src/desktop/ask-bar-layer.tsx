@@ -66,9 +66,21 @@ const asideIn = (bar: HTMLElement) =>
       [':scope > .desktop-brand > :not(.orbis-logo), :scope > .desktop-current', -1],
       [':scope > .desktop-system-material', 0],
       [':scope > .bar-dots', 'fades'],
-      ['.desktop-system-actions > :not(.desktop-toolbar-action), .desktop-toolbar-content > *', 1],
+      [
+        // The field itself is drawn by the layer until it is back in its place.
+        '.desktop-system-actions > :not(.desktop-toolbar-action), .desktop-toolbar-content:not(:has(> .desktop-search-trigger)) > *',
+        1,
+      ],
     ] as const
   ).flatMap(([selector, side]) => [...bar.querySelectorAll<HTMLElement>(selector)].map(({ style }): Aside => ({ style, side })));
+
+const softest = 10;
+/** What goes loses its edges as well, so nothing sharp stands behind the field that passes over it. */
+function soften(item: CSSStyleDeclaration, gone: number) {
+  const away = clamp(gone);
+  item.opacity = (1 - away).toFixed(3);
+  item.filter = away && document.documentElement.dataset.orbisEffects !== 'low' ? `blur(${(away * softest).toFixed(2)}px)` : '';
+}
 
 const widest = 640;
 const barOf = (trigger: HTMLElement | null) => trigger?.closest<HTMLElement>(`.desktop-system-bar, ${themeBars}`) ?? null;
@@ -114,7 +126,8 @@ function measure(trigger: HTMLElement): Place | null {
   const box = bar.getBoundingClientRect();
   const field = trigger.getBoundingClientRect();
   const icon = trigger.querySelector('svg')?.getBoundingClientRect();
-  const label = trigger.querySelector(':scope > span:not(.ask-mark)')?.getBoundingClientRect();
+  const text = trigger.querySelector(':scope > span:not(.ask-mark)');
+  const label = text?.getBoundingClientRect();
   const logo = bar.querySelector('.desktop-brand .orbis-logo')?.getBoundingClientRect();
   const floor = floorOf(trigger);
   const seen = Boolean(logo?.width);
@@ -136,7 +149,7 @@ function measure(trigger: HTMLElement): Place | null {
       top: field.top - box.top,
       radius,
       icon: icon ? icon.left - box.left : field.left - box.left + 10,
-      label: label?.width ? label.left - box.left : null,
+      label: label && text && label.width && getComputedStyle(text).opacity !== '0' ? label.left - box.left : null,
     },
     mark: { left: seen && logo ? logo.left - box.left : 15, size: 28, seen },
   };
@@ -284,11 +297,11 @@ export function AskBarLayer({
         continue;
       }
       if (side === 'fades') {
-        item.opacity = clamp(1 - left * 2.2).toFixed(3);
+        soften(item, left * 2.2);
         continue;
       }
       const gone = side < 0 ? left : right;
-      item.opacity = clamp(1 - gone * 2.6).toFixed(3);
+      soften(item, gone * 2.6);
       item.translate = `${(gone * side * 46).toFixed(2)}px`;
     }
     if (panel.current) {
@@ -340,7 +353,7 @@ export function AskBarLayer({
       bar.removeAttribute('data-ask');
       bar.removeAttribute('data-ask-ends');
       bar.inert = false;
-      for (const { style } of aside.current) for (const name of ['opacity', 'translate', 'scale']) style.removeProperty(name);
+      for (const { style } of aside.current) for (const name of ['opacity', 'filter', 'translate', 'scale']) style.removeProperty(name);
       aside.current = [];
     }
     const { activeElement } = document;
@@ -801,7 +814,7 @@ export function AskBarLayer({
     </div>
   );
   const panelBody = (
-    <div ref={panel} className="ask-panel">
+    <div ref={panel} className="ask-panel" data-chat={ask.view === 'chat' || undefined}>
       <div ref={strip} className="ask-strip-room">
         {isWide ? null : files}
       </div>
@@ -992,6 +1005,7 @@ export function AskBarLayer({
           {field.label === null ? null : (
             <span data-says={told.current ? '' : undefined}>{told.current ?? (ask.ai ? 'Search or ask' : 'Search')}</span>
           )}
+          {field.label === null || told.current ? null : <kbd>⌘/Ctrl K</kbd>}
         </span>
         <span className="ask-bar-mark" data-new={!mark.seen || undefined}>
           <AskMark size={mark.size} lit={ask.lit} />

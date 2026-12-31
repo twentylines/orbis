@@ -17,7 +17,7 @@ export function AnchoredDialogContent({
   morph: morphs = expands,
   topLayer = true,
   closeDisabled = false,
-  inPlace = true,
+  inPlace = false,
   ...props
 }: Omit<ComponentProps<typeof DialogContent>, 'ref' | 'presentation'> & {
   anchor: RefObject<HTMLElement | null>;
@@ -27,7 +27,7 @@ export function AnchoredDialogContent({
   morph?: boolean;
   /** Keep forms with portaled dropdowns in the same stacking layer as their menus. */
   topLayer?: boolean;
-  /** What somebody has to fill in needs its own panel. */
+  /** The pressed control becomes the question itself. Only for stopping, restarting and removing an app. */
   inPlace?: boolean;
 }) {
   const form = useContext(QuestionFormContext);

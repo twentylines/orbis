@@ -638,7 +638,7 @@ function UpdatesPage() {
         if (!open) installPackages.reset();
       }}
     >
-      <AnchoredDialogContent action size="md" anchor={other ? systemWork.anchor : packageButton} className="app-form-confirm">
+      <AnchoredDialogContent action alignChoices size="md" anchor={other ? systemWork.anchor : packageButton} className="app-form-confirm">
         <DialogHeader>
           <DialogTitle>Include required packages?</DialogTitle>
         </DialogHeader>
