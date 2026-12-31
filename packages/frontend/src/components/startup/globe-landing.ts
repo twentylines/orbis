@@ -52,7 +52,7 @@ export function settleInside() {
 /** The page comes closer together with the ball it is in. */
 function comeCloser() {
   settleInside();
-  const timing: KeyframeAnimationOptions = { duration: 1100, delay: 250, easing: 'cubic-bezier(.2, .75, .2, 1)', fill: 'backwards' };
+  const timing: KeyframeAnimationOptions = { duration: 1100, delay: 250, easing: 'cubic-bezier(.3, 1.55, .5, 1)', fill: 'backwards' };
   for (const card of document.querySelectorAll<HTMLElement>(cards)) {
     if (card.parentElement?.closest(cards) || typeof card.animate !== 'function') continue;
     const { left, top } = card.getBoundingClientRect();

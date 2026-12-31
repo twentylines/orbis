@@ -110,8 +110,8 @@ void main() {
   /** One frame. */
   scene: `
 uniform sampler2D arms, galaxy, picture;
-uniform vec2 size, middle;
-uniform float ratio, ball, clock, show, near, nearer, cover, glass, mark, plain, sink, roll, turn, seen, opening;
+uniform vec2 size, middle, stretch;
+uniform float ratio, ball, clock, show, near, nearer, cover, glass, core, mark, plain, sink, roll, turn, seen, opening;
 const vec3 ice = vec3(.88, .94, 1.);
 float layer(vec2 p, float g, float many, float w) {
   vec2 c = floor(p / g);
@@ -130,17 +130,14 @@ vec3 room(vec3 n) {
 }
 void main() {
   vec2 p = vec2(gl_FragCoord.x, size.y * ratio - gl_FragCoord.y) / ratio;
-  vec2 x = (p - middle) / ball;
+  vec2 x = (p - middle) / ball / stretch;
   float e = length(x), small = min(size.x, size.y), out_ = 1. - near, edge = 1. - smoothstep(.5, .95, near);
   vec3 c = vec3(0.);
   float solid = cover;
   float whole = smoothstep(1. + .8 / ball, 1. - .8 / ball, e);
 
   if (glass < 1. || e > 1. - 2. / ball) {
-    float floor_ = x.y - 1.17;
     c = sky(p) * .40 * out_ + ice * .030 * exp(-dot(p - middle, p - middle) / sq(small) * 2.6) * out_;
-    c *= 1. - .75 * glass * exp(-(sq(x.x * 1.6) + sq(floor_ * 8.)));
-    c += ice * (.20 * exp(-(sq((x.x - .03) * 3.2) + sq(floor_ * 17.))) + .05 * exp(-(sq(x.x * 1.3) + sq((floor_ - .02) * 9.)))) * out_ * glass;
     c *= cover;
   }
 
@@ -151,7 +148,7 @@ void main() {
     q.y /= sink;
     float g = length(q);
     vec3 light = vec3(0.);
-    if (g < 1.7) {
+    if (core > 0. && g < 1.7) {
       vec2 s = rot(q, -turn);
       float v = texture(galaxy, s / 3.5 + .5).r;
       light = ice * v * v * 2.4 * .95;
@@ -162,7 +159,7 @@ void main() {
         light = mix(light, vec3(.955, .975, .97) * line, mark);
       }
     }
-    vec3 deep = sky(middle + x * bend / 1.16 * ball * 1.3) * .55 + vec3(.010, .012, .015);
+    vec3 deep = core > 0. ? sky(middle + x * bend / 1.16 * ball * 1.3) * .55 + vec3(.010, .012, .015) : vec3(.004, .005, .006);
     vec3 b = light + deep * glass;
     if (glass > 0. && e < 1.02) {
       float z = sqrt(max(0., 1. - e * e));
@@ -175,7 +172,7 @@ void main() {
       float below = max(0., dot(x / max(e, .01), vec2(.42, .91)));
       vec3 surface = (room(vec3(2. * z * N.xy, 2. * z * z - 1.)) * (fresnel * 1.15 + .055) * smoothstep(.997, .965, e)
         + ice * (.34 * pow(e, 14.) * below * below + .10 * pow(e, 7.) * below + .10 * pow(e, 22.))) * edge;
-      b = mix(b, b * (1. - .55 * pow(e, 8.) * edge) + surface, glass);
+      b = mix(b, b * (1. - .55 * pow(e, 8.) * edge) + surface * mix(1.9, 1., max(core, seen)), glass);
     }
     c = mix(c + light * inner, b, whole * glass);
     solid = mix(solid, 1., whole * glass);
@@ -263,12 +260,15 @@ function drawGlobe(given: typeof names): Globe | null {
   let waits: Array<{ at: number; then: () => void }> = [];
   let [width, height, ratio, frame, last, alone] = [0, 0, 1, 0, 0, 0];
   let ready = false;
+  let filled = false;
   let stopped = false;
   if (still) grown = 9;
 
   const clamp = (x: number) => Math.max(0, Math.min(1, x));
   const smooth = (x: number) => clamp(x) ** 2 * (3 - 2 * clamp(x));
   const ease = (x: number) => clamp(x) ** 3 * (clamp(x) * (clamp(x) * 6 - 15) + 10);
+  /** Gives way and swings back, from this moment on. */
+  const swing = (seconds: number) => (seconds > 0 && !still ? seconds * Math.exp(-4.2 * seconds) * Math.sin(10 * seconds) : 0);
   const rest = (): Spot => {
     const small = Math.min(width, height);
     return host ?? { x: width / 2, y: height / 2, r: Math.max(small * 0.235, Math.min(small * 0.3, 120)) };
@@ -299,6 +299,14 @@ function drawGlobe(given: typeof names): Globe | null {
     if (mips) gl.generateMipmap(gl.TEXTURE_2D);
   };
   const prepare = () => {
+    texture(2, false, gl.MIRRORED_REPEAT);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    pen.take(programs[2]);
+    for (const name of ['arms', 'galaxy', 'picture']) gl.uniform1i(at(name), 2);
+  };
+  /** Only the end of an update and a wake bring a galaxy along. */
+  const fill = () => {
+    filled = true;
     const [arms, galaxy, scene] = programs;
     once(0, arms, 256, false, () => gl.uniform2fv(gl.getUniformLocation(arms, 'line'), given.line));
     const side = innerWidth < 700 ? 1024 : 1536;
@@ -306,10 +314,8 @@ function drawGlobe(given: typeof names): Globe | null {
       gl.uniform1i(gl.getUniformLocation(galaxy, 'arms'), 0);
       gl.uniform1f(gl.getUniformLocation(galaxy, 'side'), side);
     });
-    texture(2, false, gl.MIRRORED_REPEAT);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
     pen.take(scene);
-    for (const [unit, name] of ['arms', 'galaxy', 'picture'].entries()) gl.uniform1i(at(name), unit);
+    for (const [unit, name] of ['arms', 'galaxy'].entries()) gl.uniform1i(at(name), unit);
   };
 
   const fit = () => {
@@ -329,22 +335,26 @@ function drawGlobe(given: typeof names): Globe | null {
     const held = stand ?? goal;
     stand = { x: held.x + (goal.x - held.x) * pull, y: held.y + (goal.y - held.y) * pull, r: held.r + (goal.r - held.r) * pull };
 
-    const comes = from ? ease(grown / given.growing) : wake ? smooth(grown / 0.95) : 1;
     const start = from ?? wake;
-    const breath = 1 + 0.006 * Math.sin(clock * 0.9);
-    let ball = stand.r * breath;
+    const comes = from ? ease(grown / given.growing) : wake ? smooth(grown / 0.95) : 1;
+    if (start && !filled) fill();
+    let ball = stand.r * (1 + 0.006 * Math.sin(clock * 0.9));
     let [x, y] = [stand.x, stand.y];
     if (start) {
       ball = (start.r * 1.25) ** (1 - comes) * ball ** comes;
       [x, y] = [start.x + (x - start.x) * comes, start.y + (y - start.y) * comes];
-    } else ball *= 0.9 + 0.1 * (1 - (1 - clamp(grown / 0.9)) ** 3);
+    } else ball *= 1 - 0.5 * Math.exp(-5.5 * grown) * Math.cos(9 * grown);
 
     const part = opened < 0 ? 0 : clamp(opened / given.opening);
     const near = ease(part);
+    // It takes a breath before it opens.
+    if (opened > 0 && !still) ball *= 1 - 0.11 * Math.sin(Math.PI * clamp(opened / 0.42)) ** 2;
     ball *= ((Math.hypot(width, height) * 0.64) / ball) ** near;
     x += (width / 2 - x) * near;
     y += (height / 2 - y) * near;
 
+    const formed = grown - (from ? given.growing : wake ? 0.95 : 0) * 0.7;
+    const give = (0.62 * swing(formed) + 0.55 * swing(opened) + 0.006 * Math.sin(clock * 1.7)) * (1 - near) * (still ? 0 : 1);
     const glass = start ? smooth((comes - 0.3) / 0.6) : 1;
     // The mark is seen from above, the galaxy from the side.
     const [sink, roll] = from ? [1, 0] : wake ? [wake.sink, wake.roll] : [0.44, -0.35];
@@ -352,10 +362,12 @@ function drawGlobe(given: typeof names): Globe | null {
     const values: Record<string, number[]> = {
       size: [width, height],
       middle: [x, y],
+      stretch: [1 + give, 1 - give],
+      core: [start ? 1 : 0],
       ratio: [ratio],
       ball: [ball],
       clock: [clock],
-      show: [still || from || kept ? 1 : smooth(grown / 0.5)],
+      show: [still || from || kept ? 1 : smooth(grown / (wake ? 0.5 : 0.3))],
       near: [near],
       nearer: [ease(opened / 0.86)],
       cover: [from ? smooth((comes - 0.35) / 0.6) : 1],
@@ -397,7 +409,8 @@ function drawGlobe(given: typeof names): Globe | null {
       // The next page starts with a ball of its own then.
     }
   };
-  const compiled = () => programs.every((program) => !parallel || gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR));
+  const needed = () => (from || wake ? programs : programs.slice(2));
+  const compiled = () => needed().every((program) => !parallel || gl.getProgramParameter(program, parallel.COMPLETION_STATUS_KHR));
   const paint = (time: number) => {
     frame = 0;
     if (stopped) return;
@@ -413,7 +426,7 @@ function drawGlobe(given: typeof names): Globe | null {
         frame = requestAnimationFrame(paint);
         return;
       }
-      if (programs.some((program) => !gl.getProgramParameter(program, gl.LINK_STATUS))) return stop();
+      if (needed().some((program) => !gl.getProgramParameter(program, gl.LINK_STATUS))) return stop();
       prepare();
       ready = true;
     }
