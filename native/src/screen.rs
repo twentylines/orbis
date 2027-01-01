@@ -178,7 +178,7 @@ impl Watch {
 pub fn work(arguments: &[String]) -> io::Result<()> {
     let has = |word: &str| arguments.iter().any(|value| value == word);
     if has("--check") {
-        println!("{}", tty::SIGN);
+        println!("{}", if has("--multi") { tty::SIGN_MULTI } else { tty::SIGN });
         return Ok(());
     }
     let mut watch = Watch::new(Config::load());

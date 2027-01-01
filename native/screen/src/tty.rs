@@ -19,6 +19,7 @@ const POWER: &str = "/run/orbis-start/power";
 const FRONT: &str = "/sys/class/tty/tty0/active";
 const NEWEST: &str = "/usr/local/bin/orbis";
 pub const SIGN: &str = "orbis-screen 1";
+pub const SIGN_MULTI: &str = "orbis-screen 2";
 const FBIOGET_VSCREENINFO: libc::c_ulong = 0x4600;
 const FBIOGET_FSCREENINFO: libc::c_ulong = 0x4602;
 const FBIOPAN_DISPLAY: libc::c_ulong = 0x4606;
@@ -366,7 +367,7 @@ fn newest() -> Option<PathBuf> {
 fn can_draw(program: &Path) -> bool {
     let run = || {
         let mut child = Command::new(program)
-            .args(["screen", "--check"])
+            .args(["screen", "--check", "--multi"])
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -383,7 +384,7 @@ fn can_draw(program: &Path) -> bool {
         }
         let mut said = String::new();
         child.stdout.take()?.take(64).read_to_string(&mut said).ok()?;
-        Some(said.trim() == SIGN)
+        Some(said.trim() == SIGN_MULTI)
     };
     run().unwrap_or(false)
 }
