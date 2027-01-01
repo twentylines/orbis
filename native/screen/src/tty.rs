@@ -6,7 +6,7 @@ use crate::{
 use std::{
     fs::{self, File, OpenOptions},
     io::{Error, Read, Result, Write},
-    os::{fd::AsRawFd, unix::process::CommandExt},
+    os::{fd::AsRawFd, unix::fs::FileExt, unix::process::CommandExt},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     sync::{Arc, Mutex},
@@ -18,14 +18,14 @@ const WINDOWS: &str = "/run/orbis-start/windows";
 const POWER: &str = "/run/orbis-start/power";
 const FRONT: &str = "/sys/class/tty/tty0/active";
 const NEWEST: &str = "/usr/local/bin/orbis";
-/// What a program answers that can take over this screen.
 pub const SIGN: &str = "orbis-screen 1";
 const FBIOGET_VSCREENINFO: libc::c_ulong = 0x4600;
 const FBIOGET_FSCREENINFO: libc::c_ulong = 0x4602;
+const FBIOPAN_DISPLAY: libc::c_ulong = 0x4606;
 const EVIOCGKEY_8: libc::c_ulong = 0x80084518;
-/// Escape, Ctrl, Shift, Alt and Caps Lock.
 const NO_LETTERS: u64 = 1 << 1 | 1 << 29 | 1 << 42 | 1 << 54 | 1 << 56 | 1 << 58;
 const HOLD: f32 = 3.;
+const MAX_FB_BYTES: usize = 128 << 20;
 
 fn in_front() -> bool {
     fs::read_to_string(FRONT).map_or(true, |t| t.trim() == "tty1")
@@ -37,7 +37,6 @@ fn down(device: &File) -> u64 {
     if n == 8 { keys & !NO_LETTERS } else { 0 }
 }
 
-/// The keyboard on which the letter that just arrived is down, and that key. Where a letter sits depends on the layout.
 fn held_key() -> Option<(File, u64)> {
     fs::read_dir("/dev/input")
         .ok()?
@@ -50,70 +49,266 @@ fn held_key() -> Option<(File, u64)> {
         })
 }
 
-struct Display {
-    at: *mut u8,
-    size: usize,
+fn parse_fb_index(name: &str) -> Option<u32> {
+    let suffix = name.strip_prefix("fb")?;
+    if suffix.is_empty() || !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse().ok()
+}
+
+fn fb_devices() -> Vec<(u32, PathBuf)> {
+    let mut found: Vec<(u32, PathBuf)> = fs::read_dir("/dev")
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let idx = parse_fb_index(name.to_str()?)?;
+            Some((idx, entry.path()))
+        })
+        .collect();
+    found.sort_by_key(|(idx, _)| *idx);
+    found
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PixelFormat {
+    bits: u32,
+    red: (u32, u32),
+    green: (u32, u32),
+    blue: (u32, u32),
+}
+
+impl PixelFormat {
+    fn from_var(var: &[u32; 40]) -> Option<Self> {
+        let bits = var[6];
+        if !matches!(bits, 16 | 32) {
+            return None;
+        }
+        let red = (var[8], var[9]);
+        let green = (var[11], var[12]);
+        let blue = (var[14], var[15]);
+        if [red, green, blue]
+            .into_iter()
+            .any(|(off, len)| len == 0 || off.checked_add(len).is_none_or(|end| end > bits))
+        {
+            return None;
+        }
+        Some(Self { bits, red, green, blue })
+    }
+
+    fn bytes_per_pixel(self) -> usize {
+        (self.bits / 8) as usize
+    }
+
+    fn is_xrgb8888(self) -> bool {
+        self.bits == 32 && self.red == (16, 8) && self.green == (8, 8) && self.blue == (0, 8)
+    }
+
+    fn scale_channel(v: u32, len: u32) -> u32 {
+        if len == 8 {
+            v
+        } else if len < 8 {
+            v >> (8 - len)
+        } else {
+            let extra = (len - 8).min(8);
+            (v << extra) | (v >> (8 - extra))
+        }
+    }
+
+    fn pack_row(self, src: &[u32], dst: &mut [u8]) {
+        if self.is_xrgb8888() {
+            for (&pixel, out) in src.iter().zip(dst.as_chunks_mut::<4>().0) {
+                *out = pixel.to_ne_bytes();
+            }
+            return;
+        }
+        let bpp = self.bytes_per_pixel();
+        for (&pixel, out) in src.iter().zip(dst.chunks_exact_mut(bpp)) {
+            let r = Self::scale_channel((pixel >> 16) & 0xff, self.red.1) << self.red.0;
+            let g = Self::scale_channel((pixel >> 8) & 0xff, self.green.1) << self.green.0;
+            let b = Self::scale_channel(pixel & 0xff, self.blue.1) << self.blue.0;
+            let packed = r | g | b;
+            if bpp == 4 {
+                out.copy_from_slice(&packed.to_ne_bytes());
+            } else {
+                out.copy_from_slice(&(packed as u16).to_ne_bytes());
+            }
+        }
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct DisplayMeta {
+    id: u32,
     w: usize,
     h: usize,
     line: usize,
+    fmt: PixelFormat,
     fix: [u8; 80],
 }
 
+struct Display {
+    meta: DisplayMeta,
+    file: File,
+    var: [u32; 40],
+    at: Option<*mut u8>,
+    size: usize,
+    buf: Vec<u8>,
+}
+
 impl Display {
-    fn open(prev: Option<&Self>) -> Result<Option<Self>> {
-        let file = OpenOptions::new().read(true).write(true).open("/dev/fb0")?;
+    fn inspect(id: u32, path: &Path) -> Option<(File, DisplayMeta, [u32; 40])> {
+        let file = OpenOptions::new().read(true).write(true).open(path).ok()?;
         let (mut var, mut fix) = ([0u32; 40], [0u8; 80]);
         unsafe {
             if libc::ioctl(file.as_raw_fd(), FBIOGET_VSCREENINFO as _, var.as_mut_ptr()) < 0
                 || libc::ioctl(file.as_raw_fd(), FBIOGET_FSCREENINFO as _, fix.as_mut_ptr()) < 0
             {
-                return Err(Error::last_os_error());
+                return None;
             }
         }
-        let (w, h, bits) = (var[0] as usize, var[1] as usize, var[6]);
+        let fmt = PixelFormat::from_var(&var)?;
+        let (w, h) = (var[0] as usize, var[1] as usize);
         let line = u32::from_ne_bytes(fix[48..52].try_into().unwrap()) as usize;
         let memory = u32::from_ne_bytes(fix[24..28].try_into().unwrap()) as usize;
-        if bits != 32 || var[8] != 16 || w < 320 || h == 0 || line < w * 4 || line * h > memory {
-            return Err(Error::other("this display has another format"));
+        let row_bytes = w.checked_mul(fmt.bytes_per_pixel())?;
+        let size = line.checked_mul(h)?;
+        if w < 320 || h == 0 || line < row_bytes || size == 0 || size > MAX_FB_BYTES || (memory > 0 && size > memory) {
+            return None;
         }
-        if prev.is_some_and(|d| (d.w, d.h, d.line, d.fix) == (w, h, line, fix)) {
-            return Ok(None);
-        }
-        let size = line * h;
+        var[4] = 0;
+        var[5] = 0;
+        let meta = DisplayMeta {
+            id,
+            w,
+            h,
+            line,
+            fmt,
+            fix,
+        };
+        Some((file, meta, var))
+    }
+
+    fn from_parts(file: File, meta: DisplayMeta, var: [u32; 40]) -> Self {
+        let size = meta.line * meta.h;
         let at = unsafe {
-            libc::mmap(
+            let ptr = libc::mmap(
                 std::ptr::null_mut(),
                 size,
                 libc::PROT_READ | libc::PROT_WRITE,
                 libc::MAP_SHARED,
                 file.as_raw_fd(),
                 0,
-            )
+            );
+            (ptr != libc::MAP_FAILED).then_some(ptr.cast())
         };
-        if at == libc::MAP_FAILED {
-            return Err(Error::last_os_error());
-        }
-        Ok(Some(Self {
-            at: at.cast(),
+        Self {
+            meta,
+            file,
+            var,
+            at,
             size,
-            w,
-            h,
-            line,
-            fix,
-        }))
+            buf: vec![0; size],
+        }
     }
 
-    fn show(&self, px: &[u32]) {
-        for (y, row) in px.chunks_exact(self.w).enumerate() {
-            debug_assert!((y + 1) * self.line <= self.size);
-            unsafe { std::ptr::copy_nonoverlapping(row.as_ptr().cast::<u8>(), self.at.add(y * self.line), self.w * 4) };
+    fn show(&mut self, px: &[u32]) {
+        let row_bytes = self.meta.w * self.meta.fmt.bytes_per_pixel();
+        for (y, row) in px.chunks_exact(self.meta.w).enumerate() {
+            let start = y * self.meta.line;
+            self.meta.fmt.pack_row(row, &mut self.buf[start..start + row_bytes]);
+        }
+        if self.file.write_all_at(&self.buf, 0).is_err()
+            && let Some(at) = self.at
+        {
+            unsafe { std::ptr::copy_nonoverlapping(self.buf.as_ptr(), at, self.size) };
+        }
+        unsafe {
+            libc::ioctl(self.file.as_raw_fd(), FBIOPAN_DISPLAY as _, self.var.as_ptr());
         }
     }
 }
 
 impl Drop for Display {
     fn drop(&mut self) {
-        unsafe { libc::munmap(self.at.cast(), self.size) };
+        if let Some(at) = self.at {
+            unsafe { libc::munmap(at.cast(), self.size) };
+        }
+    }
+}
+
+struct Displays {
+    items: Vec<Display>,
+}
+
+impl Displays {
+    fn open(prev: Option<&Self>) -> Result<Option<Self>> {
+        let inspected: Vec<_> = fb_devices()
+            .into_iter()
+            .filter_map(|(id, path)| Display::inspect(id, &path))
+            .collect();
+        if inspected.is_empty() {
+            return Err(Error::other("no usable framebuffer found"));
+        }
+        if let Some(old) = prev
+            && old.items.len() == inspected.len()
+            && old.items.iter().zip(&inspected).all(|(a, (_, b, _))| a.meta == *b)
+        {
+            return Ok(None);
+        }
+        let items = inspected
+            .into_iter()
+            .map(|(file, meta, var)| Display::from_parts(file, meta, var))
+            .collect();
+        Ok(Some(Self { items }))
+    }
+
+    fn open_wait(timeout: Duration) -> Result<Self> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            match Self::open(None) {
+                Ok(Some(displays)) => return Ok(displays),
+                Ok(None) => unreachable!(),
+                Err(err) if Instant::now() >= deadline => return Err(err),
+                Err(_) => std::thread::sleep(Duration::from_millis(100)),
+            }
+        }
+    }
+
+    fn render(&mut self, show: &mut Show, ty: &mut Type, frames: &mut Vec<((usize, usize), Vec<u32>)>, draw_out: bool) {
+        let mut dims: Vec<(usize, usize)> = Vec::new();
+        for d in &self.items {
+            let dim = (d.meta.w, d.meta.h);
+            if !dims.contains(&dim) {
+                dims.push(dim);
+            }
+        }
+        frames.retain(|(dim, _)| dims.contains(dim));
+        for &(w, h) in &dims {
+            if !frames.iter().any(|(dim, _)| *dim == (w, h)) {
+                frames.push(((w, h), Vec::new()));
+            }
+        }
+        for ((w, h), px) in frames.iter_mut() {
+            px.resize(*w * *h, 0);
+            show.draw(&mut Canvas::fit(px, *w, *h, W, H, ty));
+        }
+        if draw_out {
+            self.repaint(frames);
+        }
+    }
+
+    fn repaint(&mut self, frames: &[((usize, usize), Vec<u32>)]) {
+        for d in &mut self.items {
+            if let Some((_, px)) = frames.iter().find(|(dim, _)| *dim == (d.meta.w, d.meta.h))
+                && px.len() == d.meta.w * d.meta.h
+            {
+                d.show(px);
+            }
+        }
     }
 }
 
@@ -159,6 +354,7 @@ impl Keys {
 
 impl Drop for Keys {
     fn drop(&mut self) {
+        let _ = (&self.tty).write_all(b"\x1b[?25h");
         unsafe { libc::tcsetattr(self.tty.as_raw_fd(), libc::TCSANOW, &self.before) };
     }
 }
@@ -212,10 +408,8 @@ pub fn machine() -> Server {
     }
 }
 
-/// Draws until the PC goes off. `ask` learns more about the server and may take a while.
-/// A newer Orbis takes over by itself, unless `alone`.
 pub fn run(still: bool, alone: bool, mut ask: impl FnMut() -> Server + Send + 'static) -> Result<()> {
-    let mut display = Display::open(None)?.unwrap();
+    let mut displays = Displays::open_wait(Duration::from_secs(3))?;
     let mut keys = Keys::open()?;
     let mut ty = Type::new();
     let seed = fs::read("/proc/sys/kernel/random/boot_id").map_or(7, |b| {
@@ -246,7 +440,7 @@ pub fn run(still: bool, alone: bool, mut ask: impl FnMut() -> Server + Send + 's
         }
     });
 
-    let (mut px, mut seen, mut last) = (vec![], String::new(), Instant::now());
+    let (mut frames, mut seen, mut last) = (Vec::new(), String::new(), Instant::now());
     let (mut looked, mut moving, mut quiet) = (None::<Instant>, true, Instant::now());
     let mut held: Option<(Wish, (File, u64), Instant)> = None;
     let (mut front, mut shown) = (true, Instant::now());
@@ -255,18 +449,13 @@ pub fn run(still: bool, alone: bool, mut ask: impl FnMut() -> Server + Send + 's
         if key.is_some() || looked.is_none_or(|t| t.elapsed() > Duration::from_millis(250)) {
             looked = Some(Instant::now());
             let now = in_front();
-            // Also repairs what a new graphics driver or a message left on the picture.
-            if now
-                && (!front || shown.elapsed() > Duration::from_secs(3))
-                && !moving
-                && px.len() == display.w * display.h
-            {
-                display.show(&px);
+            if now && (!front || shown.elapsed() > Duration::from_secs(3)) && !moving && !frames.is_empty() {
+                displays.repaint(&frames);
                 shown = Instant::now();
             }
             front = now;
-            if let Ok(Some(now)) = Display::open(Some(&display)) {
-                display = now;
+            if let Ok(Some(now)) = Displays::open(Some(&displays)) {
+                displays = now;
                 moving = true;
             }
             if let Some(server) = news.lock().unwrap().take() {
@@ -320,12 +509,9 @@ pub fn run(still: bool, alone: bool, mut ask: impl FnMut() -> Server + Send + 's
         last = Instant::now();
         if moving {
             moving = show.step(dt);
-            let (w, h) = (display.w, display.h);
-            px.resize(w * h, 0);
-            show.draw(&mut Canvas::fit(&mut px, w, h, W, H, &mut ty));
             front = front && in_front();
+            displays.render(&mut show, &mut ty, &mut frames, front);
             if front {
-                display.show(&px);
                 shown = Instant::now();
             }
             quiet = Instant::now();
@@ -352,4 +538,59 @@ pub fn run(still: bool, alone: bool, mut ask: impl FnMut() -> Server + Send + 's
 
 fn is_me(path: Option<&Path>) -> bool {
     path.is_some() && fs::canonicalize("/proc/self/exe").ok().as_deref() == path
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fb_index_parsing_accepts_only_numeric_suffixes() {
+        assert_eq!(parse_fb_index("fb0"), Some(0));
+        assert_eq!(parse_fb_index("fb12"), Some(12));
+        assert_eq!(parse_fb_index("fb"), None);
+        assert_eq!(parse_fb_index("fb0a"), None);
+        assert_eq!(parse_fb_index("tty1"), None);
+    }
+
+    #[test]
+    fn pixel_format_packs_xrgb_xbgr_10bit_and_rgb565() {
+        let src = [0x00ff_8040u32];
+
+        let mut xrgb = [0u32; 40];
+        xrgb[6] = 32;
+        (xrgb[8], xrgb[9]) = (16, 8);
+        (xrgb[11], xrgb[12]) = (8, 8);
+        (xrgb[14], xrgb[15]) = (0, 8);
+        let mut out = [0u8; 4];
+        PixelFormat::from_var(&xrgb).unwrap().pack_row(&src, &mut out);
+        assert_eq!(u32::from_ne_bytes(out), 0x00ff_8040);
+
+        let mut xbgr = xrgb;
+        (xbgr[8], xbgr[9]) = (0, 8);
+        (xbgr[14], xbgr[15]) = (16, 8);
+        PixelFormat::from_var(&xbgr).unwrap().pack_row(&src, &mut out);
+        assert_eq!(u32::from_ne_bytes(out), 0x0040_80ff);
+
+        let mut rgb10 = [0u32; 40];
+        rgb10[6] = 32;
+        (rgb10[8], rgb10[9]) = (20, 10);
+        (rgb10[11], rgb10[12]) = (10, 10);
+        (rgb10[14], rgb10[15]) = (0, 10);
+        PixelFormat::from_var(&rgb10)
+            .unwrap()
+            .pack_row(&[0x00ff_0000], &mut out);
+        assert_eq!(u32::from_ne_bytes(out), 0x3ff << 20);
+
+        let mut rgb565 = [0u32; 40];
+        rgb565[6] = 16;
+        (rgb565[8], rgb565[9]) = (11, 5);
+        (rgb565[11], rgb565[12]) = (5, 6);
+        (rgb565[14], rgb565[15]) = (0, 5);
+        let mut out16 = [0u8; 2];
+        PixelFormat::from_var(&rgb565)
+            .unwrap()
+            .pack_row(&[0x00ff_0000], &mut out16);
+        assert_eq!(u16::from_ne_bytes(out16), 0xf800);
+    }
 }
